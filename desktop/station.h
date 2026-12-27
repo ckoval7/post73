@@ -52,6 +52,8 @@ public:
 	void setPassword(const QString &password);
 	bool hasPassword() const;
 
+	/** The radio answers, though Mercury or VARA may be missing. */
+	bool radioUp() const { return m_radioUp && m_settings.modem != Settings::Modem::Ardop; }
 	quint16 patPort() const { return m_patPort; }
 	quint16 telemetryPort() const
 	{

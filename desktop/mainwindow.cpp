@@ -991,7 +991,9 @@ void MainWindow::setModem(bool up, const QString &why)
 		q.drawEllipse(QRectF(12, 4.5, 9, 9));
 		return p;
 	}());
-	m_stRadio->setText(up ? tr("Radio connected") : tr("Radio not connected"));
+	m_stRadio->setText(up ? tr("Radio connected")
+			   : m_station->radioUp() ? tr("%1 not running").arg(m_settings.modemName())
+						  : tr("Radio not connected"));
 	m_stChannel->clear();
 	m_panel->waterfall()->setMessage(
 		!up ? why
