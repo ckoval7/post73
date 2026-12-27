@@ -43,7 +43,7 @@ common=(-G Ninja -DCMAKE_BUILD_TYPE=Release
 # Everything else that is off is a part of Qt the app does not use.
 cmake -S qt6-base-*/ -B base "${common[@]}" \
 	-DFEATURE_tabletevent=OFF -DFEATURE_pkg_config=OFF -DFEATURE_dbus=OFF \
-	-DFEATURE_sql=OFF -DFEATURE_testlib=OFF -DFEATURE_printsupport=OFF \
+	-DFEATURE_sql=OFF -DFEATURE_testlib=OFF \
 	-DFEATURE_openssl=OFF -DFEATURE_schannel=ON \
 	-DINPUT_opengl=no -DFEATURE_vulkan=OFF
 cmake --build base
