@@ -80,6 +80,15 @@ Here's how Mercury and VARA HF differ from ARDOP.
 - Mercury controls how often it calls and spends about two minutes per gateway.
 - With either Mercury or VARA HF, you won't see a waterfall or receive level.
 
+## The radio panel
+
+Drag the bar at the top of the radio panel to make it larger. The waterfall,
+the frequency and the call status grow with it. Post73 remembers the height.
+
+During a call, the panel shows who Post73 is calling in place of the gateway
+list. When it's trying several gateways, you'll also see which one it's on,
+how many are left, who's next and who didn't answer.
+
 ## Choosing gateways
 
 Post73 calls the gateway you choose first. If it doesn't answer, Post73
