@@ -196,12 +196,14 @@ static void step_and_perform(ardop_runtime *rt, const ardop_link_input *in,
 			     uint64_t now)
 {
 	ardop_action acts[MAX_ACTIONS];
-	bool was_idle = rt->link.state == ARDOP_LINK_DISC;
+	ardop_link_state was = rt->link.state;
 	size_t na = ardop_link_step(&rt->link, in, now, acts, MAX_ACTIONS);
-	/* A repeated frame type means a repeated frame only within a session.
-	 * Each carrier is checked by itself, so carriers saved from one session
-	 * and completed in the next would be delivered as good data. */
-	if (was_idle != (rt->link.state == ARDOP_LINK_DISC))
+	/* A repeated frame type means a repeated frame only within one turn of
+	 * one session. Each carrier is checked by itself, so carriers saved from
+	 * one and completed in the next would be delivered as good data. */
+	if ((was == ARDOP_LINK_DISC) != (rt->link.state == ARDOP_LINK_DISC)
+	    || (was != ARDOP_LINK_IRS_FROM_ISS
+		&& rt->link.state == ARDOP_LINK_IRS_FROM_ISS))
 		ardop_demod_memarq_reset(&rt->demod);
 	for (size_t i = 0; i < na; i++)
 		perform(rt, &acts[i]);

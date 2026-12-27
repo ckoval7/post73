@@ -559,8 +559,14 @@ void MainWindow::connectStation()
 	});
 	connect(m_pat, &PatClient::logLine, this, [this](const QString &l) {
 		/* " QSX " is Pat putting the radio back, never the reason a call ended. */
-		if (m_session != RadioPanel::Session::None && !l.contains(" QSX "))
-			m_lastLog = l;
+		if (m_session == RadioPanel::Session::None || l.contains(" QSX "))
+			return;
+		m_lastLog = l;
+		/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
+		 * the first star, and then leaves the reason out of its own error. */
+		static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
+		if (const auto m = gaveUp.match(l); m.hasMatch())
+			m_farEnd = m.captured(1);
 	});
 }
 
@@ -1591,6 +1597,7 @@ void MainWindow::connectInternet()
 	m_answered = m_stopped = m_trying = m_busySkip = false;
 	m_progress.clear();
 	m_lastLog.clear();
+	m_farEnd.clear();
 	updateSession();
 	const quint64 run = ++m_run;
 	/* The password here is the same for everyone. The account's own is asked
@@ -1606,6 +1613,7 @@ void MainWindow::call()
 {
 	m_progress.clear();
 	m_lastLog.clear();
+	m_farEnd.clear();
 	m_busySkip = false;
 	m_called++;
 	updateSession();
@@ -1788,6 +1796,7 @@ void MainWindow::onCall(const QString &from)
 	m_calledAt = QTime::currentTime().toString("HH:mm");
 	m_progress.clear();
 	m_lastLog.clear();
+	m_farEnd.clear();
 	m_lastCall.clear();
 	m_log.connectedNow();
 	m_session = RadioPanel::Session::Connected;
@@ -1860,6 +1869,8 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	reason.remove(QRegularExpression("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d "));
 	if (reason.isEmpty())
 		reason = QString::fromUtf8(why);
+	if (answered && !m_farEnd.isEmpty())
+		reason = tr("The other end said: %1").arg(m_farEnd);
 	auto *b = new QMessageBox(QMessageBox::Information, windowTitle(), QString(), QMessageBox::Ok, this);
 	b->setAttribute(Qt::WA_DeleteOnClose);
 	if (triedAll) {

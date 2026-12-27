@@ -152,6 +152,7 @@ private:
 	bool m_applyLater = false;   /* The settings changed while it ran. */
 	bool m_answered = false, m_stopped = false;
 	QString m_progress, m_lastLog, m_promptId;
+	QString m_farEnd;           /* Why the far end gave up, in its words. */
 	QPointer<QDialog> m_prompt;
 	quint64 m_run = 0;
 
