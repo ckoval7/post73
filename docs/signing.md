@@ -15,7 +15,7 @@ environment directly.
 
 1. Set the version in the `project(...)` line of `desktop/CMakeLists.txt` and commit it.
 2. Tag that commit with the same version and push the tag:
-   `git tag v0.1.0 && git push origin v0.1.0`
+   `git tag v0.2.0 && git push origin v0.2.0`
 
 The first release also builds Qt for Windows and keeps it as a prerelease called "Qt for the
 Windows build". Later releases use that copy, so don't delete it. It is built again only when
