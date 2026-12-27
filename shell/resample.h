@@ -7,23 +7,23 @@
 
 /**
  * @file resample.h
- * @brief Anti-aliased integer rate conversion between a device and the modem.
+ * @brief Anti-aliased rate conversion between a device and the modem.
  *
  * Sound cards do not generally run at 12000 Hz. Windows shared-mode WASAPI
- * hands you the mix format, Android will not give you 12000 Hz at all, and on
- * Linux only the ALSA `plug` layer hides it -- at the cost of a resampler
- * whose quality varies by configuration. So conversion is ours to do
+ * hands you the mix format, Android will not give you 12000 Hz at all, some
+ * radios' USB codecs offer 44100 Hz and nothing else, and on Linux only the
+ * ALSA `plug` layer hides it -- at the cost of a resampler whose quality varies
+ * by configuration. So conversion is ours to do
  * ([analysis/15](../analysis/15-platform-audio-and-ptt.md) §5).
  *
- * **Only integer ratios, deliberately.** [analysis/06](../analysis/06-target-architecture.md)
+ * **Only fixed ratios, deliberately.** [analysis/06](../analysis/06-target-architecture.md)
  * Rule 2 makes the sample clock *the* protocol clock. 48000 -> 12000 is exactly
- * 4:1 forever, with no accumulator: if the card really runs at 47988 Hz the
- * modem runs at 11997 Hz and every protocol deadline stretches by the same
- * 0.025%, which is the property that dissolved `FixTiming`. A fractional
- * resampler carries its own rational accumulator and inserts or drops samples
- * on *its* schedule, decoupling protocol time from device time -- reintroducing
- * exactly the class of bug this architecture was built to delete. A device rate
- * that is not a multiple of 12000 is therefore refused, not approximated.
+ * 4:1 and 44100 -> 12000 is exactly 147:40, forever: N device samples always
+ * become N * up / down modem samples, to within the one in progress. If the
+ * card really runs at 44097 Hz the modem runs at 11999.2 Hz and every protocol
+ * deadline stretches by the same 0.007%, which is the property that dissolved
+ * `FixTiming`. What would break it is a ratio *adjusted at run time* to track a
+ * second clock, and nothing here does that (analysis/15 amendment 32).
  *
  * **The anti-alias filter is not optional.** Taking every fourth sample of a
  * 48 kHz stream folds everything from 6 kHz to 24 kHz into the passband -- noise
@@ -35,19 +35,28 @@
  * `test/core/test_resample.c` like the rest of that set.
  */
 
-/** @brief Highest supported ratio (96000 Hz / 12000 Hz). */
-#define ARDOP_RESAMPLE_MAX_M 8u
+/** @brief Lowest device rate. Below this the ARDOP passband does not fit. */
+#define ARDOP_RESAMPLE_MIN_RATE 8000u
 
-/** @brief Prototype length for ratio @p m. 24 taps per phase. */
-#define ARDOP_RESAMPLE_TAPS(m) (24u * (unsigned)(m) + 1u)
+/** @brief Highest device rate over the modem rate (768000 Hz / 12000 Hz). */
+#define ARDOP_RESAMPLE_MAX_M 64u
 
-/** @brief Prototype length at ::ARDOP_RESAMPLE_MAX_M. */
-#define ARDOP_RESAMPLE_MAX_TAPS ARDOP_RESAMPLE_TAPS(ARDOP_RESAMPLE_MAX_M)
+/** @brief Largest term of the reduced ratio. 44100 needs 147, 705600 needs 294. */
+#define ARDOP_RESAMPLE_MAX_TERM 320u
+
+/** @brief Prototype length: 24 samples of the slower side, at the common rate. */
+#define ARDOP_RESAMPLE_TAPS(term) (24u * (unsigned)(term) + 1u)
+
+/** @brief Prototype length at ::ARDOP_RESAMPLE_MAX_TERM. */
+#define ARDOP_RESAMPLE_MAX_TAPS ARDOP_RESAMPLE_TAPS(ARDOP_RESAMPLE_MAX_TERM)
+
+/** @brief Input samples one output can depend on, at worst. */
+#define ARDOP_RESAMPLE_MAX_HIST ARDOP_RESAMPLE_TAPS(ARDOP_RESAMPLE_MAX_M)
 
 /** @brief Which way the converter runs. */
 typedef enum {
-	ARDOP_RESAMPLE_DECIMATE,     /**< Device -> modem: m samples in, 1 out. */
-	ARDOP_RESAMPLE_INTERPOLATE   /**< Modem -> device: 1 sample in, m out. */
+	ARDOP_RESAMPLE_DECIMATE,     /**< Device -> modem. */
+	ARDOP_RESAMPLE_INTERPOLATE   /**< Modem -> device. */
 } ardop_resample_dir;
 
 /**
@@ -58,45 +67,49 @@ typedef enum {
  */
 typedef struct {
 	ardop_resample_dir dir;
-	unsigned m;        /**< Ratio, 1..::ARDOP_RESAMPLE_MAX_M. */
-	unsigned ntaps;    /**< ::ARDOP_RESAMPLE_TAPS(m). */
+	unsigned up;       /**< The ratio in lowest terms: `up` samples out ... */
+	unsigned down;     /**< ... for every `down` in. */
+	unsigned ntaps;    /**< Prototype length, at `up` times the input rate. */
 	unsigned nhist;    /**< History depth in samples at the *input* rate. */
 	float h[ARDOP_RESAMPLE_MAX_TAPS];   /**< Prototype low-pass. */
 	/* Written twice, at i and i+nhist, so any window of nhist samples is
 	 * contiguous and the inner loop needs no modulo. */
-	float hist[2 * ARDOP_RESAMPLE_MAX_TAPS];
+	float hist[2 * ARDOP_RESAMPLE_MAX_HIST];
 	unsigned hpos;     /**< Next write index, 0..nhist-1. */
+	unsigned phase;    /**< Next output, in 1/`up` input samples past the
+			    *   next input. Integer, so it never drifts. */
 } ardop_resampler;
 
 /**
- * @brief Build the filter for ratio @p m and clear the delay line.
+ * @brief Build the filter for a device at @p device_rate and clear the delay line.
  *
- * @p m == 1 is the identity: ::ardop_resample copies bit-for-bit, so a native
- * 12 kHz device pays nothing and cannot be perturbed.
+ * At 12000 Hz this is the identity: ::ardop_resample copies bit-for-bit, so a
+ * native 12 kHz device pays nothing and cannot be perturbed.
  *
- * @return false if @p m is 0 or above ::ARDOP_RESAMPLE_MAX_M.
+ * @return false if the rate is outside ::ARDOP_RESAMPLE_MIN_RATE to 768000, or
+ *         is an odd one whose reduced ratio exceeds ::ARDOP_RESAMPLE_MAX_TERM.
+ *         Every rate sound hardware is built for is accepted.
  */
-bool ardop_resample_init(ardop_resampler *rs, ardop_resample_dir dir, unsigned m);
+bool ardop_resample_init(ardop_resampler *rs, ardop_resample_dir dir,
+			 unsigned device_rate);
 
 /**
  * @brief Convert @p n input samples into @p out.
  *
- * Decimating, @p n must be a multiple of `m` (the caller owns the framing --
- * see ::ardop_resample_in_for) and the result is `n / m`. Interpolating, the
- * result is `n * m`. @p out must have room for the return value; @p in and
- * @p out must not overlap.
+ * Any @p n will do; the position between samples carries over to the next call,
+ * so how a stream is cut into calls does not change what comes out. @p out must
+ * have room for ::ardop_resample_out_for (@p n); @p in and @p out must not
+ * overlap.
  *
  * @return Samples written to @p out.
  */
 size_t ardop_resample(ardop_resampler *rs, const int16_t *in, size_t n,
 		      int16_t *out);
 
-/**
- * @brief Largest input count that yields at most @p out_max output samples.
- *
- * Decimating this is `out_max * m` rounded to the ratio; interpolating it is
- * `out_max / m`.
- */
+/** @brief Output samples the next @p n input samples will yield. */
+size_t ardop_resample_out_for(const ardop_resampler *rs, size_t n);
+
+/** @brief Largest input count that yields at most @p out_max output samples. */
 size_t ardop_resample_in_for(const ardop_resampler *rs, size_t out_max);
 
 /**

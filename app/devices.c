@@ -133,9 +133,9 @@ void app_devices_status(app_devices *dv, app_device_status *out)
 	out->in_use = dv->in_use;
 	out->capture_match = dv->cap_match;
 	out->playback_match = dv->play_match;
-	out->ratio = ardop_backend_ma_ratio(dv->mb);
+	out->capture_rate = ardop_backend_ma_capture_rate(dv->mb);
+	out->playback_rate = ardop_backend_ma_playback_rate(dv->mb);
 	out->block = dv->mb ? ardop_backend_ma_block(dv->mb) : 0;
-	out->device_rate = dv->mb ? out->ratio * 12000u : 0;
 	snprintf(out->ptt_describe, sizeof out->ptt_describe, "%s",
 		 dv->ptt_describe);
 	snprintf(out->detail, sizeof out->detail, "%s", dv->detail);

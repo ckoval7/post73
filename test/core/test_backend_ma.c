@@ -11,7 +11,6 @@
 #include "shell/backend_ma.h"
 #include "shell/loop.h"
 #include "shell/platform.h"
-#include "shell/resample.h"
 #include "shell/sys.h"
 
 /*
@@ -30,12 +29,20 @@
  * ear") turned into something a machine checks on every push.
  */
 
-static ardop_ma_backend *open_null(ardop_platform_ops *ops)
+static ardop_ma_backend *open_null_at(ardop_platform_ops *ops, unsigned in,
+				      unsigned out)
 {
 	ardop_ma_config cfg;
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.use_null_device = true;
+	cfg.capture_rate = in;
+	cfg.playback_rate = out;
 	return ardop_backend_ma_open(&cfg, ops);
+}
+
+static ardop_ma_backend *open_null(ardop_platform_ops *ops)
+{
+	return open_null_at(ops, 0, 0);
 }
 
 /*
@@ -50,15 +57,12 @@ static ardop_ma_backend *open_null(ardop_platform_ops *ops)
  * So: everything handed to write_audio, times the rate ratio, plus the flushed
  * interpolator tail, must have reached the device before PTT dropped.
  */
-static void test_transmission_tail_is_not_cut(void **state)
+static void tail_is_not_cut_at(unsigned rate)
 {
-	(void)state;
 	ardop_platform_ops ops;
-	ardop_ma_backend *b = open_null(&ops);
+	ardop_ma_backend *b = open_null_at(&ops, 0, rate);
 	assert_non_null(b);
-
-	unsigned m = ardop_backend_ma_ratio(b);
-	assert_true(m >= 1 && m <= ARDOP_RESAMPLE_MAX_M);
+	assert_int_equal(ardop_backend_ma_playback_rate(b), rate);
 
 	/* A burst long enough that it cannot fit in the device buffer, so the
 	 * drain genuinely has to wait for the device to consume it. */
@@ -67,24 +71,35 @@ static void test_transmission_tail_is_not_cut(void **state)
 	for (size_t i = 0; i < BURST; i++)
 		tone[i] = (int16_t)((i % 240) * 100 - 12000);
 
+	uint64_t began = ardop_mono_ms();
 	ops.set_ptt(ops.ctx, true);
 	ops.write_audio(ops.ctx, tone, BURST);
 	ops.set_ptt(ops.ctx, false);
+	uint64_t took = ardop_mono_ms() - began;
 
 	uint64_t written = ardop_backend_ma_written(b);
 	uint64_t played = ardop_backend_ma_played_at_unkey(b);
 	assert_int_equal(written, BURST);
 
-	/* Every modem sample became m device samples, plus the interpolator's
-	 * flushed group delay. Nothing may still be sitting in the ring. */
-	uint64_t expect = written * m;
-	assert_true(played >= expect);
+	/* One second in is one second out at the device's rate, plus the
+	 * interpolator's group delay of 12 modem samples, and nothing more. */
+	assert_int_equal(played, rate + (12u * rate + 11999u) / 12000u);
+
+	/* The radio is keyed for that second and a changeover, not longer. */
+	assert_true(took >= 900 && took < 1500);
 
 	/* And no fault along the way: a drain that timed out would latch
 	 * PLAYBACK_LOST and reach the same sample count by giving up. */
 	assert_int_equal(ardop_backend_ma_fault(b), ARDOP_FAULT_NONE);
 
 	ardop_backend_ma_close(b);
+}
+
+static void test_transmission_tail_is_not_cut(void **state)
+{
+	(void)state;
+	tail_is_not_cut_at(48000);
+	tail_is_not_cut_at(44100);
 }
 
 /*
@@ -121,9 +136,8 @@ static void test_capture_is_discarded_during_transmit(void **state)
 	ardop_backend_ma_close(b);
 }
 
-/* Capture must actually deliver samples, and at the modem rate: exactly one
- * output sample per m device samples, with no accumulator anywhere. */
-static void test_capture_delivers_at_the_modem_rate(void **state)
+/* Capture must actually deliver samples. */
+static void test_capture_delivers(void **state)
 {
 	(void)state;
 	ardop_platform_ops ops;
@@ -165,18 +179,51 @@ static void test_block_size_is_sane(void **state)
 	ardop_backend_ma_close(b);
 }
 
-/* The null device runs at a rate the resampler supports, and the ratio is a
- * whole number. A device that is not an integer multiple of 12000 is refused at
- * open, so reaching this point at all is part of the assertion. */
-static void test_rate_ratio_is_integral(void **state)
+/*
+ * Any device rate opens, the two directions may differ, and modem time passes at
+ * the speed of device time whatever the rate.
+ */
+static void test_any_rate_keeps_time(void **state)
+{
+	(void)state;
+	static const struct { unsigned in, out; } cases[] = {
+		{44100, 44100}, {44100, 48000}, {48000, 44100}, {8000, 192000},
+	};
+	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+		ardop_platform_ops ops;
+		ardop_ma_backend *b = open_null_at(&ops, cases[i].in,
+						   cases[i].out);
+		assert_non_null(b);
+		assert_int_equal(ardop_backend_ma_capture_rate(b),
+				 cases[i].in);
+		assert_int_equal(ardop_backend_ma_playback_rate(b),
+				 cases[i].out);
+
+		static int16_t in[ARDOP_LOOP_BLOCK];
+		(void)ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
+		uint64_t began = ardop_mono_ms();
+		size_t total = 0;
+		while (total < 12000) {
+			size_t n = ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
+			assert_true(n > 0 && n <= ARDOP_LOOP_BLOCK);
+			total += n;
+		}
+		uint64_t took = ardop_mono_ms() - began;
+		assert_true(took > 850 && took < 1300);
+		assert_int_equal(ardop_backend_ma_fault(b), ARDOP_FAULT_NONE);
+		ardop_backend_ma_close(b);
+	}
+}
+
+/* A rate our resampler does not take still opens. */
+static void test_odd_rate_is_converted(void **state)
 {
 	(void)state;
 	ardop_platform_ops ops;
-	ardop_ma_backend *b = open_null(&ops);
+	ardop_ma_backend *b = open_null_at(&ops, 47999, 47999);
 	assert_non_null(b);
-	unsigned m = ardop_backend_ma_ratio(b);
-	assert_true(m >= 1);
-	assert_true(m <= ARDOP_RESAMPLE_MAX_M);
+	assert_int_equal(ardop_backend_ma_capture_rate(b), 48000);
+	assert_int_equal(ardop_backend_ma_playback_rate(b), 48000);
 	ardop_backend_ma_close(b);
 }
 
@@ -273,11 +320,12 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_transmission_tail_is_not_cut),
 		cmocka_unit_test(test_capture_is_discarded_during_transmit),
-		cmocka_unit_test(test_capture_delivers_at_the_modem_rate),
+		cmocka_unit_test(test_capture_delivers),
 		cmocka_unit_test(test_block_size_is_sane),
 		cmocka_unit_test(test_capture_loss_faults),
 		cmocka_unit_test(test_playback_loss_does_not_hang_unkey),
-		cmocka_unit_test(test_rate_ratio_is_integral),
+		cmocka_unit_test(test_any_rate_keeps_time),
+		cmocka_unit_test(test_odd_rate_is_converted),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -2,7 +2,7 @@
 #
 # loopback.sh -- a virtual-audio-cable harness for on-air interop testing.
 #
-# Creates two 12 kHz mono PulseAudio/PipeWire null sinks that act as one-way
+# Creates two mono PulseAudio/PipeWire null sinks that act as one-way
 # "RF cables" between two ARDOP stations on the same machine, so the rebuilt
 # ardopb can be run against the inherited ardopcf (or another ardopb) over a
 # real audio path -- the W3 on-air interop step -- with no radio or sound card.
@@ -38,10 +38,9 @@ ARDOPB="$HERE/ardopb"
 
 sink_exists() { pactl list short sinks 2>/dev/null | grep -qw "$1"; }
 
-# The cable rate. 12000 means the modem's resampler is the identity path, which
-# is what every loopback run has used until now -- so the decimate/interpolate
-# chain had never carried an ARQ session over cables at all. 48000 exercises it
-# at m = 4, the ratio a real sound card almost always gives.
+# The cable rate. 12000 means the modem's resampler is the identity path. 48000 is
+# what a real sound card almost always gives, and 44100 what some radios' USB
+# codecs do.
 RATE="${RATE:-12000}"
 
 make_cable() {
@@ -52,7 +51,7 @@ make_cable() {
 		pactl load-module module-null-sink \
 			sink_name="$name" rate="$RATE" channels=1 format=s16le \
 			sink_properties=device.description="ardop_$name" >/dev/null
-		echo "created cable $name (12 kHz mono)"
+		echo "created cable $name ($RATE Hz mono)"
 	fi
 }
 
@@ -66,7 +65,7 @@ drop_cable() {
 cmd_up() {
 	make_cable a2b
 	make_cable b2a
-	echo "cables at ${RATE} Hz (m = $((RATE / 12000)))"
+	echo "cables at ${RATE} Hz"
 	cat <<'EOF'
 
 virtual cables ready. Run two stations (A initiates, B answers):

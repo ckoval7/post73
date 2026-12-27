@@ -41,9 +41,9 @@ void SpineSource::pump()
 		app_device_status ds {};
 		m_modem->deviceStatus(&ds);
 		emit connectionChanged(
-			up, up ? QString("audio %1 Hz, %2x decimation")
-					 .arg(ds.device_rate)
-					 .arg(ds.ratio)
+			up, up ? QString("audio %1 Hz in, %2 Hz out")
+					 .arg(ds.capture_rate)
+					 .arg(ds.playback_rate)
 			       : QString::fromUtf8(ds.detail[0] ? ds.detail
 								: "no audio device"));
 	}

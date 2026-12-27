@@ -6,7 +6,6 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMessageBox>
-#include <QStandardItemModel>
 #include <QTabBar>
 #include <QVBoxLayout>
 #include <cmath>
@@ -36,7 +35,7 @@ void fill(QComboBox *box, const QList<Devices::Item> &items, const QString &chos
 	const auto likely = [&](const QString &part) {
 		QString id;
 		for (const Devices::Item &i : items)
-			if (i.usable && i.name.contains(part, Qt::CaseInsensitive)) {
+			if (i.name.contains(part, Qt::CaseInsensitive)) {
 				if (!id.isEmpty())
 					return QString();
 				id = i.id;
@@ -44,19 +43,15 @@ void fill(QComboBox *box, const QList<Devices::Item> &items, const QString &chos
 		return id;
 	};
 	if (keep.isEmpty())
-		keep = items.size() == 1 && items.first().usable ? items.first().id : likely("USB Audio");
+		keep = items.size() == 1 ? items.first().id : likely("USB Audio");
 	const QString keepName = keep == chosen ? name : box->currentText();
 	box->clear();
 	if (items.isEmpty() && keep.isEmpty())
 		box->addItem(SettingsDialog::tr("None found"));
 	else if (keep.isEmpty())
 		box->addItem(SettingsDialog::tr("Choose one"));
-	for (const Devices::Item &i : items) {
-		box->addItem(i.usable ? i.name : SettingsDialog::tr("%1 (not at 48000 Hz)").arg(i.name), i.id);
-		if (!i.usable)
-			if (auto *m = qobject_cast<QStandardItemModel *>(box->model()))
-				m->item(box->count() - 1)->setEnabled(false);
-	}
+	for (const Devices::Item &i : items)
+		box->addItem(i.name, i.id);
 	if (keep.isEmpty())
 		return;
 	if (box->findData(keep) < 0)
