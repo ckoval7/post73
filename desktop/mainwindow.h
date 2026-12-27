@@ -100,7 +100,11 @@ private:
 	void connectInternet();
 	void stopSession();
 	void sessionOver(bool ok, const QByteArray &why);
-	void onStatus(bool dialing, bool connected);
+	void afterSession();
+	void onStatus(bool connected, const QString &remote, bool listening);
+	void setAnswering(bool on);
+	void onCall(const QString &from);
+	void callOver();
 	void onPrompt(const QJsonObject &p);
 	void onLink(const LinkStatus &s);
 	void setModem(bool up, const QString &why);
@@ -126,7 +130,7 @@ private:
 	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
 		*m_printAct = nullptr, *m_addSender, *m_connectAct,
-		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct;
+		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct, *m_answerAct;
 
 	QMenu *m_messageMenu, *m_moveMenu;
 
@@ -141,10 +145,18 @@ private:
 	Gateway m_gateway;
 	bool m_internet = false;     /* To Winlink itself, without the radio. */
 	bool m_reloadLater = false;  /* Pat has settings to read once this is over. */
+	bool m_applyLater = false;   /* The settings changed while it ran. */
 	bool m_answered = false, m_stopped = false;
 	QString m_progress, m_lastLog, m_promptId;
 	QPointer<QDialog> m_prompt;
 	quint64 m_run = 0;
+
+	/* Answering other stations. */
+	bool m_listening = false;    /* Pat says it is. */
+	bool m_incoming = false;     /* The session in progress is one that called here. */
+	int m_received = 0;
+	QString m_calledAt;
+	QString m_lastCall;          /* How the last one went. */
 
 	/* Trying one gateway after another. */
 	void prepareToTry();

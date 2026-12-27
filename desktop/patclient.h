@@ -75,7 +75,8 @@ public:
 signals:
 	void readyChanged(bool ready);
 	void mailboxChanged();
-	void status(bool dialing, bool connected, const QString &remote);
+	/** remote is the kind of link and the station, as in "ardop:N0CALL". */
+	void status(bool connected, const QString &remote, bool listening);
 	void progress(const QJsonObject &p);
 	void prompt(const QJsonObject &p);
 	void promptGone(const QString &id);

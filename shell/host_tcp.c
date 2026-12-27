@@ -68,6 +68,8 @@ struct ardop_host_tcp {
 	 * since a new client asks with STATE. */
 	const char *state;
 	bool busy;        /* The channel, as last reported by BUSY. */
+	bool attached;    /* A host was there at the last tick. */
+	bool listening;   /* What LISTEN was before it came. */
 
 	uint16_t port;
 	bool announced;   /* the listening event, once an observer exists */
@@ -225,6 +227,12 @@ static void process_line(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 		if (m > 0)
 			emit_cmd(h, out, (size_t)m);
 	}
+	/* Pat hangs up twice after every session, and each time waits up to 30
+	 * seconds to hear that the link is down. Between the two it already is,
+	 * so say it again. */
+	if (strcmp(reply, "DISCONNECT IGNORED") == 0
+	    && rt->link.state == ARDOP_LINK_DISC)
+		ardop_host_tcp_notify(h, "DISCONNECTED");
 }
 
 /* Read and process the command channel. */
@@ -368,7 +376,17 @@ void ardop_host_tcp_service(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 	 * servicing commands first would run the command against the buffer as
 	 * it stood before this tick's data arrived. */
 	service_data(h, rt, now);
+	const bool listening = rt->link.listening;
 	service_cmd(h, rt, now);
+	/* A host that turned LISTEN on and then went away, perhaps in a crash,
+	 * must not leave a station that answers with nobody behind it. */
+	if (h && ardop_net_valid(h->cmd_fd) != h->attached) {
+		h->attached = !h->attached;
+		if (h->attached)
+			h->listening = listening;
+		else
+			rt->link.listening = h->listening;
+	}
 	if (h)
 		notify_state(h, rt);
 }

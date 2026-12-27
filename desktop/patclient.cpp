@@ -310,8 +310,8 @@ void PatClient::onMessage(const QJsonObject &o)
 		emit mailboxChanged();
 	if (o.contains("Status")) {
 		const QJsonObject s = o["Status"].toObject();
-		emit status(s["dialing"].toBool(), s["connected"].toBool(),
-			    s["remote_addr"].toString());
+		emit status(s["connected"].toBool(), s["remote_addr"].toString(),
+			    !s["active_listeners"].toArray().isEmpty());
 	}
 	if (o.contains("Progress"))
 		emit progress(o["Progress"].toObject());

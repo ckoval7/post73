@@ -211,6 +211,11 @@ void MainWindow::buildMenus()
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
 
 	radio->addSeparator();
+	m_answerAct = radio->addAction(tr("&Answer calls from other stations"));
+	m_answerAct->setCheckable(true);
+	connect(m_answerAct, &QAction::toggled, this, &MainWindow::setAnswering);
+
+	radio->addSeparator();
 	m_internetAct = add(radio, tr("Get mail over the &internet"), [this] { connectInternet(); }, QKeySequence("Shift+F9"));
 	m_internetAct->setIcon(icon("internet"));
 	m_internetAct->setIconText(tr("Internet mail"));
@@ -484,6 +489,10 @@ void MainWindow::connectStation()
 		/* Pat looks for the radio's frequency control only when it
 		 * starts, so it has to look again now. */
 		reloadPat({});
+		/* The modem went away during a session and is back. Pat has not
+		 * noticed and would wait for the rest of it forever. */
+		if (m_answered && !m_internet && m_session != RadioPanel::Session::None)
+			m_pat->reload({});
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
 	connect(m_station, &Station::frequency, this, [this](quint64 hz) {
@@ -509,13 +518,18 @@ void MainWindow::connectStation()
 	connect(m_telemetry, &PanelSource::status, this, &MainWindow::onLink);
 
 	connect(m_pat, &PatClient::readyChanged, this, [this](bool ready) {
-		if (ready)
+		if (ready) {
 			refresh();
+		} else {
+			m_listening = false;
+			if (m_incoming)
+				callOver();
+		}
 		updateSession();
 	});
 	connect(m_pat, &PatClient::mailboxChanged, this, &MainWindow::refresh);
-	connect(m_pat, &PatClient::status, this,
-		[this](bool dialing, bool connected) { onStatus(dialing, connected); });
+	connect(m_pat, &PatClient::status, this, &MainWindow::onStatus);
+	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
 	connect(m_pat, &PatClient::progress, this, [this](const QJsonObject &p) {
 		const int total = p["bytes_total"].toInt();
 		if (p["done"].toBool() || total <= 0) {
@@ -579,12 +593,12 @@ void MainWindow::editSettings(bool guided)
 
 void MainWindow::useSettings(const SettingsDialog &d)
 {
-	/* A session may have been started from the keyboard meanwhile. */
-	if (m_session != RadioPanel::Session::None)
-		return;
 	m_settings = d.settings();
 	m_settings.save();
-	applySettings();
+	/* Another station may have called while the window was open. */
+	m_applyLater = m_session != RadioPanel::Session::None;
+	if (!m_applyLater)
+		applySettings();
 	if (!d.newPassword().isEmpty()) {
 		m_station->setPassword(d.newPassword());
 		reloadPat({});
@@ -1450,6 +1464,7 @@ void MainWindow::updateSession()
 	m_enterAct->setEnabled(idle);
 	m_settingsAct->setEnabled(idle);
 	m_guideAct->setEnabled(idle);
+	m_answerAct->setEnabled(m_pat->ready() && (idle || m_incoming));
 
 	QString session = tr("Not in a session"), note;
 	switch (m_session) {
@@ -1458,6 +1473,13 @@ void MainWindow::updateSession()
 			note = tr("1 message waiting to send");
 		else if (m_waiting > 1)
 			note = tr("%1 messages waiting to send").arg(m_waiting);
+		if (m_station->answering()) {
+			session = m_listening ? tr("Answering calls") : tr("Not answering calls yet");
+			note = !m_lastCall.isEmpty() ? m_lastCall
+			       : m_listening ? tr("Answering calls to %1. The radio transmits when a station calls.")
+						       .arg(m_settings.callsign)
+					     : tr("Getting ready to answer calls\u2026");
+		}
 		break;
 	case S::Calling:
 		if (m_internet) {
@@ -1476,7 +1498,8 @@ void MainWindow::updateSession()
 			note = tr("Calling %1\u2026").arg(m_gateway.label());
 		break;
 	case S::Connected:
-		session = m_internet ? tr("Connected to Winlink over the internet") : tr("Connected to %1").arg(m_gateway.call);
+		session = m_internet ? tr("Connected to Winlink over the internet")
+			  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
 		note = m_progress.isEmpty() ? session : m_progress;
 		break;
 	case S::Ending:
@@ -1676,9 +1699,32 @@ void MainWindow::stopSession()
 	updateSession();
 }
 
-void MainWindow::onStatus(bool dialing, bool connected)
+void MainWindow::onStatus(bool connected, const QString &remote, bool listening)
 {
-	Q_UNUSED(dialing);
+	if (listening != m_listening) {
+		m_listening = listening;
+		updateSession();
+	}
+	if (m_incoming) {
+		/* Its last log line, which says how it ended, comes a little later. */
+		if (!connected)
+			QTimer::singleShot(500, this, [this, run = m_run] {
+				if (m_incoming && run == m_run)
+					callOver();
+			});
+		return;
+	}
+	const QString from = remote.section(':', 1);
+	const bool radio = !remote.startsWith("tcp:");
+	if (connected && radio && m_station->answering()
+	    && (m_session == RadioPanel::Session::None
+		|| (m_session == RadioPanel::Session::Calling && !m_internet
+		    && from.compare(m_gateway.call, Qt::CaseInsensitive) != 0))) {
+		onCall(from);
+		return;
+	}
+	if (m_internet && radio)
+		return;
 	if (!connected || m_answered || m_session == RadioPanel::Session::None)
 		return;
 	m_answered = true;
@@ -1695,6 +1741,79 @@ void MainWindow::onStatus(bool dialing, bool connected)
 	updateSession();
 }
 
+/* Pat reads whether to answer from its settings, so it has to be told to look. */
+void MainWindow::setAnswering(bool on)
+{
+	m_station->setAnswering(on);
+	m_lastCall.clear();
+	reloadPat({});
+	updateSession();
+}
+
+void MainWindow::onCall(const QString &from)
+{
+	/* Whatever was about to be called has to wait. The dial goes back to where
+	 * it was when this is over. */
+	m_run++;
+	m_settle.stop();
+	m_busyWait.stop();
+	m_queue.clear();
+	if (!m_promptId.isEmpty())
+		m_pat->answerPrompt(std::exchange(m_promptId, QString()), "abort");
+	if (m_prompt)
+		m_prompt->reject();
+
+	m_gateway = Gateway();
+	m_gateway.call = from;
+	m_incoming = m_answered = true;
+	m_stopped = m_internet = false;
+	m_received = 0;
+	m_calledAt = QTime::currentTime().toString("HH:mm");
+	m_progress.clear();
+	m_lastLog.clear();
+	m_lastCall.clear();
+	m_log.connectedNow();
+	m_session = RadioPanel::Session::Connected;
+	QApplication::alert(this);
+	updateSession();
+}
+
+/* Nobody may be watching, so this says how it went in the panel and not in a
+ * window. */
+void MainWindow::callOver()
+{
+	const bool cut = !m_stopped && !m_lastLog.contains("Disconnected.");
+	const QString mail = m_received == 0 ? tr("No new messages.")
+			     : m_received == 1 ? tr("1 new message.")
+					       : tr("%1 new messages.").arg(m_received);
+	m_lastCall = tr("%1 called at %2.").arg(m_gateway.call, m_calledAt)
+		     + ' ' + mail + (cut ? ' ' + tr("The link was lost before the end.") : QString());
+	m_incoming = false;
+	m_station->sessionEnded();       /* Before it is tuned back. */
+	endTrying();
+	afterSession();
+}
+
+void MainWindow::afterSession()
+{
+	m_session = RadioPanel::Session::None;
+	m_progress.clear();
+	const bool reload = std::exchange(m_reloadLater, false);
+	if (std::exchange(m_applyLater, false)) {
+		/* This restarts the modem, which may still have its ID to send. */
+		QTimer::singleShot(Station::kIdMs, this, [this] {
+			if (m_session == RadioPanel::Session::None)
+				applySettings();
+			else
+				m_applyLater = true;
+		});
+	} else if (reload) {
+		reloadPat({});
+	}
+	refresh();
+	updateSession();
+}
+
 void MainWindow::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_stopped, answered = m_answered;
@@ -1708,12 +1827,7 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	if (answered && !m_internet)
 		m_station->sessionEnded();       /* Before it is tuned back. */
 	endTrying();
-	m_session = RadioPanel::Session::None;
-	m_progress.clear();
-	if (std::exchange(m_reloadLater, false))
-		reloadPat({});
-	refresh();
-	updateSession();
+	afterSession();
 	/* The modem itself may be gone. After a session, leave it alone until it has
 	 * sent its closing station ID. */
 	if (!ok && !stopped && !noAnswer && !m_internet)
@@ -1794,8 +1908,9 @@ void MainWindow::onPrompt(const QJsonObject &p)
 		button(tr("Cancel"), QDialogButtonBox::RejectRole);
 		value = [e] { return e->text(); };
 	} else if (kind == "multi-select") {
-		text->setText(tr("These messages are waiting. Choose the ones to download now. "
-				 "The others stay at the gateway."));
+		text->setText(tr("These messages are waiting. Choose the ones to download now.") + ' '
+			      + (m_incoming ? tr("The others stay with %1.").arg(m_gateway.call)
+					    : tr("The others stay at the gateway.")));
 		QList<QCheckBox *> boxes;
 		for (const QJsonValue &v : p["options"].toArray()) {
 			QString label = v.toObject()["desc"].toString();

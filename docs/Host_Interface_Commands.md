@@ -295,7 +295,8 @@ If in a ARQ session, commands ardopcf to gracefully end the session and places t
 
 - Mode: ANY
 - Arguments: None
-- `DISCONNECT` when not in a session returns `DISCONNECT IGNORED`
+- `DISCONNECT` when not in a session returns `DISCONNECT IGNORED`, and
+  `ardopb` then also sends `DISCONNECTED`
 
 #### DRIVELEVEL
 

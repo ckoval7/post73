@@ -269,8 +269,10 @@ bool Station::writePatConfig(const Settings &s)
 	o["http_addr"] = QStringLiteral("127.0.0.1:%1").arg(m_patPort);
 	o["auto_download_size_limit"] = s.headersFirst ? 0 : -1;
 	/* A Pat set up by hand may answer calls or connect on a timer. Nothing
-	 * may transmit from here unless the person pressed Connect. */
-	o["listen"] = QJsonArray();
+	 * may transmit from here unless the person pressed Connect, or turned
+	 * answering on since the app started. */
+	o["listen"] = !m_answering ? QJsonArray()
+		: QJsonArray {s.modem == Settings::Modem::Ardop ? "ardop" : "varahf"};
 	o["schedule"] = QJsonObject();
 	o["hamlib_rigs"] = QJsonObject {
 		{"radio", QJsonObject {{"address", QStringLiteral("127.0.0.1:%1").arg(m_basePort + 3)},

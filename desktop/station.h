@@ -49,6 +49,9 @@ public:
 
 	/** Writes Pat's settings; the caller then asks Pat to reload. */
 	bool writePatConfig(const Settings &s);
+	/** Whether Pat answers other stations. Takes effect with writePatConfig(). */
+	void setAnswering(bool on) { m_answering = on; }
+	bool answering() const { return m_answering; }
 	void setPassword(const QString &password);
 	bool hasPassword() const;
 
@@ -105,6 +108,7 @@ private:
 	QFile m_log, m_mercuryLog;
 	QString m_mailbox, m_problem;
 	quint16 m_basePort = 0, m_patPort = 0;
+	bool m_answering = false;    /* Never saved: each start of the app begins without. */
 	bool m_wanted = false, m_up = false;
 	bool m_radioUp = false, m_externalUp = false;   /* m_up is both. */
 	int m_patFailures = 0;

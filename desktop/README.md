@@ -98,6 +98,21 @@ It needs no radio or modem. `cms` in `settings.json` sets another server. The
 connection is not encrypted, as on the air; the account password is only used to
 answer a challenge.
 
+## Answering calls
+
+Radio > Answer calls from other stations has Pat listen (`listen` in its settings)
+on the frequency the radio is on, for calls to the station's own callsign. It makes
+the radio transmit without anyone pressing Connect, so it is never saved: it is off
+each time the app starts. The radio panel and the status bar say when it is on, who
+is connected, and afterwards how the call went.
+
+A caller gets the messages in the outbox that are addressed only to that caller.
+A message with "Deliver only when connected directly" ticked goes no other way.
+
+Pat reads its settings only when it starts again, so turning this on or off loses a
+form that is still open in the browser. If the modem is restarted during a call, the
+app has Pat start again too, because Pat does not notice.
+
 ## Forms
 
 File > New form lists Winlink's standard forms (ICS-213, check-ins and so on).
@@ -125,9 +140,9 @@ mailbox. Pat reads and moves messages in them but does not list them, so
 
 ## Not there yet
 
-Things Winlink Express does and this app does not: answering calls from other
-stations, tactical addresses and several callsigns, message receipts, packet and
-PACTOR, radio-only mail, connecting on a schedule, and spelling.
+Things Winlink Express does and this app does not: tactical addresses and several
+callsigns, message receipts, packet and PACTOR, radio-only mail, connecting on a
+schedule, and spelling.
 
 ## Files
 
