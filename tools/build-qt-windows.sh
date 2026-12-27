@@ -4,8 +4,11 @@
 #
 #   tools/build-qt-windows.sh PREFIX
 #
-# It cross-builds the Qt of the Ubuntu or Debian release it runs on, from that
-# release's own source packages, so that Qt matches the qt6-base-dev host tools.
+# It cross-builds the Qt of Ubuntu 24.04, from Ubuntu's own source packages, so
+# that Qt matches the qt6-base-dev host tools there. licenses/README.txt in
+# build-desktop-windows.sh names the same two versions.
+# PREFIX/source gets the parts of the source that hold its licenses.
+#
 # Needs deb-src entries for apt, and the packages qt6-base-dev,
 # qt6-base-dev-tools, g++-mingw-w64-x86-64-posix, dpkg-dev, cmake, ninja-build.
 
@@ -17,7 +20,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
-apt-get source -qq qt6-base qt6-svg
+apt-get source -qq qt6-base=6.4.2+dfsg-21.1build5 qt6-svg=6.4.2-4ubuntu3
 
 cat > toolchain.cmake <<T
 set(CMAKE_SYSTEM_NAME Windows)
@@ -49,3 +52,10 @@ cmake --install base
 cmake -S qt6-svg-*/ -B svg "${common[@]}" -DCMAKE_PREFIX_PATH="$PREFIX"
 cmake --build svg
 cmake --install svg
+
+mkdir -p "$PREFIX/source"
+for module in base svg; do
+	rm -rf "$PREFIX/source/qt6-$module"
+	mkdir "$PREFIX/source/qt6-$module"
+	cp -r qt6-$module-*/src qt6-$module-*/LICENSES "$PREFIX/source/qt6-$module/"
+done

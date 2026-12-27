@@ -120,7 +120,8 @@ jobs:
         run: |
           go=$(go env GOPATH)
           QT_WIN="$RUNNER_TEMP/qt-win" PAT_EXE="$go/bin/windows_amd64/pat.exe" \
-            PAT_LICENSE="$go/pkg/mod/github.com/la5nta/pat@$PAT_VERSION/LICENSE" \
+            PAT_SOURCE="$go/pkg/mod/github.com/la5nta/pat@$PAT_VERSION" \
+            QT_SOURCE="$RUNNER_TEMP/qt-win/source/qt6-base $RUNNER_TEMP/qt-win/source/qt6-svg" \
             FOR_SIGNING=unsigned tools/build-desktop-windows.sh unsigned/app
 
       # The setup program in here is unsigned. On a tag, the next job makes a new one.

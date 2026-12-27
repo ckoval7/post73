@@ -21,10 +21,10 @@ public:
 	void setLevel(float rms, float peak);
 	void clearLevel();
 	QString levelText() const { return m_levelText->text(); }
-	void setGateways(const QList<Gateway> &list);
+	void setGateways(const GatewayLog &log);
 	bool currentGateway(Gateway *g) const;
 	void setHeadersFirst(bool on);
-	void setSession(Session s, bool canConnect);
+	void setSession(Session s, bool canConnect, bool internet = false);
 	void setNote(const QString &text);
 
 signals:

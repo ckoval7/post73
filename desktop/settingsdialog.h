@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTabWidget>
 
 #include "settings.h"
 
@@ -38,10 +39,15 @@ private:
 	bool check();                        /**< Says what is wrong with what is on show. */
 	void showRadio();                    /**< Only the rows this radio uses. */
 	void findDevices();
+	QWidget *callingPage();
 	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
 	Settings m_base;
 	QLineEdit *m_call, *m_locator, *m_password, *m_host;
-	QSpinBox *m_port, *m_drive;
+	QSpinBox *m_port, *m_drive, *m_tryCalls, *m_tryFar;
+	QTabWidget *m_tabs;
+	QList<QCheckBox *> m_bands;
+	QComboBox *m_anyBand;
+	QWidget *m_bandBox;
 	QFormLayout *m_form;
 	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out;
 	QWidget *m_address;
@@ -52,5 +58,5 @@ private:
 	Step m_step = Everything;
 	bool m_up = false;
 	QProcess m_list;
-	QCheckBox *m_record;
+	QCheckBox *m_record, *m_tryNext;
 };

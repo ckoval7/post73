@@ -3,11 +3,15 @@
 # Cross-build the Windows desktop app on Linux and gather what it needs.
 #
 #   QT_WIN=/opt/qt-win PAT_EXE=path/to/pat.exe \
-#   PAT_LICENSE=path/to/pat/LICENSE tools/build-desktop-windows.sh OUTDIR
+#   PAT_SOURCE=path/to/pat QT_SOURCE="path/to/qt6-base path/to/qt6-svg" \
+#   tools/build-desktop-windows.sh OUTDIR
 #
-# QT_WIN is what tools/build-qt-windows.sh makes.
+# QT_WIN is a shared build of qtbase and qtsvg for x86_64-w64-mingw32 (posix
+# threads). tools/build-qt-windows.sh makes it on Ubuntu, and leaves the source
+# trees that QT_SOURCE needs in its source/ folder.
 # PAT_EXE comes from a Pat release, or `GOOS=windows CGO_ENABLED=0 go build`.
-# PAT_LICENSE is the LICENSE file from Pat's source; its licence asks for it.
+# PAT_SOURCE and QT_SOURCE are the source each was built from. The licenses of
+# all that is shipped are gathered from there.
 #
 # With FOR_SIGNING=DIR it also saves what .github/workflows/release.yml needs to
 # pack the installer again around signed programs.
@@ -21,7 +25,8 @@ OUT=$(realpath -m "${1:?usage: build-desktop-windows.sh OUTDIR}")
 QT_WIN=${QT_WIN:-/opt/qt-win}
 : "${PAT_EXE:?set PAT_EXE to pat.exe for Windows}"
 PAT_EXE=$(realpath "$PAT_EXE")
-: "${PAT_LICENSE:?set PAT_LICENSE to the LICENSE file from the source of Pat}"
+: "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
+: "${QT_SOURCE:?set QT_SOURCE to the source of qtbase and of qtsvg}"
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 HOST=x86_64-w64-mingw32
 WORK=$(mktemp -d)
@@ -63,21 +68,26 @@ find "$OUT" \( -name '*.dll' -o -name 'better-ardop.exe' -o -name 'ardopb.exe' \
 	-exec "$HOST-strip" {} +
 
 mkdir -p "$OUT/licenses"
-cp "$ROOT/LICENSE" "$OUT/licenses/better-ardop.txt"
-cp "$PAT_LICENSE" "$OUT/licenses/pat.txt"
+rm -f "$OUT"/licenses/*
+QT_ARGS=()
+for d in $QT_SOURCE; do QT_ARGS+=(--qt-source "$d"); done
+"$ROOT/tools/collect-licenses.py" --pat "$PAT_EXE" --pat-source "$PAT_SOURCE" "${QT_ARGS[@]}" \
+	"$OUT/licenses/licenses.txt"
 cp /usr/share/common-licenses/LGPL-3 "$OUT/licenses/qt-lgpl-3.txt"
 cp /usr/share/common-licenses/GPL-3 "$OUT/licenses/gpl-3.txt"
+cp /usr/share/doc/mingw-w64-common/copyright "$OUT/licenses/mingw-w64.txt"
 cat > "$OUT/licenses/README.txt" <<'T'
-better-ardop.exe, ardopb.exe   better-ardop.txt (https://github.com/ckoval7/better-ardop)
-pat.exe                        pat.txt (https://github.com/la5nta/pat)
+better-ardop.exe, ardopb.exe,  licenses.txt, which also credits everyone whose work
+pat.exe                        is inside them.
 Qt6*.dll, qwindows, qsvg*      Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
-                               Source, with Ubuntu's patches:
-                               https://launchpad.net/ubuntu/noble/+source/qt6-base
-                               https://launchpad.net/ubuntu/noble/+source/qt6-svg
+                               Work by others inside Qt is listed in licenses.txt.
+                               Built from Ubuntu's source packages, unchanged:
+                               https://launchpad.net/ubuntu/+source/qt6-base/6.4.2+dfsg-21.1build5
+                               https://launchpad.net/ubuntu/+source/qt6-svg/6.4.2-4ubuntu3
                                You may replace these files with your own build of Qt.
 libgcc, libstdc++              GCC runtime, under the GPL version 3 with the GCC Runtime
                                Library Exception: gpl-3.txt (https://gcc.gnu.org)
-libwinpthread                  MIT licence (https://www.mingw-w64.org)
+libwinpthread                  mingw-w64.txt (https://www.mingw-w64.org)
 T
 echo "Ready in $OUT"
 

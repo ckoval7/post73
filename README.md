@@ -357,7 +357,10 @@ or tested in CI.
 Forked from [`pflarue/ardop`](https://github.com/pflarue/ardop) (`ardopcf`),
 itself descended from John Wiseman's `ardopc` and Rick Muething's `ARDOP_Win`.
 MIT licensed — see [`LICENSE`](LICENSE); copyright © 2014–2024 Rick Muething,
-John Wiseman, Peter LaRue, and contributors to this fork.
+John Wiseman, Peter LaRue, and contributors to this fork. The desktop app in [`desktop/`](desktop/) also
+ships [Pat](https://getpat.io), the Winlink client by Martin Hebnes Pedersen
+LA5NTA and contributors (MIT), and Qt (LGPL version 3); see
+[its credits](desktop/README.md#credits-and-licenses).
 
 > **On AI assistance.** This rebuild was carried out with substantial AI
 > assistance. That is a deliberate divergence from upstream `ardopcf`, whose

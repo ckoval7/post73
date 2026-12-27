@@ -122,8 +122,11 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			bool ok = false;
 			const quint64 hz = m_rigBuf.left(nl).trimmed().toULongLong(&ok);
 			m_rigBuf.remove(0, nl + 1);
-			if (ok)
-				emit frequency(hz);
+			if (!ok)
+				continue;
+			if (hz == m_tuneTo)
+				m_tuneTo = 0;
+			emit frequency(hz);
 		}
 	});
 }
@@ -309,12 +312,23 @@ void Station::readModem()
 	}
 }
 
+void Station::tune(quint64 hz)
+{
+	m_tuneTo = hz;
+	m_tuneTries = 5;
+	pollRig();
+}
+
 void Station::pollRig()
 {
 	if (m_rig.state() == QAbstractSocket::UnconnectedState) {
 		m_rigBuf.clear();
 		m_rig.connectToHost(QHostAddress(QHostAddress::LocalHost), quint16(m_basePort + 3));
 	} else if (m_rig.state() == QAbstractSocket::ConnectedState) {
+		if (m_tuneTo && m_tuneTries-- > 0)
+			m_rig.write("\\set_freq " + QByteArray::number(m_tuneTo) + '\n');
+		else
+			m_tuneTo = 0;
 		m_rig.write("\\get_freq\n");
 	}
 }

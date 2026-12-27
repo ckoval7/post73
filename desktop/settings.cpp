@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QLocale>
 #include <QObject>
 #include <QRegularExpression>
@@ -66,6 +67,13 @@ Settings Settings::load()
 	s.miles = o["miles"].toBool(s.miles);
 	s.headersFirst = o["headers_first"].toBool();
 	s.record = o["record"].toBool();
+	s.cms = o["cms"].toString(s.cms);
+	s.tryNext = o["try_next"].toBool(s.tryNext);
+	s.anyBand = o["any_band"].toBool();
+	if (o.contains("try_bands"))
+		s.tryBands = o["try_bands"].toVariant().toStringList();
+	s.tryCalls = qBound(1, o["try_calls"].toInt(s.tryCalls), 15);
+	s.tryKm = o["try_km"].toDouble(s.tryKm);
 	return s;
 }
 
@@ -89,6 +97,12 @@ void Settings::save() const
 		{"miles", miles},
 		{"headers_first", headersFirst},
 		{"record", record},
+		{"cms", cms},
+		{"try_next", tryNext},
+		{"any_band", anyBand},
+		{"try_bands", QJsonArray::fromStringList(tryBands)},
+		{"try_calls", tryCalls},
+		{"try_km", tryKm},
 	}));
 }
 
