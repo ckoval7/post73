@@ -31,7 +31,7 @@ struct MailMessage {
 };
 
 /**
- * The Winlink half, which is Pat running out of sight. This class is the only
+ * The Winlink half, which is Pat. This class is the only
  * one that knows Pat's HTTP interface.
  */
 class PatClient : public QObject {
