@@ -10,6 +10,7 @@
 #include <QTabBar>
 #include <QVBoxLayout>
 #include <cmath>
+#include <functional>
 
 namespace {
 QLabel *heading(const QString &t)
@@ -62,6 +63,18 @@ void fill(QComboBox *box, const QList<Devices::Item> &items, const QString &chos
 		box->addItem(SettingsDialog::tr("%1 (not plugged in)").arg(keepName), keep);
 	box->setCurrentIndex(box->findData(keep));
 }
+
+/* Looks again each time it is opened: a radio is often plugged in or switched on
+ * while the window is open. */
+class PortBox : public QComboBox {
+public:
+	std::function<void()> refresh;
+	void showPopup() override
+	{
+		refresh();
+		QComboBox::showPopup();
+	}
+};
 }
 
 SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided, QWidget *parent)
@@ -87,7 +100,12 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_radio->addItems({tr("Thetis (TCI)"), tr("Icom (IC-7300 and others with CI-V)"), tr("Kenwood (CAT)"),
 			   tr("Yaesu (CAT)"), tr("Any other radio, through flrig")});
 	m_radio->setCurrentIndex(int(s.radio));
-	m_serial = new QComboBox;
+	auto *serial = new PortBox;
+	serial->refresh = [this] { fillPorts(); };
+	m_serial = serial;
+	m_serial->setEditable(true);         /* For a port that no list has. */
+	m_serial->setInsertPolicy(QComboBox::NoInsert);
+	m_serial->setToolTip(tr("Choose a port, or type its name"));
 	m_baud = new QComboBox;
 	for (int b : {4800, 9600, 19200, 38400, 57600, 115200})
 		m_baud->addItem(QString::number(b), b);
@@ -99,7 +117,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 		b->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		b->setMinimumContentsLength(20);
 	}
-	fill(m_serial, Devices::serialPorts(), s.serialPort, s.serialPort);
+	fillPorts();
 	for (QComboBox *b : {m_in, m_out})
 		b->addItem(tr("Looking\u2026"));
 
@@ -450,6 +468,30 @@ void SettingsDialog::findDevices()
 		m_list.start(Station::program("ardopb"), {"--list-devices"});
 }
 
+/* What is chosen or typed stays, whether or not it is there now. */
+void SettingsDialog::fillPorts()
+{
+	const QList<Devices::Item> ports = Devices::serialPorts();
+	QString keep = m_serial->count() || !m_serial->currentText().isEmpty() ? serialPort() : m_base.serialPort;
+	if (keep.isEmpty() && ports.size() == 1)
+		keep = ports.first().id;
+	m_serial->clear();
+	for (const Devices::Item &i : ports)
+		m_serial->addItem(i.name, i.id);
+	m_serial->lineEdit()->setPlaceholderText(ports.isEmpty() ? tr("None found. You can type a name")
+								 : tr("Choose one, or type its name"));
+	const int at = m_serial->findData(keep, Qt::UserRole, Qt::MatchFixedString);
+	m_serial->setCurrentIndex(at);
+	if (at < 0)
+		m_serial->setEditText(keep);
+}
+
+QString SettingsDialog::serialPort() const
+{
+	const int at = m_serial->findText(m_serial->currentText());
+	return at < 0 ? Devices::typedPort(m_serial->currentText()) : m_serial->itemData(at).toString();
+}
+
 Settings SettingsDialog::settings() const
 {
 	Settings s = m_base;
@@ -481,7 +523,7 @@ Settings SettingsDialog::settings() const
 		s.flrigHost = m_host->text().trimmed();
 		s.flrigPort = m_port->value();
 	} else {
-		s.serialPort = m_serial->currentData().toString();
+		s.serialPort = serialPort();
 		s.baud = m_baud->currentData().toInt();
 	}
 	/* Kept as they were if the list has not arrived. */
