@@ -146,6 +146,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 
 	const QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
 	restoreGeometry(geometry.value("geometry").toByteArray());
+	m_split->restoreState(geometry.value("panel").toByteArray());
 }
 
 MainWindow::~MainWindow() = default;
@@ -338,6 +339,7 @@ void MainWindow::buildCentre()
 	m_folders->setObjectName("folders");
 	m_folders->setAccessibleName(tr("Folders"));
 	m_folders->setFixedWidth(200);
+	m_folders->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 	m_folders->setItemDelegate(new FolderDelegate(this));
 	m_folders->setMouseTracking(true);
 	const struct { const char *icon; QString name; } folders[] = {
@@ -423,7 +425,10 @@ void MainWindow::buildCentre()
 	split->setStretchFactor(0, 2);
 	split->setStretchFactor(1, 3);
 
-	auto *mail = new QHBoxLayout;
+	auto *mailBox = new QWidget;
+	mailBox->setMinimumHeight(200);
+	auto *mail = new QHBoxLayout(mailBox);
+	mail->setContentsMargins(0, 0, 0, 0);
 	mail->setSpacing(0);
 	mail->addWidget(m_folders);
 	mail->addWidget(split, 1);
@@ -450,8 +455,15 @@ void MainWindow::buildCentre()
 	m_strip->setMinimumHeight(40);
 	m_strip->hide();
 	all->addWidget(m_strip);
-	all->addLayout(mail, 1);
-	all->addWidget(m_panel);
+	m_split = new QSplitter(Qt::Vertical);
+	m_split->setObjectName("panelSplit");
+	m_split->setChildrenCollapsible(false);
+	m_split->addWidget(mailBox);
+	m_split->addWidget(m_panel);
+	m_split->setStretchFactor(0, 1);     /* A bigger window is for mail; the panel keeps its height. */
+	m_split->setStretchFactor(1, 0);
+	m_split->handle(1)->setToolTip(tr("Drag to resize the radio panel"));
+	all->addWidget(m_split, 1);
 	setCentralWidget(centre);
 
 	m_dot = new QLabel;
@@ -724,6 +736,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
 		}
 	QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
 	geometry.setValue("geometry", saveGeometry());
+	geometry.setValue("panel", m_split->saveState());
 	hide();
 	m_live.close();
 	m_map->quit();
@@ -1632,6 +1645,7 @@ void MainWindow::updateSession()
 	m_answerAct->setEnabled(m_pat->ready() && (idle || m_incoming));
 
 	QString session = tr("Not in a session"), note;
+	RadioPanel::Activity card;
 	switch (m_session) {
 	case S::None:
 		if (m_waiting == 1)
@@ -1658,20 +1672,36 @@ void MainWindow::updateSession()
 		if (m_trying && m_total > 1)
 			session += tr(", %1 of %2").arg(m_called + (m_settle.isActive() ? 1 : 0)).arg(m_total);
 		if (m_settle.isActive())
-			note = (m_called ? tr("Next is %1\u2026") : tr("Tuning to %1\u2026")).arg(m_gateway.label());
+			note = tr("Tuning to %1\u2026").arg(m_gateway.label());
 		else if (m_trying && m_promptId.isEmpty())
 			note = tr("Calling %1\u2026").arg(m_gateway.label());
+		card = activity(note);
 		break;
 	case S::Connected:
 		session = m_internet ? tr("Connected to Winlink over the internet")
 			  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
 		note = !m_progress.isEmpty() ? m_progress : m_internet ? tr("Connected to Winlink. Checking for mail\u2026") : session;
+		if (!m_internet) {
+			/* Not how many were tried: beside "Connected", that bar would look
+			 * like the progress of the mail. */
+			card.headline = session;
+			card.detail = !m_progress.isEmpty() ? m_progress
+				      : m_gateway.dialKhz > 0 ? m_gateway.label() : QString();
+			card.connected = true;
+		}
 		break;
 	case S::Ending:
 		session = m_answered || m_internet ? tr("Ending the session") : tr("Stopping the call");
 		note = session + tr("\u2026");
+		if (!m_internet) {
+			if (!m_answered)
+				card = activity({});
+			card.headline = note;
+			card.connected = m_answered;
+		}
 		break;
 	}
+	m_panel->setActivity(card);
 	m_stSession->setText(session);
 	QString tip;
 	if (idle && !m_heard.isEmpty()) {
@@ -1683,7 +1713,7 @@ void MainWindow::updateSession()
 			m_station->note(heard);
 		tip = m_heard.history(now);
 	}
-	m_panel->setNote(note, tip);
+	m_panel->setNote(card.headline.isEmpty() ? note : QString(), tip);
 	if (m_internet && !idle)
 		showResult(note, false);
 	updateSignals();
@@ -1717,6 +1747,41 @@ void MainWindow::updateMap(const QString &session)
 	else if (m_session == S::Connected && !m_progress.isEmpty())
 		text += ". " + m_progress;
 	m_map->setSession(phase, m_gateway, text);
+}
+
+/* What the panel shows of a call: how far down the list it is, and who didn't answer. */
+RadioPanel::Activity MainWindow::activity(const QString &detail) const
+{
+	using A = RadioPanel::Activity;
+	A a;
+	if (!m_trying || m_incoming || m_total < 2) {
+		a.headline = tr("Calling %1").arg(m_gateway.call);
+		a.detail = detail;
+		return a;
+	}
+	a.headline = tr("Trying gateway %1 of %2").arg(m_tried.size() + 1).arg(m_total);
+	a.detail = detail;
+	QStringList silent, busy, all;
+	for (const Tried &t : m_tried) {
+		a.steps << A::Tried;
+		QStringList &l = t.busy ? busy : silent;
+		l.removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
+		l.prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
+		all << (t.busy ? tr("%1: the channel stayed busy") : tr("%1: no answer")).arg(t.gateway.label());
+	}
+	a.steps << A::Now;
+	for (int i = 0; i < m_queue.size(); i++)
+		a.steps << A::Ahead;
+	QStringList about;
+	if (!m_answered && !m_stopped && !m_queue.isEmpty())
+		about << tr("Next is %1.").arg(m_queue.first().call);
+	if (!silent.isEmpty())
+		about << tr("No answer from %1.").arg(silent.join(", "));
+	if (!busy.isEmpty())
+		about << tr("Skipped because the channel stayed busy: %1.").arg(busy.join(", "));
+	a.footnote = about.join(' ');
+	a.tip = all.join('\n');
+	return a;
 }
 
 void MainWindow::findGateway()
@@ -1845,6 +1910,7 @@ void MainWindow::dial(PatClient::Reply done)
 void MainWindow::prepareToTry()
 {
 	m_queue.clear();
+	m_tried.clear();
 	m_called = m_total = m_busy = m_closed = 0;
 	m_homeHz = m_hz;
 	const Gateway from = m_gateway;
@@ -1873,6 +1939,7 @@ bool MainWindow::tryNext(bool noAnswer)
 	}
 	if (m_queue.isEmpty() || !canConnect())
 		return false;
+	m_tried << Tried {m_gateway, m_busySkip};
 	m_gateway = m_queue.takeFirst();
 	tuneAndCall();
 	return true;

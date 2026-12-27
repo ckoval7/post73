@@ -26,6 +26,7 @@ class ComposeWindow;
 class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
+class QSplitter;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -118,6 +119,7 @@ private:
 	void setModem(bool up, const QString &why);
 	void onFrame(const FrameRecord &f);
 	void updateSession();
+	RadioPanel::Activity activity(const QString &detail) const;
 	void updateSignals();
 	void showLog();
 	void showMap();
@@ -144,6 +146,7 @@ private:
 	QTextBrowser *m_text;
 	QWidget *m_files;
 	RadioPanel *m_panel;
+	QSplitter *m_split;         /* Mail above, the radio panel below. */
 	QWidget *m_strip;
 	QLabel *m_stripText;
 	QToolButton *m_stripClose;
@@ -198,6 +201,8 @@ private:
 	void endTrying();
 	bool m_trying = false, m_busySkip = false;
 	QList<Gateway> m_queue;
+	struct Tried { Gateway gateway; bool busy; };
+	QList<Tried> m_tried;        /* Before the one being called now. */
 	int m_called = 0, m_total = 0, m_busy = 0, m_closed = 0;
 	quint64 m_homeHz = 0;        /* Where the dial was before. */
 	QTimer m_settle;             /* Listens on a new frequency before calling. */

@@ -10,7 +10,7 @@ namespace {
 constexpr int kAxis = 18;           /* Height of the frequency labels. */
 constexpr float kSpanHz = 3000.0f;
 constexpr float kRangeDb = 45.0f;
-constexpr int kHistory = 600;
+constexpr int kHistory = 2160;      /* Enough for the height of a 4K screen. */
 const QColor kGround(0x0d, 0x24, 0x36);
 
 /* Navy to pale yellow. Brightness rises all the way, so stronger always reads
@@ -32,7 +32,6 @@ QRgb colour(float t)
 
 Waterfall::Waterfall(QWidget *parent) : QWidget(parent)
 {
-	setFixedSize(sizeHint());
 	setAccessibleName(tr("Waterfall"));
 }
 
@@ -106,6 +105,7 @@ void Waterfall::paintEvent(QPaintEvent *)
 		const qreal dpr = devicePixelRatioF();
 		const int rows = std::min(int(std::ceil(canvas.height() * dpr)), kHistory);
 		const qreal perHz = width() / kSpanHz;
+		p.setRenderHint(QPainter::SmoothPixmapTransform);     /* Across, that is. */
 		p.drawImage(QRectF(m_firstBin * m_binHz * perHz, 0, m_bins * m_binHz * perHz, rows / dpr),
 			    m_img, QRectF(0, 0, m_bins, rows));
 	} else {
@@ -120,7 +120,14 @@ void Waterfall::paintEvent(QPaintEvent *)
 	p.setFont(f);
 	p.setPen(QColor(0x4a, 0x55, 0x60));
 	const QRectF axis(0, height() - kAxis, width(), kAxis);
-	p.drawText(axis, Qt::AlignLeft | Qt::AlignBottom, tr("0 Hz"));
-	p.drawText(axis, Qt::AlignHCenter | Qt::AlignBottom, tr("1500 Hz"));
-	p.drawText(axis, Qt::AlignRight | Qt::AlignBottom, tr("3000 Hz"));
+	const int step = width() >= 560 ? 500 : 1500;
+	for (int hz = 0; hz <= int(kSpanHz); hz += step) {
+		const QRectF at(width() * hz / kSpanHz - 40, axis.top(), 80, kAxis);
+		if (hz == 0)
+			p.drawText(axis, Qt::AlignLeft | Qt::AlignBottom, tr("%1 Hz").arg(hz));
+		else if (hz == int(kSpanHz))
+			p.drawText(axis, Qt::AlignRight | Qt::AlignBottom, tr("%1 Hz").arg(hz));
+		else
+			p.drawText(at, Qt::AlignHCenter | Qt::AlignBottom, tr("%1 Hz").arg(hz));
+	}
 }
