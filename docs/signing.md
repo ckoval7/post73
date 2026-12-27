@@ -1,9 +1,9 @@
-# Signed Windows releases
+# Releases
 
 A tag that starts with `v` makes `.github/workflows/release.yml` build the Windows app,
 sign it with Azure Artifact Signing, upload the signed setup program to VirusTotal and
-publish it as a release. Nothing else is signed: not `main`, and not a run started by hand
-from the Actions page, which only builds.
+publish it as a release, together with the Linux downloads. Nothing else is signed: not
+`main`, and not a run started by hand from the Actions page, which only builds and checks.
 
 Everything in the setup program that Windows loads is signed: the app, the modem, Pat, the
 Qt libraries and the uninstaller. Then the setup program itself is signed.
@@ -16,15 +16,14 @@ environment directly.
 1. Set the version in the `project(...)` line of `desktop/CMakeLists.txt` and commit it.
 2. Tag that commit with the same version and push the tag:
    `git tag v0.2.0 && git push origin v0.2.0`
-   Or make a release on GitHub's website and let it create the tag. The setup program is
-   added to it about half an hour later.
+   Or make a release on GitHub's website and let it create the tag. The setup program
+   and Linux downloads are added to it about 20 minutes later.
 
 To try the process without making a finished release, add a suffix, such as `v0.2.0-rc.1`.
 It is signed and scanned the same way, and published as a prerelease.
 
-The first release also builds Qt for Windows and keeps it as a prerelease called "Qt for the
-Windows build". Later releases use that copy, so don't delete it. It is built again only when
-`tools/build-qt-windows.sh` changes.
+A release takes about ten minutes longer when Qt for Windows has to be built first. GitHub
+keeps the finished one for later runs, but forgets it after a week without use.
 
 If a job fails for a reason outside the code, use **Re-run failed jobs**. The jobs that
 passed are not run again.

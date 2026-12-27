@@ -45,7 +45,10 @@ typedef struct {
  * Real ports only: an entry appears because the operating system says a driver
  * is bound to it, not because a device node might exist. On Linux that is what
  * keeps `ttyS0` through `ttyS31` -- which exist on every machine and answer to
- * nothing -- out of a list whose whole purpose is to be short enough to read.
+ * nothing -- out of a list whose whole purpose is to be short enough to read. On
+ * Windows it is every port in use there, virtual ones included.
+ *
+ * Names are UTF-8, in no particular order.
  *
  * @return Ports written (0..@p max).
  */

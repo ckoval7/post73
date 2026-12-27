@@ -30,13 +30,18 @@ Print is left out if Qt was built without its PrintSupport module.
 
 - Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux with the
   Qt from `tools/build-qt-windows.sh` and,
-  with `nsis` installed, makes a setup program. It installs for the current user
-  without an administrator. It is not signed, so Windows warns about it. Releases
-  are signed: a `v*` tag builds, signs and publishes one (`docs/signing.md`).
-- Debian and Ubuntu: `tools/package-desktop-deb.sh` makes a package for the
-  release it is built on and later ones.
+  with `nsis` installed, makes a setup program. It asks whether to install
+  for one user, which needs no administrator, or for everyone on the PC. It is
+  not signed, so Windows warns about it. Releases are signed: a `v*` tag builds,
+  signs and publishes one (`docs/signing.md`).
+- Linux: `tools/build-linux-packages.sh` makes both downloads in a Debian 12
+  container, for the kind of processor it runs on. `tools/check-linux-package.sh`
+  tries one on a clean system.
+  - `tools/package-desktop-deb.sh` makes the package for Debian, Ubuntu and
+    Raspberry Pi OS, for the release it is built on and later ones.
+  - `tools/package-appimage.sh` makes the AppImage, which carries its own Qt.
 
-Both take their version from `desktop/CMakeLists.txt`, and both replace an installed
+All take their version from `desktop/CMakeLists.txt`, and both replace an installed
 Better ARDOP, the app's name up to version 0.4.
 
 ## Radios

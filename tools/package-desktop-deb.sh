@@ -8,6 +8,8 @@
 #   cmake --build desktop/build
 #   PAT=path/to/pat PAT_SOURCE=path/to/pat/source tools/package-desktop-deb.sh dist
 #
+# DEB_VERSION=0.5.0~rc.1 gives a test package a version that 0.5.0 will replace.
+#
 # It uses the distribution's Qt, so it installs on the release it was built on
 # and later ones. The modem and Pat go in a private folder, out of the way of
 # the `pat` package.
@@ -20,6 +22,7 @@ OUT=$(realpath -m "${1:-dist}")
 PAT=$(realpath "$PAT")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
+VERSION=${DEB_VERSION:-$VERSION}
 TAGLINE=$(sed -n 's/^set(TAGLINE "\(.*\)").*/\1/p' "$ROOT/desktop/CMakeLists.txt")
 ARCH=$(dpkg --print-architecture)
 WORK=$(mktemp -d)

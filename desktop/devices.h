@@ -14,6 +14,8 @@ struct Audio {
 };
 
 QList<Item> serialPorts();
+/** A port typed by hand, as the modem takes it. */
+QString typedPort(const QString &text);
 /** Reads what `ardopb --list-devices` prints. */
 Audio parseAudio(const QString &listing);
 }
