@@ -18,7 +18,7 @@ You don't need to install .NET.
 - **Organize your mail** in folders, keep contacts and address groups, and send attachments and smaller copies of photos.
 - **Find a gateway** you're likely to reach. If it doesn't answer, Post73 can try the next one.
 - **Fill out Winlink forms** such as ICS-213, request weather data (GRIB) and bulletins, send position reports and keep an ICS-309 log.
-- **Check the gateway map** for accurate distances and bearings from your station, even when you're offline.
+- **Check the gateway map** for accurate distances and bearings from your station, even when you're offline. You can keep it open in its own window and watch your calls live.
 - **Send and receive mail over the internet** without a radio.
 - **Answer calls** from other stations automatically if you turn this on.
 - **See who's on the frequency**, check signal reports and follow the live log for Post73 and the modem.

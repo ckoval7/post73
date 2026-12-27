@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "mapwindow.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -126,6 +127,9 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_pat = new PatClient(this);
 	m_telemetry = new TelemetryClient(this);
 
+	m_map = std::make_unique<MapWindow>(m_pat, &m_log);
+	m_map->useSettings(m_settings);
+
 	setWindowTitle(tr("Post73"));
 	resize(1280, 820);
 	setMinimumSize(980, 620);
@@ -143,6 +147,8 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	const QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
 	restoreGeometry(geometry.value("geometry").toByteArray());
 }
+
+MainWindow::~MainWindow() = default;
 
 void MainWindow::buildMenus()
 {
@@ -189,6 +195,8 @@ void MainWindow::buildMenus()
 	const QString names[] = {tr("&Inbox"), tr("&Outbox"), tr("&Sent"), tr("&Drafts"), tr("&Archive"), tr("D&eleted")};
 	for (int i = 0; i < Own; i++)
 		add(view, names[i], [this, i] { m_folders->setCurrentRow(i); }, QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)));
+	view->addSeparator();
+	add(view, tr("Gateway &map"), [this] { showMap(); }, QKeySequence("Ctrl+M"));
 	view->addSeparator();
 	add(view, tr("&Refresh"), [this] { refresh(); }, QKeySequence::Refresh);
 
@@ -637,6 +645,7 @@ void MainWindow::begin()
 		}
 	} else {
 		applySettings();
+		m_map->restore();
 	}
 }
 
@@ -669,6 +678,7 @@ void MainWindow::useSettings(const SettingsDialog &d)
 void MainWindow::applySettings()
 {
 	setWindowTitle(tr("Post73: %1").arg(m_settings.callsign));
+	m_map->useSettings(m_settings);
 	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
 				  ? m_settings.radioName()
 				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));
@@ -716,6 +726,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
 	geometry.setValue("geometry", saveGeometry());
 	hide();
 	m_live.close();
+	m_map->quit();
 	m_pat->stop();
 	m_station->stop();
 	e->accept();
@@ -1682,6 +1693,30 @@ void MainWindow::updateSession()
 	m_stLast->setText(last.isValid()
 		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
 		: QString());
+	updateMap(session);
+}
+
+void MainWindow::showMap() { m_map->open(); }
+
+void MainWindow::updateMap(const QString &session)
+{
+	using S = RadioPanel::Session;
+	using P = MapWindow::Phase;
+	if (m_session == S::None || m_internet) {        /* The internet has no place on it. */
+		const bool say = m_session != S::None || m_station->answering();
+		m_map->setSession(P::Idle, {}, say ? session : QString());
+		return;
+	}
+	const P phase = m_session == S::Connected || (m_session == S::Ending && m_answered) ? P::Connected
+			: m_session == S::Ending ? P::Ending
+			: m_settle.isActive() ? P::Next
+			: !m_promptId.isEmpty() ? P::Waiting : P::Calling;
+	QString text = session;
+	if (phase == P::Waiting)
+		text += tr(". Waiting for a clear channel\u2026");
+	else if (m_session == S::Connected && !m_progress.isEmpty())
+		text += ". " + m_progress;
+	m_map->setSession(phase, m_gateway, text);
 }
 
 void MainWindow::findGateway()
@@ -1709,6 +1744,7 @@ void MainWindow::findGateway()
 	Gateway g;
 	const bool go = d.exec() == QDialog::Accepted && d.chosen(&g);
 	m_panel->setGateways(m_log, m_settings.modemKey());         /* Favorites may have changed. */
+	m_map->reload();                                            /* So may the list. */
 	if (!go)
 		return;
 	m_log.use(g);
@@ -1973,6 +2009,7 @@ void MainWindow::callOver()
 	m_lastCall = tr("%1 called at %2.").arg(m_gateway.call, m_calledAt)
 		     + ' ' + mail + (cut ? ' ' + tr("The connection dropped before the session ended.") : QString());
 	m_incoming = false;
+	m_map->finished(m_gateway, MapWindow::Result::Connected);
 	m_station->sessionEnded();       /* Before it is tuned back. */
 	m_heard.clear();                 /* The call was heard too, and is in the line above. */
 	endTrying();
@@ -2006,6 +2043,11 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 			      && !m_lastLog.contains("modem closed");
 	if (noAnswer && !stopped && !m_busySkip && !m_internet)
 		m_log.record(m_gateway, false);
+	if (!m_internet)
+		m_map->finished(m_gateway, answered ? MapWindow::Result::Connected
+					   : stopped ? MapWindow::Result::Stopped
+					   : m_busySkip ? MapWindow::Result::Busy
+					   : noAnswer ? MapWindow::Result::NoAnswer : MapWindow::Result::Failed);
 	if (m_trying && !answered && !stopped && tryNext(noAnswer))
 		return;
 	const bool triedAll = m_trying && !answered && (noAnswer || m_busySkip) && canConnect();
