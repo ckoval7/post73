@@ -2,6 +2,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 /** Where the app keeps its files, and small helpers for reading them. */
 namespace Files {
@@ -17,6 +18,14 @@ bool write(const QString &file, const QJsonDocument &doc);
 struct Settings {
 	QString callsign;
 	QString locator;
+	enum class Radio { Thetis, Icom, Kenwood, Yaesu, Flrig };
+	Radio radio = Radio::Thetis;
+	QString audioIn, audioOut;          /**< Sound device ids, unless Thetis. */
+	QString audioInName, audioOutName;  /**< To show while one is unplugged. */
+	QString serialPort;                 /**< Icom, Kenwood and Yaesu. */
+	int baud = 115200;
+	QString flrigHost = QStringLiteral("127.0.0.1");
+	int flrigPort = 12345;
 	QString tciHost = QStringLiteral("127.0.0.1");
 	int tciPort = 50001;
 	int drive = 100;            /**< Transmit audio level, percent. */
@@ -31,4 +40,8 @@ struct Settings {
 	static bool validCallsign(const QString &s);
 	static bool validLocator(const QString &s);
 	QString distance(double km) const;
+
+	bool usesSerial() const { return radio == Radio::Icom || radio == Radio::Kenwood || radio == Radio::Yaesu; }
+	QString radioName() const;          /**< "Icom over USB" and so on. */
+	QStringList radioArgs() const;      /**< The modem's options for it. */
 };

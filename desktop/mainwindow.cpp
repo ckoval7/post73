@@ -173,6 +173,7 @@ void MainWindow::buildMenus()
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
 
 	QMenu *tools = menuBar()->addMenu(tr("&Tools"));
+	m_guideAct = add(tools, tr("&Guided setup\u2026"), [this] { editSettings(true); });
 	QAction *book = add(tools, tr("&Address book"), [this] { openAddressBook(); }, QKeySequence("Ctrl+B"));
 	book->setIcon(icon("contacts"));
 	add(tools, tr("Open the &log folder"),
@@ -443,11 +444,20 @@ void MainWindow::begin()
 	}
 }
 
-void MainWindow::editSettings(bool firstRun)
+void MainWindow::editSettings(bool guided)
 {
-	SettingsDialog d(m_settings, m_station->hasPassword(), firstRun, this);
-	if (d.exec() != QDialog::Accepted)
-		return;
+	SettingsDialog d(m_settings, m_station->hasPassword(), guided, this);
+	connect(&d, &SettingsDialog::tryRadio, this, [this, &d] { useSettings(d); });
+	connect(m_station, &Station::modemUp, &d, [&d] { d.showModem(true, {}); });
+	connect(m_station, &Station::modemDown, &d, [&d](const QString &why) { d.showModem(false, why); });
+	connect(m_station, &Station::frequency, &d, &SettingsDialog::showFrequency);
+	connect(m_telemetry, &PanelSource::audioLevel, &d, [this, &d] { d.showLevel(m_panel->levelText()); });
+	if (d.exec() == QDialog::Accepted && !guided)
+		useSettings(d);              /* The guided setup has used them already. */
+}
+
+void MainWindow::useSettings(const SettingsDialog &d)
+{
 	/* A session may have been started from the keyboard meanwhile. */
 	if (m_session != RadioPanel::Session::None)
 		return;
@@ -463,7 +473,7 @@ void MainWindow::editSettings(bool firstRun)
 void MainWindow::applySettings()
 {
 	setWindowTitle(tr("Better ARDOP: %1").arg(m_settings.callsign));
-	m_panel->setRadio(tr("Thetis over TCI"));
+	m_panel->setRadio(m_settings.radioName());
 	setModem(false, tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
@@ -927,6 +937,7 @@ void MainWindow::updateSession()
 	m_findAct->setEnabled(idle && m_pat->ready());
 	m_enterAct->setEnabled(idle);
 	m_settingsAct->setEnabled(idle);
+	m_guideAct->setEnabled(idle);
 
 	QString session = tr("Not in a session"), note;
 	switch (m_session) {

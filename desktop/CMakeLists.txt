@@ -26,6 +26,7 @@ add_executable(better-ardop
     main.cpp
     addressbook.cpp
     composewindow.cpp
+    devices.cpp
     gateways.cpp
     gatewaydialog.cpp
     mailmodel.cpp
@@ -42,6 +43,8 @@ add_executable(better-ardop
     ${ARDOP_ROOT}/gui/telemetryclient.cpp
     ${ARDOP_ROOT}/gui/panelsource.h
     ${ARDOP_ROOT}/shell/telemetry.c
+    # Finds serial ports, for Settings.
+    ${ARDOP_ROOT}/shell/serialports.c
 )
 target_include_directories(better-ardop PRIVATE
     ${ARDOP_ROOT} ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)

@@ -3,12 +3,14 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QObject>
 #include <QRegularExpression>
 #include <QSaveFile>
 
 namespace {
 QString g_dir;
 bool g_isolated = false;
+const QStringList kRadioKeys {"thetis", "icom", "kenwood", "yaesu", "flrig"};   /* As Settings::Radio. */
 }
 
 void Files::setDataDir(const QString &dir)
@@ -48,6 +50,16 @@ Settings Settings::load()
 	const QJsonObject o = Files::read(Files::path("settings.json")).object();
 	s.callsign = o["callsign"].toString();
 	s.locator = o["locator"].toString();
+	const int radio = int(kRadioKeys.indexOf(o["radio"].toString()));
+	s.radio = radio < 0 ? Radio::Thetis : Radio(radio);
+	s.audioIn = o["audio_in"].toString();
+	s.audioOut = o["audio_out"].toString();
+	s.audioInName = o["audio_in_name"].toString();
+	s.audioOutName = o["audio_out_name"].toString();
+	s.serialPort = o["serial_port"].toString();
+	s.baud = o["baud"].toInt(s.baud);
+	s.flrigHost = o["flrig_host"].toString(s.flrigHost);
+	s.flrigPort = o["flrig_port"].toInt(s.flrigPort);
 	s.tciHost = o["tci_host"].toString(s.tciHost);
 	s.tciPort = o["tci_port"].toInt(s.tciPort);
 	s.drive = qBound(1, o["drive"].toInt(s.drive), 100);
@@ -62,6 +74,15 @@ void Settings::save() const
 	Files::write(Files::path("settings.json"), QJsonDocument(QJsonObject {
 		{"callsign", callsign},
 		{"locator", locator},
+		{"radio", kRadioKeys[int(radio)]},
+		{"audio_in", audioIn},
+		{"audio_out", audioOut},
+		{"audio_in_name", audioInName},
+		{"audio_out_name", audioOutName},
+		{"serial_port", serialPort},
+		{"baud", baud},
+		{"flrig_host", flrigHost},
+		{"flrig_port", flrigPort},
 		{"tci_host", tciHost},
 		{"tci_port", tciPort},
 		{"drive", drive},
@@ -82,6 +103,31 @@ bool Settings::validLocator(const QString &s)
 	static const QRegularExpression re("^[A-R]{2}[0-9]{2}([a-x]{2})?$",
 					   QRegularExpression::CaseInsensitiveOption);
 	return re.match(s).hasMatch();
+}
+
+QString Settings::radioName() const
+{
+	switch (radio) {
+	case Radio::Thetis: return QObject::tr("Thetis over TCI");
+	case Radio::Icom: return QObject::tr("Icom over USB");
+	case Radio::Kenwood: return QObject::tr("Kenwood over CAT");
+	case Radio::Yaesu: return QObject::tr("Yaesu over CAT");
+	case Radio::Flrig: return QObject::tr("Radio through flrig");
+	}
+	return {};
+}
+
+QStringList Settings::radioArgs() const
+{
+	if (radio == Radio::Thetis)
+		return {"--tci", QStringLiteral("%1:%2").arg(tciHost).arg(tciPort)};
+	const QString ptt =
+		radio == Radio::Flrig
+			? QStringLiteral("flrig:%1:%2").arg(flrigHost).arg(flrigPort)
+			: QStringLiteral("%1:%2:%3")
+				  .arg(radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)], serialPort)
+				  .arg(baud);
+	return {"--audio", audioIn, audioOut, "--ptt", ptt};
 }
 
 QString Settings::distance(double km) const

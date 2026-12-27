@@ -83,11 +83,12 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 		m_rig.abort();
 		m_rigTimer.stop();
 		emit frequency(0);
+		if (!m_wanted)
+			return;              /* Stopped on purpose. */
 		if (m_problem.isEmpty())
 			m_problem = tr("The modem stopped");
 		emit modemDown(m_problem);
-		if (m_wanted)
-			m_modemRetry.start();
+		m_modemRetry.start();
 	});
 	m_modemRetry.setSingleShot(true);
 	m_modemRetry.setInterval(kModemRetryMs);
@@ -129,7 +130,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 
 Station::~Station() { stop(); }
 
-QString Station::program(const QString &name) const
+QString Station::program(const QString &name)
 {
 	const QDir dir(QCoreApplication::applicationDirPath());
 #ifdef Q_OS_WIN
@@ -254,12 +255,12 @@ void Station::startModem()
 
 	m_problem.clear();
 	QStringList args {m_settings.callsign,
-			  "--tci", QStringLiteral("%1:%2").arg(m_settings.tciHost).arg(m_settings.tciPort),
 			  "--host", QString::number(m_basePort),
 			  "--telemetry", QString::number(m_basePort + 2),
 			  "--rigctl", QString::number(m_basePort + 3),
 			  "--drive", QString::number(m_settings.drive),
 			  "--parent"};
+	args += m_settings.radioArgs();
 	if (m_settings.record)
 		args << "--log" << QDir::toNativeSeparators(Files::path("recordings"));
 	m_modem.start(program("ardopb"), args);
@@ -273,11 +274,25 @@ void Station::readModem()
 		m_log.write(raw);
 		m_log.flush();
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
-		if (line.contains("cannot reach") || line.contains("not a TCI server"))
+		if (line.startsWith("ptt: cannot reach flrig"))
+			m_problem = tr("flrig is not answering at %1:%2")
+					    .arg(m_settings.flrigHost).arg(m_settings.flrigPort);
+		else if (line.contains("cannot reach") || line.contains("not a TCI server"))
 			m_problem = tr("Thetis is not answering at %1:%2")
 					    .arg(m_settings.tciHost).arg(m_settings.tciPort);
 		else if (line.contains("never said it was"))
 			m_problem = tr("Thetis answered, but the radio is not ready");
+		else if (line.startsWith("ptt: open"))
+			m_problem = tr("%1 could not be opened. Another program may be using it")
+					    .arg(m_settings.serialPort);
+		else if (line.startsWith("ptt: no answer from") || line.startsWith("ptt: the radio did not answer"))
+			m_problem = tr("The radio is not answering. Check that it is on, and its port and speed");
+		else if (line.startsWith("audio: no device called"))
+			m_problem = tr("The radio's sound device is not plugged in");
+		else if (line.startsWith("audio: this device runs at"))
+			m_problem = tr("Set the radio's sound devices to 48000 Hz in the system's sound settings");
+		else if (line.startsWith("audio: cannot"))
+			m_problem = tr("The radio's sound device could not be opened");
 		else if (line.startsWith("fault:"))
 			m_problem = tr("The connection to the radio was lost");
 

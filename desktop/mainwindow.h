@@ -16,6 +16,7 @@
 #include "telemetryclient.h"
 
 class ComposeWindow;
+class SettingsDialog;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -59,7 +60,8 @@ private:
 	void storeDrafts(const QList<MailMessage> &l);
 
 	/* Radio. */
-	void editSettings(bool firstRun);
+	void editSettings(bool guided);
+	void useSettings(const SettingsDialog &d);
 	void applySettings();
 	void reloadPat(std::function<void(bool)> then);
 	void findGateway();
@@ -92,7 +94,7 @@ private:
 	RadioPanel *m_panel;
 	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_connectAct,
-		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct;
+		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct;
 
 	QString m_keep;             /* Message to stay on across a refresh. */
 	MailMessage m_open;         /* The one in the reading pane, with its text. */

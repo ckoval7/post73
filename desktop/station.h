@@ -29,6 +29,9 @@ public:
 	/** Read callsign and so on from a Pat this person already uses. */
 	bool importFromPat(Settings *s) const;
 
+	/** The full path of a program that ships with the app. */
+	static QString program(const QString &name);
+
 	void start(const Settings &s);       /**< Also restarts with new settings. */
 	void stop();                         /**< Blocks until both have stopped. */
 
@@ -50,7 +53,6 @@ signals:
 	void patFailed(const QString &why);
 
 private:
-	QString program(const QString &name) const;
 	void startModem();
 	void startPat();
 	void stopModem();

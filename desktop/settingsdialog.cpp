@@ -1,10 +1,11 @@
 #include "settingsdialog.h"
+#include "devices.h"
+#include "gateways.h"
+#include "station.h"
 
-#include <QFormLayout>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QMessageBox>
-#include <QPushButton>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 namespace {
@@ -22,12 +23,48 @@ QLabel *hint(const QString &t)
 	l->setWordWrap(true);
 	return l;
 }
+
+/* Fills a list and picks what was chosen before, even if it is unplugged now. */
+void fill(QComboBox *box, const QList<Devices::Item> &items, const QString &chosen, const QString &name)
+{
+	QString keep = box->currentData().toString().isEmpty() ? chosen : box->currentData().toString();
+	/* The only one there is, or the only one a radio would be. */
+	const auto likely = [&](const QString &part) {
+		QString id;
+		for (const Devices::Item &i : items)
+			if (i.usable && i.name.contains(part, Qt::CaseInsensitive)) {
+				if (!id.isEmpty())
+					return QString();
+				id = i.id;
+			}
+		return id;
+	};
+	if (keep.isEmpty())
+		keep = items.size() == 1 && items.first().usable ? items.first().id : likely("USB Audio");
+	const QString keepName = keep == chosen ? name : box->currentText();
+	box->clear();
+	if (items.isEmpty() && keep.isEmpty())
+		box->addItem(SettingsDialog::tr("None found"));
+	else if (keep.isEmpty())
+		box->addItem(SettingsDialog::tr("Choose one"));
+	for (const Devices::Item &i : items) {
+		box->addItem(i.usable ? i.name : SettingsDialog::tr("%1 (not at 48000 Hz)").arg(i.name), i.id);
+		if (!i.usable)
+			if (auto *m = qobject_cast<QStandardItemModel *>(box->model()))
+				m->item(box->count() - 1)->setEnabled(false);
+	}
+	if (keep.isEmpty())
+		return;
+	if (box->findData(keep) < 0)
+		box->addItem(SettingsDialog::tr("%1 (not plugged in)").arg(keepName), keep);
+	box->setCurrentIndex(box->findData(keep));
+}
 }
 
-SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool firstRun, QWidget *parent)
+SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided, QWidget *parent)
 	: QDialog(parent), m_base(s)
 {
-	setWindowTitle(firstRun ? tr("Set up your station") : tr("Settings"));
+	setWindowTitle(guided ? tr("Set up your station") : tr("Settings"));
 	setMinimumWidth(520);
 
 	m_call = new QLineEdit(s.callsign);
@@ -36,11 +73,33 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool firstRu
 	m_password = new QLineEdit;
 	m_password->setEchoMode(QLineEdit::Password);
 	m_password->setPlaceholderText(hasPassword ? tr("Saved. Type here to change it.") : QString());
-	m_host = new QLineEdit(s.tciHost);
+	const bool flrig = s.radio == Settings::Radio::Flrig;
+	m_host = new QLineEdit(flrig ? s.flrigHost : s.tciHost);
 	m_port = new QSpinBox;
 	m_port->setRange(1, 65535);
-	m_port->setValue(s.tciPort);
+	m_port->setValue(flrig ? s.flrigPort : s.tciPort);
 	m_port->setButtonSymbols(QAbstractSpinBox::NoButtons);
+
+	m_radio = new QComboBox;             /* In the order of Settings::Radio. */
+	m_radio->addItems({tr("Thetis (TCI)"), tr("Icom (IC-7300 and others with CI-V)"), tr("Kenwood (CAT)"),
+			   tr("Yaesu (CAT)"), tr("Any other radio, through flrig")});
+	m_radio->setCurrentIndex(int(s.radio));
+	m_serial = new QComboBox;
+	m_baud = new QComboBox;
+	for (int b : {4800, 9600, 19200, 38400, 57600, 115200})
+		m_baud->addItem(QString::number(b), b);
+	m_baud->setCurrentIndex(qMax(0, m_baud->findData(s.baud)));
+	m_in = new QComboBox;
+	m_out = new QComboBox;
+	for (QComboBox *b : {m_serial, m_in, m_out}) {
+		/* Sound device names can be very long. */
+		b->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+		b->setMinimumContentsLength(20);
+	}
+	fill(m_serial, Devices::serialPorts(), s.serialPort, s.serialPort);
+	for (QComboBox *b : {m_in, m_out})
+		b->addItem(tr("Looking\u2026"));
+
 	m_drive = new QSpinBox;
 	m_drive->setRange(1, 100);
 	m_drive->setSuffix(" %");
@@ -53,14 +112,16 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool firstRu
 	m_record->setToolTip(tr("About 85 MB an hour, in the recordings folder."));
 	m_record->setChecked(s.record);
 
-	auto *address = new QHBoxLayout;
+	m_address = new QWidget;
+	auto *address = new QHBoxLayout(m_address);
+	address->setContentsMargins(0, 0, 0, 0);
 	address->addWidget(m_host, 3);
 	address->addWidget(m_port, 1);
 	auto *addressLabel = new QLabel(tr("&Address and port"));
 	addressLabel->setBuddy(m_host);
 
 	/* One form for everything, so that the fields line up. */
-	auto *form = new QFormLayout;
+	auto *form = m_form = new QFormLayout;
 	form->setHorizontalSpacing(16);
 	form->setVerticalSpacing(8);
 	form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -69,35 +130,180 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool firstRu
 	form->addRow(tr("&Callsign"), m_call);
 	form->addRow(tr("&Grid square"), m_locator);
 	form->addRow(tr("Winlink &password"), m_password);
+	const int radioRow = form->rowCount();
 	form->addRow(heading(tr("Radio")));
-	form->addRow(tr("Radio"), new QLabel(tr("Thetis over TCI")));
-	form->addRow(addressLabel, address);
+	form->addRow(tr("&Radio"), m_radio);
+	form->addRow(addressLabel, m_address);
+	form->addRow(tr("CAT po&rt"), m_serial);
+	form->addRow(tr("CAT &speed"), m_baud);
+	form->addRow(tr("Sound from the radio"), m_in);
+	form->addRow(tr("Sound to the radio"), m_out);
 	form->addRow(tr("&Transmit audio"), m_drive);
-	form->addRow(hint(tr("In Thetis, turn on Setup > Serial/Network/Midi CAT > Network > TCI "
-			     "Server Running. Also turn on the MOX time-out under Setup > General > "
-			     "Options > Options-2, in case this computer crashes while transmitting.")));
+	m_hint = hint(QString());
+	form->addRow(m_hint);
+	const int otherRow = form->rowCount();
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
+	for (int i = 0; i < form->rowCount(); i++)
+		(i < radioRow ? m_youRows : i < otherRow ? m_radioRows : m_otherRows) << i;
 
-	auto *ok = new QPushButton(firstRun ? tr("Start") : tr("Save"));
-	ok->setProperty("kind", "primary");
-	ok->setDefault(true);
-	auto *cancel = new QPushButton(tr("Cancel"));
+	m_checkPage = new QWidget;
+	auto *checks = new QFormLayout(m_checkPage);
+	checks->setContentsMargins(0, 0, 0, 0);
+	checks->setHorizontalSpacing(16);
+	checks->setVerticalSpacing(12);
+	checks->addRow(heading(tr("Check the radio")));
+	m_stateText = new QLabel;
+	m_stateText->setWordWrap(true);
+	m_freqText = new QLabel;
+	m_levelText = new QLabel;
+	m_checkHint = hint(QString());
+	m_checkHint->setMinimumHeight(56);           /* Its text changes, the window should not. */
+	m_checkHint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	checks->addRow(tr("Radio"), m_stateText);
+	checks->addRow(tr("Dial frequency"), m_freqText);
+	checks->addRow(tr("Receive level"), m_levelText);
+	checks->addRow(m_checkHint);
+
+	m_ok = new QPushButton(tr("Save"));
+	m_ok->setProperty("kind", "primary");
+	m_ok->setDefault(true);
+	m_back = new QPushButton(tr("Back"));
+	m_cancel = new QPushButton(tr("Cancel"));
 	auto *buttons = new QHBoxLayout;
+	buttons->addWidget(m_back);
 	buttons->addStretch();
-	buttons->addWidget(cancel);
-	buttons->addWidget(ok);
+	buttons->addWidget(m_cancel);
+	buttons->addWidget(m_ok);
 
 	auto *all = new QVBoxLayout(this);
 	all->setContentsMargins(22, 16, 22, 18);
 	all->setSpacing(10);
 	all->addLayout(form);
+	all->addWidget(m_checkPage);
+	all->addStretch();
 	all->addSpacing(6);
 	all->addLayout(buttons);
 
-	connect(ok, &QPushButton::clicked, this, &SettingsDialog::check);
-	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+	connect(m_radio, &QComboBox::currentIndexChanged, this, [this] {
+		/* flrig and Thetis each have an address; do not carry one to the other. */
+		m_host->setText(radio() == Settings::Radio::Flrig ? m_base.flrigHost : m_base.tciHost);
+		m_port->setValue(radio() == Settings::Radio::Flrig ? m_base.flrigPort : m_base.tciPort);
+		if (radio() != m_base.radio) {       /* The usual speed for each make. */
+			const int usual = radio() == Settings::Radio::Icom ? 115200
+					: radio() == Settings::Radio::Yaesu ? 38400 : 9600;
+			m_baud->setCurrentIndex(m_baud->findData(usual));
+		} else {
+			m_baud->setCurrentIndex(qMax(0, m_baud->findData(m_base.baud)));
+		}
+		showRadio();
+	});
+	connect(&m_list, &QProcess::finished, this, [this] {
+		const Devices::Audio a = Devices::parseAudio(QString::fromUtf8(m_list.readAllStandardOutput()));
+		fill(m_in, a.inputs, m_base.audioIn, m_base.audioInName);
+		fill(m_out, a.outputs, m_base.audioOut, m_base.audioOutName);
+	});
+	connect(m_ok, &QPushButton::clicked, this, &SettingsDialog::next);
+	connect(m_back, &QPushButton::clicked, this, [this] { showStep(Step(m_step - 1)); });
+	connect(m_cancel, &QPushButton::clicked, this, &QDialog::reject);
+	showStep(guided ? You : Everything);
+}
+
+void SettingsDialog::showStep(Step step)
+{
+	m_step = step;
+	for (int i : m_youRows)
+		m_form->setRowVisible(i, step == Everything || step == You);
+	for (int i : m_radioRows)
+		m_form->setRowVisible(i, step == Everything || step == Radio);
+	for (int i : m_otherRows)
+		m_form->setRowVisible(i, step == Everything);
+	m_checkPage->setVisible(step == Check);
+	m_back->setVisible(step == Radio || step == Check);
+	m_cancel->setVisible(step != Check);
+	m_ok->setText(step == Everything ? tr("Save") : step == Check ? tr("Finish") : tr("Next"));
+	if (step != Everything)
+		setWindowTitle(tr("Set up your station, step %1 of 3").arg(int(step)));
+	if (step == Everything || step == Radio)
+		showRadio();
+	if (step == Check) {
+		showModem(false, QString());
+		emit tryRadio();
+	}
+	if (step == Radio)
+		m_radio->setFocus();
+	else if (step == Check)
+		m_ok->setFocus();
+	else
+		m_call->setFocus();
+	adjustSize();
+}
+
+void SettingsDialog::next()
+{
+	if (!check())
+		return;
+	if (m_step == You || m_step == Radio)
+		showStep(Step(m_step + 1));
+	else
+		accept();
+}
+
+void SettingsDialog::showModem(bool up, const QString &problem)
+{
+	m_up = up;
+	m_stateText->setText(up ? tr("Connected") : problem.isEmpty() ? tr("Connecting\u2026") : problem);
+	if (!up) {
+		showFrequency(0);
+		showLevel(QString());
+	}
+	m_checkHint->setText(
+		up ? tr("Turn the radio's dial: the frequency here should follow. Set the receive level in the "
+			"radio or the computer's sound settings until it is good. Nothing is transmitted.")
+		: problem.isEmpty() ? QString()
+		: tr("This keeps trying. Go back to change the radio's settings, or finish now and "
+		     "change them later in File > Settings."));
+}
+
+void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
+void SettingsDialog::showLevel(const QString &words) { m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words); }
+
+void SettingsDialog::showRadio()
+{
+	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
+	m_form->setRowVisible(m_address, thetis || flrig);
+	m_form->setRowVisible(m_serial, !thetis && !flrig);
+	m_form->setRowVisible(m_baud, !thetis && !flrig);
+	m_form->setRowVisible(m_in, !thetis);
+	m_form->setRowVisible(m_out, !thetis);
+	switch (radio()) {
+	case Settings::Radio::Thetis:
+		m_hint->setText(tr("In Thetis, turn on Setup > Serial/Network/Midi CAT > Network > TCI "
+				   "Server Running. Also turn on the MOX time-out under Setup > General > "
+				   "Options > Options-2, in case this computer crashes while transmitting."));
+		break;
+	case Settings::Radio::Icom:
+		m_hint->setText(tr("Set the CAT speed to match the CI-V USB baud rate in the radio's menu. The "
+				   "radio's own sound devices are usually called USB Audio CODEC."));
+		break;
+	case Settings::Radio::Flrig:
+		m_hint->setText(tr("Start flrig first and connect it to the radio. It sets the frequency and "
+				   "keys the radio. Put the radio in its data mode."));
+		break;
+	default:
+		m_hint->setText(tr("Set the CAT speed to match the radio's menu, and put the radio in its data "
+				   "mode. Its own sound devices are usually called USB Audio CODEC."));
+	}
+	if (!thetis)
+		findDevices();
+	adjustSize();
+}
+
+void SettingsDialog::findDevices()
+{
+	if (m_list.state() == QProcess::NotRunning && m_in->currentData().isNull())
+		m_list.start(Station::program("ardopb"), {"--list-devices"});
 }
 
 Settings SettingsDialog::settings() const
@@ -105,34 +311,66 @@ Settings SettingsDialog::settings() const
 	Settings s = m_base;
 	s.callsign = m_call->text().trimmed().toUpper();
 	s.locator = m_locator->text().trimmed();
-	s.tciHost = m_host->text().trimmed();
-	s.tciPort = m_port->value();
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.radio = radio();
+	if (s.radio == Settings::Radio::Thetis) {
+		s.tciHost = m_host->text().trimmed();
+		s.tciPort = m_port->value();
+		return s;
+	}
+	if (s.radio == Settings::Radio::Flrig) {
+		s.flrigHost = m_host->text().trimmed();
+		s.flrigPort = m_port->value();
+	} else {
+		s.serialPort = m_serial->currentData().toString();
+		s.baud = m_baud->currentData().toInt();
+	}
+	/* Kept as they were if the list has not arrived. */
+	if (!m_in->currentData().isNull() && m_in->currentData().toString() != s.audioIn) {
+		s.audioIn = m_in->currentData().toString();
+		s.audioInName = m_in->currentText();
+	}
+	if (!m_out->currentData().isNull() && m_out->currentData().toString() != s.audioOut) {
+		s.audioOut = m_out->currentData().toString();
+		s.audioOutName = m_out->currentText();
+	}
 	return s;
 }
 
-void SettingsDialog::check()
+bool SettingsDialog::check()
 {
 	const Settings s = settings();
 	QString wrong;
 	QWidget *where = nullptr;
-	if (!Settings::validCallsign(s.callsign)) {
+	const bool you = m_step == Everything || m_step == You, rig = m_step == Everything || m_step == Radio;
+	if (you && !Settings::validCallsign(s.callsign)) {
 		wrong = tr("Enter your callsign, for example N0CALL.");
 		where = m_call;
-	} else if (!Settings::validLocator(s.locator)) {
+	} else if (you && !Settings::validLocator(s.locator)) {
 		wrong = tr("Enter a grid square of four or six characters, for example FN20 or FN20ab.");
 		where = m_locator;
-	} else if (s.tciHost.isEmpty() || s.tciHost.contains(' ')) {
-		wrong = tr("Enter the address of the computer running Thetis. "
-			   "It is 127.0.0.1 if that is this computer.");
+	} else if (rig && m_form->isRowVisible(m_address)
+		   && (m_host->text().trimmed().isEmpty() || m_host->text().trimmed().contains(' '))) {
+		wrong = tr("Enter the address of the computer running %1. "
+			   "It is 127.0.0.1 if that is this computer.")
+				.arg(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
 		where = m_host;
+	} else if (rig && s.usesSerial() && s.serialPort.isEmpty()) {
+		wrong = tr("Choose the CAT port the radio is connected to.");
+		where = m_serial;
+	} else if (rig && s.radio != Settings::Radio::Thetis && s.audioIn.isEmpty()) {
+		wrong = tr("Choose the sound device that carries sound from the radio.");
+		where = m_in;
+	} else if (rig && s.radio != Settings::Radio::Thetis && s.audioOut.isEmpty()) {
+		wrong = tr("Choose the sound device that carries sound to the radio.");
+		where = m_out;
 	}
 	if (where) {
 		QMessageBox::information(this, windowTitle(), wrong);
 		where->setFocus();
-		return;
+		return false;
 	}
-	accept();
+	return true;
 }

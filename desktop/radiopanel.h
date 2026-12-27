@@ -20,6 +20,7 @@ public:
 	void setFrequency(quint64 hz);
 	void setLevel(float rms, float peak);
 	void clearLevel();
+	QString levelText() const { return m_levelText->text(); }
 	void setGateways(const QList<Gateway> &list);
 	bool currentGateway(Gateway *g) const;
 	void setHeadersFirst(bool on);

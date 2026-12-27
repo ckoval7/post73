@@ -2,24 +2,55 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QFormLayout>
+#include <QLabel>
 #include <QLineEdit>
+#include <QProcess>
+#include <QPushButton>
 #include <QSpinBox>
 
 #include "settings.h"
 
+/**
+ * All settings at once, or, for a first run, the same ones as a guided setup:
+ * who you are, which radio, and then a look at whether the radio answers.
+ */
 class SettingsDialog : public QDialog {
 	Q_OBJECT
 public:
-	SettingsDialog(const Settings &s, bool hasPassword, bool firstRun, QWidget *parent = nullptr);
+	SettingsDialog(const Settings &s, bool hasPassword, bool guided, QWidget *parent = nullptr);
 	Settings settings() const;
 	/** Empty unless a new one was typed. */
 	QString newPassword() const { return m_password->text(); }
 
+	/** What the radio is doing, for the last step of the guided setup. */
+	void showModem(bool up, const QString &problem);
+	void showFrequency(quint64 hz);
+	void showLevel(const QString &words);
+
+signals:
+	void tryRadio();                     /**< Start with settings() now. */
+
 private:
-	void check();
+	enum Step { Everything, You, Radio, Check };
+	void next();
+	void showStep(Step s);
+	bool check();                        /**< Says what is wrong with what is on show. */
+	void showRadio();                    /**< Only the rows this radio uses. */
+	void findDevices();
+	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
 	Settings m_base;
 	QLineEdit *m_call, *m_locator, *m_password, *m_host;
 	QSpinBox *m_port, *m_drive;
-	QComboBox *m_units;
+	QFormLayout *m_form;
+	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out;
+	QWidget *m_address;
+	QLabel *m_hint, *m_stateText, *m_freqText, *m_levelText, *m_checkHint;
+	QWidget *m_checkPage;
+	QPushButton *m_ok, *m_back, *m_cancel;
+	QList<int> m_youRows, m_radioRows, m_otherRows;
+	Step m_step = Everything;
+	bool m_up = false;
+	QProcess m_list;
 	QCheckBox *m_record;
 };

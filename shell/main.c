@@ -257,6 +257,16 @@ static bool rig_get_ptt(void *ctx)
 	return ardop_backend_tci_keyed(ctx);
 }
 
+static bool named_device_ok(const char *want, ardop_audio_match how)
+{
+	if (!want || !*want || !strcmp(want, "default")
+	    || how == ARDOP_AUDIO_MATCH_ID || how == ARDOP_AUDIO_MATCH_NAME)
+		return true;
+	fprintf(stderr, "audio: no device called '%s'; see --list-devices\n",
+		want);
+	return false;
+}
+
 int main(int argc, char **argv)
 {
 	for (int i = 1; i < argc; i++) {
@@ -508,6 +518,16 @@ int main(int argc, char **argv)
 		};
 		mb = ardop_backend_ma_open(&mc, &ops);
 		if (!mb) {
+			ardop_ptt_close(ptt);
+			return 1;
+		}
+		/* The backend falls back to the system default. Keying a radio
+		 * while playing into the computer's own speakers is never what
+		 * someone who named a device wanted. */
+		if (!named_device_ok(cap, ardop_backend_ma_capture_match(mb))
+		    || !named_device_ok(play,
+					ardop_backend_ma_playback_match(mb))) {
+			ardop_backend_ma_close(mb);
 			ardop_ptt_close(ptt);
 			return 1;
 		}
