@@ -16,8 +16,10 @@
  * It listens on the loopback address only: unlike the host port, there is no
  * reason for another machine to retune this one's radio.
  *
- * Keying is refused. The modem keys the radio itself, at the instant its audio
- * needs it; a second program doing so would only fight it.
+ * Keying is refused unless ardop_rigctl_ops::set_ptt is given. The modem keys
+ * the radio itself, at the instant its audio needs it; a second program doing so
+ * would only fight it. It is given when another modem has the audio (rig_only.h).
+ * The radio is then unkeyed if the client that keyed it goes away.
  */
 
 typedef struct {
@@ -25,6 +27,7 @@ typedef struct {
 	uint64_t (*get_freq)(void *ctx);             /**< Hz; 0 if unknown. */
 	bool (*set_freq)(void *ctx, uint64_t hz);
 	bool (*get_ptt)(void *ctx);
+	bool (*set_ptt)(void *ctx, bool key);        /**< May be NULL. */
 } ardop_rigctl_ops;
 
 typedef struct ardop_rigctl_tcp ardop_rigctl_tcp;

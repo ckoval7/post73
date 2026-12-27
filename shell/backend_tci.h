@@ -37,6 +37,11 @@ typedef struct {
 	 * start of the reply.
 	 */
 	unsigned tail_ms;
+	/**
+	 * @brief Only tune and key. Another program has the radio's audio, so
+	 *        the radio transmits its usual source (in Thetis, VAC).
+	 */
+	bool no_audio;
 } ardop_tci_config;
 
 /**
@@ -60,6 +65,15 @@ uint64_t ardop_backend_tci_freq(const ardop_tci_backend *b);
 
 /** @brief Tune VFO A. Refused while transmitting. */
 bool ardop_backend_tci_set_freq(ardop_tci_backend *b, uint64_t hz);
+
+/**
+ * @brief With ardop_tci_config::no_audio: handle what the radio has sent,
+ *        waiting up to @p wait_ms for it.
+ */
+void ardop_backend_tci_poll(ardop_tci_backend *b, int wait_ms);
+
+/** @brief With ardop_tci_config::no_audio: key or unkey, at once. */
+void ardop_backend_tci_key(ardop_tci_backend *b, bool key);
 
 /** @brief True between keying and unkeying. */
 bool ardop_backend_tci_keyed(const ardop_tci_backend *b);

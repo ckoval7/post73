@@ -194,8 +194,54 @@ async def power_off():
     await a.stop()
 
 
+async def rig_only():
+    """Tuning and keying for another modem, which has the radio's audio."""
+    ra, rb = Radio("A"), Radio("B")
+    await serve(ra, rb, BASE + 8, BASE + 9)
+    p = await asyncio.create_subprocess_exec(
+        ARDOPB, "N0AAA", "--rig-only", "--tci", f"127.0.0.1:{BASE + 8}",
+        "--rigctl", str(BASE + 32), "--parent", stdin=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL)
+    for _ in range(100):
+        try:
+            r, w = await asyncio.open_connection("127.0.0.1", BASE + 32)
+            break
+        except OSError:
+            await asyncio.sleep(0.05)
+
+    async def ask(line):
+        w.write(line.encode() + b"\n")
+        return (await asyncio.wait_for(r.readline(), 2)).decode().strip()
+
+    check(await ask("\\set_freq 7101100") == "RPRT 0"
+          and await until(lambda: ra.freq == 7101100, 2), "rig only: tunes")
+    t = time.monotonic()
+    check(await ask("\\set_ptt 1") == "RPRT 0"
+          and await until(lambda: ra.mox, 1), "rig only: keys")
+    check(not ra.tci_audio and not ra.audio_on,
+          f"rig only: leaves the audio alone ({(time.monotonic() - t) * 1000:.0f} ms)")
+    check(await ask("\\set_freq 7103500") == "RPRT -6" and ra.freq == 7101100,
+          "rig only: will not retune while transmitting")
+    check(await ask("\\set_ptt 0") == "RPRT 0"
+          and await until(lambda: not ra.mox, 1), "rig only: unkeys")
+    await ask("\\set_ptt 1")
+    await until(lambda: ra.mox, 1)
+    await rig(BASE + 32, "t")
+    check(ra.mox, "rig only: another client leaving changes nothing")
+    w.close()
+    check(await until(lambda: not ra.mox, 1),
+          "rig only: unkeys when the client that keyed goes away")
+    r, w = await asyncio.open_connection("127.0.0.1", BASE + 32)
+    await ask("\\set_ptt 1")
+    await until(lambda: ra.mox, 1)
+    p.stdin.close()
+    check(await asyncio.wait_for(p.wait(), 5) == 0
+          and await until(lambda: not ra.mox, 1),
+          "rig only: stopping unkeys the radio")
+
+
 async def main():
-    await asyncio.gather(session(), unanswered(), silent_radio(), power_off())
+    await asyncio.gather(session(), unanswered(), silent_radio(), power_off(), rig_only())
     print(f"{check.failed} failed")
     return 1 if check.failed else 0
 

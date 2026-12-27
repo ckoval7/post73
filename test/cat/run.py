@@ -211,10 +211,42 @@ def session(ardopb, name, radio, port):
         p.kill()
 
 
+def rig_only(ardopb, name, radio, port):
+    """Tuning and keying for another modem, which has the radio's audio."""
+    p = subprocess.Popen([ardopb, "N0AAA", "--rig-only", "--ptt",
+                          f"{name}:{radio.path}", "--rigctl", str(port)],
+                         stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            try:
+                rig = socket.create_connection(("127.0.0.1", port), 5)
+                break
+            except OSError:
+                time.sleep(0.05)
+
+        def ask(cmd):
+            rig.sendall(cmd.encode() + b"\n")
+            return rig.makefile().readline().strip()
+
+        check(ask("\\set_freq 7101100") == "RPRT 0" and radio.freq == 7101100,
+              f"{name}, rig only: tunes")
+        check(ask("\\set_ptt 1") == "RPRT 0" and wait(lambda: radio.keyed, 1),
+              f"{name}, rig only: keys")
+        check(ask("\\set_ptt 0") == "RPRT 0" and wait(lambda: not radio.keyed, 1),
+              f"{name}, rig only: unkeys")
+        ask("\\set_ptt 1")
+        p.send_signal(signal.SIGTERM)
+        p.wait(10)
+        check(wait(lambda: not radio.keyed, 1), f"{name}, rig only: stopping unkeys the radio")
+    finally:
+        p.kill()
+
+
 for i, (name, radio) in enumerate((
         ("civ", Icom()), ("kenwood", Kenwood()), ("yaesu", Yaesu()),
         ("flrig", Flrig(BASE + 100)))):
     session(sys.argv[1], name, radio, BASE + 10 * i)
+    rig_only(sys.argv[1], name, radio, BASE + 10 * i + 8)
 
 flrig = Flrig(BASE + 101)
 flrig.online = False

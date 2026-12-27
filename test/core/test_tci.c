@@ -154,7 +154,14 @@ static void test_commands(void **state)
 
 static uint64_t the_freq;
 static uint64_t get_freq(void *ctx) { (void)ctx; return the_freq; }
-static bool get_ptt(void *ctx) { (void)ctx; return true; }
+static bool keyed;
+static bool get_ptt(void *ctx) { (void)ctx; return keyed; }
+static bool set_ptt(void *ctx, bool key)
+{
+	(void)ctx;
+	keyed = key;
+	return true;
+}
 static bool set_freq(void *ctx, uint64_t hz)
 {
 	(void)ctx;
@@ -185,11 +192,38 @@ static void test_rigctl(void **state)
 		{"averyveryveryverylongcommandname 1", "RPRT -1\n"},
 	};
 	the_freq = 0;
+	keyed = true;
 	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
 		char out[80];
 		size_t n = ardop_rigctl_answer(&ops, t[i].ask, out, sizeof out);
 		assert_string_equal(out, t[i].reply);
 		assert_int_equal(n, strlen(t[i].reply));
+	}
+}
+
+static void test_rigctl_keying(void **state)
+{
+	(void)state;
+	const ardop_rigctl_ops ops = {.get_freq = get_freq,
+				      .set_freq = set_freq,
+				      .get_ptt = get_ptt,
+				      .set_ptt = set_ptt};
+	static const struct { const char *ask, *reply; bool keyed; } t[] = {
+		{"\\set_ptt 1", "RPRT 0\n", true},
+		{"t", "1\n", true},
+		{"T 0", "RPRT 0\n", false},
+		{"T 3", "RPRT 0\n", true},
+		{"T", "RPRT -1\n", true},
+		{"T 10", "RPRT -1\n", true},
+		{"T x", "RPRT -1\n", true},
+		{"\\set_ptt 0", "RPRT 0\n", false},
+	};
+	keyed = false;
+	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+		char out[80];
+		(void)ardop_rigctl_answer(&ops, t[i].ask, out, sizeof out);
+		assert_string_equal(out, t[i].reply);
+		assert_int_equal(keyed, t[i].keyed);
 	}
 }
 
@@ -204,6 +238,7 @@ int main(void)
 		cmocka_unit_test(test_samples),
 		cmocka_unit_test(test_commands),
 		cmocka_unit_test(test_rigctl),
+		cmocka_unit_test(test_rigctl_keying),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
