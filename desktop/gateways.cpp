@@ -181,6 +181,7 @@ QList<Gateway> Gateway::listFromPat(const QByteArray &json, const QString &modem
 		Gateway g;
 		g.modem = modem;
 		g.call = v["callsign"].toString();
+		g.grid = v["gridsquare"].toString();
 		g.km = v["distance"].toDouble(-1);
 		g.bearing = v["azimuth"].toDouble();
 		const QUrlQuery q(QUrl(v["url"].toString()));

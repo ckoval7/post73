@@ -204,8 +204,8 @@ it is what dissolved `FixTiming`. A resampler can break that property.
 > **This second bullet is wrong, and amendment 30 says why.** It conflates a
 > *rational* resampler with an *asynchronous* one. 44100 → 12000 is exactly
 > 147:40, and a fixed-ratio polyphase resampler at that ratio inserts and drops
-> nothing. The conclusion — refuse fractional rates for now — still stands, but
-> on grounds of scope rather than correctness.
+> nothing. Fractional rates were refused for a while on grounds of scope;
+> amendment 32 builds them.
 
 **Rule: prefer a device rate that is an integer multiple of 12000** (48000,
 24000, 96000) and decimate. Accept a fractional rate only when the platform
@@ -668,3 +668,22 @@ design above and the code as it stood disagreed.
     bound.** With no platform the loop never runs, so anything accepted sat in
     the link's 16 kB queue forever — an application would submit into a black
     hole and then wonder why nothing transmitted. `APP_TX_NO_DEVICE` says so.
+
+32. **Fractional rates are built, which supersedes amendments 8 and 30's
+    "postponed".** The justification amendment 30 asked for turned up: a radio
+    whose built-in USB codec was offered at a rate other than 48000 Hz, on a
+    desktop where the operator could not pick it.
+
+    - `shell/resample.c` is polyphase at `up:down` in lowest terms, 40:147 for
+      44100 Hz. The whole-number ratios are the `up` or `down` of 1 case of the
+      same loop.
+    - The framing contract is that any number of samples may go in and the
+      position between samples carries over, as an integer. `read_audio` asks
+      ardop_resample_in_for how much fits.
+    - Capture and playback each open at their own native rate. Playback used to
+      be opened at the capture device's, which left a conversion to miniaudio or
+      the sound server whenever the two differed.
+    - A rate outside the table, such as 47999 Hz, is opened at 48000 through
+      miniaudio's converter. That is in our process and at a fixed ratio, so it
+      is not the adaptive case amendment 30 rules out.
+    - `rate_ok` (amendment 15) is gone: there is no longer a rate that is not.

@@ -5,7 +5,7 @@
 
 /**
  * @file resample.c
- * @brief Anti-aliased integer rate conversion (see resample.h).
+ * @brief Anti-aliased fixed-ratio rate conversion (see resample.h).
  *
  * ## Why a linear-phase FIR and not something cheaper
  *
@@ -41,8 +41,10 @@
  * has nothing to do with the waveform and should not inherit the accident. */
 static const double kPi = 3.14159265358979323846;
 
-/* Passband edge, Hz. The transition lands inside the 6 kHz modem Nyquist. */
+/* Passband edge, Hz. The transition is centred just inside the 6 kHz modem
+ * Nyquist. A device slower than the modem gets the same fraction of its own. */
 #define ARDOP_RESAMPLE_FC 5400.0
+#define ARDOP_RESAMPLE_MODEM_RATE 12000
 
 /* Kaiser beta. ~60 dB stopband, which puts folded energy below the quantisation
  * floor of the 16-bit samples it would otherwise contaminate. */
@@ -84,11 +86,15 @@ static int16_t sat16(float v)
 	return (int16_t)lrintf(v);
 }
 
-/* Windowed-sinc prototype at the high rate, normalised to DC gain `gain`. */
-static void design(ardop_resampler *rs, double gain)
+/* Windowed-sinc prototype at the common rate, `up` times the input's. The DC
+ * gain of `up` compensates the zero-stuffing. */
+static void design(ardop_resampler *rs)
 {
-	double fs_high = 12000.0 * (double)rs->m;
-	double fcn = ARDOP_RESAMPLE_FC / fs_high;   /* cycles/sample */
+	double gain = (double)rs->up;
+	/* The common rate is `term` times the slower side's, so relative to it
+	 * the edge is always the same fraction. */
+	double term = (double)(rs->ntaps - 1u) / 24.0;
+	double fcn = ARDOP_RESAMPLE_FC / ARDOP_RESAMPLE_MODEM_RATE / term;
 	double centre = (double)(rs->ntaps - 1u) / 2.0;
 	double i0b = bessel_i0(ARDOP_RESAMPLE_BETA);
 
@@ -109,35 +115,46 @@ static void design(ardop_resampler *rs, double gain)
 		rs->h[i] = (float)((double)rs->h[i] * scale);
 }
 
-bool ardop_resample_init(ardop_resampler *rs, ardop_resample_dir dir, unsigned m)
+static unsigned gcd(unsigned a, unsigned b)
 {
-	if (!rs || m == 0u || m > ARDOP_RESAMPLE_MAX_M)
+	while (b) {
+		unsigned r = a % b;
+		a = b;
+		b = r;
+	}
+	return a;
+}
+
+bool ardop_resample_init(ardop_resampler *rs, ardop_resample_dir dir,
+			 unsigned device_rate)
+{
+	const unsigned modem = ARDOP_RESAMPLE_MODEM_RATE;
+	if (!rs || device_rate < ARDOP_RESAMPLE_MIN_RATE
+	    || device_rate > modem * ARDOP_RESAMPLE_MAX_M)
+		return false;
+
+	unsigned g = gcd(device_rate, modem);
+	unsigned dev = device_rate / g, mod = modem / g;
+	unsigned term = dev > mod ? dev : mod;
+	if (term > ARDOP_RESAMPLE_MAX_TERM)
 		return false;
 
 	memset(rs, 0, sizeof(*rs));
 	rs->dir = dir;
-	rs->m = m;
+	rs->up = (dir == ARDOP_RESAMPLE_DECIMATE) ? mod : dev;
+	rs->down = (dir == ARDOP_RESAMPLE_DECIMATE) ? dev : mod;
 
-	if (m == 1u) {
-		/* Identity. No rate change means nothing to alias and nothing to
-		 * image, so a native 12 kHz device is passed through untouched
-		 * and cannot be perturbed by anything in this file. */
-		rs->ntaps = 0u;
-		rs->nhist = 0u;
+	/* Identity. No rate change means nothing to alias and nothing to image,
+	 * so a native 12 kHz device is passed through untouched and cannot be
+	 * perturbed by anything in this file. */
+	if (term == 1u)
 		return true;
-	}
 
-	rs->ntaps = ARDOP_RESAMPLE_TAPS(m);
-	if (dir == ARDOP_RESAMPLE_DECIMATE) {
-		/* The filter runs at the input (high) rate, one output per m. */
-		rs->nhist = rs->ntaps;
-		design(rs, 1.0);
-	} else {
-		/* Polyphase: the history is at the input (low) rate, and the
-		 * gain of m compensates the zero-stuffing. */
-		rs->nhist = (rs->ntaps + m - 1u) / m;
-		design(rs, (double)m);
-	}
+	/* Polyphase: the history is at the input rate, and each output uses
+	 * every `up`th tap. */
+	rs->ntaps = ARDOP_RESAMPLE_TAPS(term);
+	rs->nhist = (rs->ntaps + rs->up - 1u) / rs->up;
+	design(rs);
 	return true;
 }
 
@@ -145,6 +162,7 @@ void ardop_resample_reset(ardop_resampler *rs)
 {
 	memset(rs->hist, 0, sizeof(rs->hist));
 	rs->hpos = 0u;
+	rs->phase = 0u;
 }
 
 /* Append one input sample. Written twice so that the window of the last nhist
@@ -160,65 +178,51 @@ static void push(ardop_resampler *rs, float x)
 size_t ardop_resample(ardop_resampler *rs, const int16_t *in, size_t n,
 		      int16_t *out)
 {
-	if (rs->m == 1u) {
+	if (rs->ntaps == 0u) {
 		memcpy(out, in, n * sizeof(*out));
 		return n;
 	}
 
-	if (rs->dir == ARDOP_RESAMPLE_DECIMATE) {
-		size_t nout = n / rs->m;
-		for (size_t j = 0; j < nout; j++) {
-			/* y[j] = sum_i h[i] * x[j*m - i]: the output is taken on
-			 * the *first* sample of each group of m, not the last.
-			 * Aligning to the last instead would shift the output by
-			 * (m-1)/m of a sample -- a fractional delay the group
-			 * delay figure does not account for, and enough on its
-			 * own to cost ~20 dB of round-trip fidelity. */
-			push(rs, (float)in[j * rs->m]);
-			/* h is symmetric, so convolution needs no reversal. */
-			const float *win = &rs->hist[rs->hpos];
-			float acc = 0.0f;
-			for (unsigned i = 0; i < rs->ntaps; i++)
-				acc += rs->h[i] * win[i];
-			out[j] = sat16(acc);
-			for (unsigned k = 1; k < rs->m; k++)
-				push(rs, (float)in[j * rs->m + k]);
-		}
-		return nout;
-	}
-
-	/* Interpolate. y[n*m + p] = sum_j h[p + j*m] * x[n - j]. */
+	/* Outputs fall every `down` steps of a clock on which inputs fall every
+	 * `up`. `phase` is where the next output lands after the newest input, so
+	 *     y = sum_j h[phase + j*up] * x[newest - j]
+	 * Decimating by a whole m, that puts the output on the *first* sample of
+	 * each group of m. */
 	size_t w = 0;
-	for (size_t j = 0; j < n; j++) {
-		push(rs, (float)in[j]);
-		const float *win = &rs->hist[rs->hpos];   /* newest at nhist-1 */
-		for (unsigned p = 0; p < rs->m; p++) {
+	for (size_t k = 0; k < n; k++) {
+		push(rs, (float)in[k]);
+		const float *newest = &rs->hist[rs->hpos + rs->nhist - 1u];
+		for (; rs->phase < rs->up; rs->phase += rs->down) {
+			const float *x = newest;
 			float acc = 0.0f;
-			unsigned d = 0;
-			for (unsigned i = p; i < rs->ntaps; i += rs->m, d++)
-				acc += rs->h[i] * win[rs->nhist - 1u - d];
+			for (unsigned i = rs->phase; i < rs->ntaps; i += rs->up)
+				acc += rs->h[i] * *x--;
 			out[w++] = sat16(acc);
 		}
+		rs->phase -= rs->up;
 	}
 	return w;
 }
 
+size_t ardop_resample_out_for(const ardop_resampler *rs, size_t n)
+{
+	size_t span = n * rs->up;
+	return span <= rs->phase ? 0u
+				 : (span - rs->phase + rs->down - 1u) / rs->down;
+}
+
 size_t ardop_resample_in_for(const ardop_resampler *rs, size_t out_max)
 {
-	if (rs->dir == ARDOP_RESAMPLE_DECIMATE)
-		return out_max * rs->m;
-	return out_max / rs->m;
+	return (out_max * rs->down + rs->phase) / rs->up;
 }
 
 size_t ardop_resample_pending(const ardop_resampler *rs)
 {
-	if (rs->m == 1u)
+	if (rs->ntaps == 0u)
 		return 0u;
-	/* Group delay is (ntaps - 1) / 2 samples at the high rate. With
-	 * ntaps = 24m + 1 that is 12m, so both directions come to 12 output
-	 * samples for decimation and 12m for interpolation. */
-	size_t high = (rs->ntaps - 1u) / 2u;
-	return (rs->dir == ARDOP_RESAMPLE_DECIMATE) ? high / rs->m : high;
+	/* Group delay is (ntaps - 1) / 2 steps of the common rate, and outputs
+	 * are `down` steps apart. */
+	return ((rs->ntaps - 1u) / 2u + rs->down - 1u) / rs->down;
 }
 
 size_t ardop_resample_flush(ardop_resampler *rs, int16_t *out, size_t max)
@@ -229,22 +233,17 @@ size_t ardop_resample_flush(ardop_resampler *rs, int16_t *out, size_t max)
 	if (pending > max)
 		pending = max;
 
-	/* Run zeros through until the delay line has been pushed out. Bounded:
-	 * pending <= 12m <= 96, so both buffers fit comfortably. */
-	int16_t zeros[ARDOP_RESAMPLE_MAX_TAPS] = {0};
-	int16_t tmp[ARDOP_RESAMPLE_MAX_TAPS] = {0};
-
-	size_t nin = (rs->dir == ARDOP_RESAMPLE_DECIMATE)
-			     ? pending * rs->m
-			     : (pending + rs->m - 1u) / rs->m;
-	if (nin > ARDOP_RESAMPLE_MAX_TAPS)
-		nin = ARDOP_RESAMPLE_MAX_TAPS;
-
-	size_t got = ardop_resample(rs, zeros, nin, tmp);
-	if (got > pending)
-		got = pending;
-	memcpy(out, tmp, got * sizeof(*out));
+	/* Run zeros through until the delay line has been pushed out. One input
+	 * yields at most ceil(up / down) outputs, which the maximum rate bounds. */
+	const int16_t zero = 0;
+	int16_t tmp[ARDOP_RESAMPLE_MAX_M];
+	size_t w = 0;
+	while (w < pending) {
+		size_t got = ardop_resample(rs, &zero, 1u, tmp);
+		for (size_t i = 0; i < got && w < pending; i++)
+			out[w++] = tmp[i];
+	}
 
 	ardop_resample_reset(rs);
-	return got;
+	return w;
 }

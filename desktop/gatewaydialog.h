@@ -2,6 +2,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QHash>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -13,6 +14,7 @@
 
 class GatewayModel;
 class GatewayFilter;
+class GatewayMap;
 
 class GatewayDialog : public QDialog {
 	Q_OBJECT
@@ -26,23 +28,27 @@ public:
 signals:
 	void tryAgain();
 	void settingsWanted();
+	void mapToggled(bool on);
 
 private:
 	void load(bool download);
 	void selectionChanged();
 	void toggleFavorite();
+	void updateMap();
 
 	PatClient *m_pat;
-	QString m_modem;
+	Settings m_settings;
 	GatewayLog *m_log;
 	bool m_canConnect = false;
 	QString m_here;            /* The band the radio is on; empty once used. */
 	GatewayModel *m_model;
 	GatewayFilter *m_filter;
 	QTableView *m_table;
+	GatewayMap *m_map;
+	QHash<QString, int> m_dots;     /* The dot for each gateway: the row of its best frequency. */
 	QComboBox *m_band, *m_within;
 	QPushButton *m_update, *m_favorite, *m_ok;
-	QCheckBox *m_onlyFavorites;
+	QCheckBox *m_onlyFavorites, *m_showMap;
 	QLineEdit *m_search;
 	QWidget *m_warning;
 	QLabel *m_why;

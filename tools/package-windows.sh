@@ -160,15 +160,8 @@ ahead of anything else.
 Sound card rates
 ----------------
 
-The modem runs at 12000 Hz, and the sound card's rate must be a whole
-multiple of that: 12000, 24000, 48000 or 96000. 48000 is the usual Windows
-setting and needs nothing changed.
-
-A rate like 44100 is refused with a message rather than resampled. That is
-deliberate: in this modem the sample clock *is* the protocol clock, so an
-approximate conversion would break the link's timing rather than just the
-audio. If you see that message, set the device's format to 48000 Hz, 16-bit,
-mono or stereo, in Sound Control Panel -> device -> Properties -> Advanced.
+Any rate the sound card runs at will do, 44100 Hz included. The modem runs at
+12000 Hz and converts. There is nothing to set.
 
 Antivirus
 ---------

@@ -20,6 +20,7 @@ Makefile text=auto
 *.svg text eol=lf
 *.gz binary
 *.wav binary
+*.bin binary
 manifest.json text eol=lf
 
 *.vcproj text eol=crlf

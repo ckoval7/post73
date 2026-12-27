@@ -8,17 +8,17 @@
  * of them is a synthetic tone, so the anti-alias filter had never met a
  * modulated ARDOP frame.
  *
- * This interpolates the frozen 12 kHz recording up by m -- which is what a card
- * running at 12000*m delivers when it captures that same analogue signal,
+ * This interpolates the frozen 12 kHz recording up to -r RATE -- which is what a
+ * card running at that rate delivers when it captures that same analogue signal,
  * band-limited -- then decimates it back and decodes. Output is byte-for-byte
  * the format core_decode_wav prints, so test_golden_core.py judges it unchanged
  * via GOLDEN_DECODE_BIN.
  *
- *     resample_decode_wav [-m N] [-alias] file.wav
+ *     resample_decode_wav [-r RATE] [-alias] file.wav
  *
  * With -alias an out-of-band interferer is added at the high rate, at a
  * frequency naive decimation folds to exactly 1500 Hz -- dead centre of the
- * ARDOP passband. A decimator that just takes every mth sample passes the plain
+ * ARDOP passband. A decimator that just drops samples passes the plain
  * run and fails this one; the Kaiser low-pass puts the interferer more than
  * 60 dB down. That is the test that actually exercises the anti-alias claim.
  *
@@ -184,21 +184,23 @@ static void observe(void *ctx, const ardop_obs *o)
 
 int main(int argc, char **argv)
 {
-	unsigned m = 4;
+	unsigned rate = 48000;
 	bool alias = false;
 	const char *path = NULL;
 
 	for (int i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "-m") == 0 && i + 1 < argc)
-			m = (unsigned)strtoul(argv[++i], NULL, 10);
+		if (strcmp(argv[i], "-r") == 0 && i + 1 < argc)
+			rate = (unsigned)strtoul(argv[++i], NULL, 10);
 		else if (strcmp(argv[i], "-alias") == 0)
 			alias = true;
 		else
 			path = argv[i];
 	}
-	if (!path || m < 1 || m > ARDOP_RESAMPLE_MAX_M) {
-		fprintf(stderr, "usage: %s [-m 1..%d] [-alias] file.wav\n",
-			argv[0], ARDOP_RESAMPLE_MAX_M);
+	static ardop_resampler up, down;
+	if (!path || !ardop_resample_init(&up, ARDOP_RESAMPLE_INTERPOLATE, rate)
+	    || !ardop_resample_init(&down, ARDOP_RESAMPLE_DECIMATE, rate)) {
+		fprintf(stderr, "usage: %s [-r RATE] [-alias] file.wav\n",
+			argv[0]);
 		return 2;
 	}
 
@@ -229,33 +231,28 @@ int main(int argc, char **argv)
 	memcpy(samples, pcm, (size_t)nsamp * sizeof *samples);
 	nsamp = padded;
 
-	if (m > 1) {
-		int16_t *high = calloc((size_t)nsamp * m, sizeof *high);
-		int16_t *back = calloc((size_t)nsamp, sizeof *back);
+	if (rate != 12000) {
+		size_t nhigh = ardop_resample_out_for(&up, (size_t)nsamp);
+		int16_t *high = calloc(nhigh, sizeof *high);
+		int16_t *back = calloc(ardop_resample_out_for(&down, nhigh),
+				       sizeof *back);
 		if (!high || !back) {
 			fprintf(stderr, "out of memory\n");
 			free(high); free(back); free(samples); free(buf);
 			return 2;
 		}
 
-		/* Up: what a card at 12000*m delivers, band-limited. */
-		static ardop_resampler up;
-		if (!ardop_resample_init(&up, ARDOP_RESAMPLE_INTERPOLATE, m)) {
-			fprintf(stderr, "resampler init failed\n");
-			free(high); free(back); free(samples); free(buf);
-			return 2;
-		}
-		size_t nhigh = ardop_resample(&up, samples, (size_t)nsamp, high);
+		/* Up: what a card at that rate delivers, band-limited. */
+		(void)ardop_resample(&up, samples, (size_t)nsamp, high);
 
 		if (alias) {
 			/*
 			 * An interferer outside the modem's band that naive
 			 * decimation folds to 1500 Hz -- the middle of the
-			 * passband. For m = 4 that is 13.5 kHz: 48000/4 = 12000,
-			 * and 13500 aliases to |13500 - 12000| = 1500.
+			 * passband: 10500 aliases to |10500 - 12000|.
 			 */
-			double fs = 12000.0 * m;
-			double f = fs / (double)m - 1500.0;
+			double fs = rate;
+			double f = 12000.0 - 1500.0;
 			double amp = 32767.0 * 0.316;   /* -10 dBFS */
 			for (size_t i = 0; i < nhigh; i++) {
 				double v = high[i] +
@@ -268,15 +265,9 @@ int main(int argc, char **argv)
 		}
 
 		/* Down: what the backend does with it. */
-		static ardop_resampler down;
-		if (!ardop_resample_init(&down, ARDOP_RESAMPLE_DECIMATE, m)) {
-			fprintf(stderr, "resampler init failed\n");
-			free(high); free(back); free(samples); free(buf);
-			return 2;
-		}
-		/* Decimating, the input count must be a whole multiple of m. */
-		size_t nback = ardop_resample(&down, high, nhigh - (nhigh % m),
-					      back);
+		size_t nback = ardop_resample(&down, high, nhigh, back);
+		if (nback > (size_t)nsamp)
+			nback = (size_t)nsamp;
 
 		memcpy(samples, back, nback * sizeof *samples);
 		if ((long)nback < nsamp)

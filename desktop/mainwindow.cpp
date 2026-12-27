@@ -293,6 +293,8 @@ void MainWindow::about()
 		   "separately. <a href='https://github.com/Rhizomatica/mercury'>github.com/Rhizomatica/mercury</a></p>"
 		   "<p>The window uses <b>Qt</b> %1, \u00a9 The Qt Company Ltd. and other contributors, "
 		   "under the GNU LGPL version 3. <a href='https://www.qt.io'>qt.io</a></p>"
+		   "<p>The map of gateways is made with <b>Natural Earth</b>, free map data in the public domain. "
+		   "<a href='https://www.naturalearthdata.com'>naturalearthdata.com</a></p>"
 		   "<p>Pat, the ARDOP modems and Post73 use the MIT License. Post73 is not made "
 		   "or endorsed by any of these projects, or by Winlink.</p>").arg(QLatin1String(qVersion())));
 	auto *licenses = b.addButton(tr("Licenses"), QMessageBox::ActionRole);
@@ -1699,6 +1701,10 @@ void MainWindow::findGateway()
 		editSettings(false);
 		if (m_settings.modemKey() != modem)
 			d.reject();             /* This list is for the other modem. */
+	});
+	connect(&d, &GatewayDialog::mapToggled, this, [this](bool on) {
+		m_settings.showMap = on;
+		m_settings.save();
 	});
 	Gateway g;
 	const bool go = d.exec() == QDialog::Accepted && d.chosen(&g);

@@ -25,12 +25,10 @@
  *
  * ## Two things a caller must know
  *
- * 1. **Device rates must be an integer multiple of 12000.** The sample clock is
- *    the protocol clock (analysis/06 Rule 2), and only integer decimation
- *    preserves that -- if the card runs slightly fast, the modem runs slightly
- *    fast and every deadline stretches identically. A rate like 44100 is
- *    refused with a message rather than approximated, because a fractional
- *    resampler would decouple protocol time from device time.
+ * 1. **The capture device is the protocol clock.** Any rate is taken, and
+ *    converted at a ratio fixed when the device opens, so if the card runs
+ *    slightly fast, the modem runs slightly fast and every deadline stretches
+ *    identically (analysis/06 Rule 2). Playback may run at a different rate.
  * 2. **Faults are latched and must be polled.** See fault.h: `set_ptt` returns
  *    void and `read_audio` returns a count, so an unplugged device or a dropped
  *    CAT link reaches the application through ::ardop_backend_ma_fault.
@@ -55,6 +53,13 @@ typedef struct {
 	 * could do that this could not.
 	 */
 	const char *backend_name;
+	/**
+	 * @brief Device rates in Hz, or 0 for each device's own.
+	 *
+	 * For tests: the null device runs at whatever it is asked for.
+	 */
+	unsigned capture_rate;
+	unsigned playback_rate;
 } ardop_ma_config;
 
 /**
@@ -117,8 +122,11 @@ void ardop_backend_ma_playback_device(const ardop_ma_backend *b,
  */
 size_t ardop_backend_ma_block(const ardop_ma_backend *b);
 
-/** @brief The device's sample rate divided by 12000. */
-unsigned ardop_backend_ma_ratio(const ardop_ma_backend *b);
+/** @brief The capture device's sample rate, Hz. */
+unsigned ardop_backend_ma_capture_rate(const ardop_ma_backend *b);
+
+/** @brief The playback device's sample rate, Hz. */
+unsigned ardop_backend_ma_playback_rate(const ardop_ma_backend *b);
 
 /* --- observation, for tests ------------------------------------------------ */
 

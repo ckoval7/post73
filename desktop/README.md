@@ -99,6 +99,19 @@ way to sort a list, not a forecast.
 
 A station typed in with Radio > Enter a station is called on its own.
 
+## The map
+
+Find a gateway shows the gateways in its list on a map, so the same filters apply.
+`gatewaymap.*` draws it from outlines that are part of the program, so it needs no
+internet. It is an azimuthal equidistant map: distances and directions from the
+station are true. A dot is one gateway with all its frequencies that are in the list,
+and choosing it picks the most promising one. Places are as exact as the grid squares:
+four characters, such as FN31, can be 70 miles off.
+
+`map/world.bin` is made by `tools/build-map-data.py` from
+[Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
+public domain.
+
 ## Mail over the internet
 
 Radio > Get mail over the internet connects Pat to Winlink's servers by telnet.
@@ -199,6 +212,7 @@ replace with their own build.
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
+| `gatewaymap.*`, `projection.h` | The map in Find a gateway |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders that Pat does not list |
 | `formsdialog.*` | Winlink forms |

@@ -7,9 +7,12 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPointer>
+#include <QScreen>
 #include <QSortFilterProxyModel>
+#include <QSplitter>
 #include <QVBoxLayout>
 
+#include "gatewaymap.h"
 #include "propagation.h"
 
 class GatewayModel : public QAbstractTableModel {
@@ -33,6 +36,7 @@ public:
 			emit dataChanged(index(0, Star), index(int(m_list.size()) - 1, Star));
 	}
 	const Gateway &at(int r) const { return m_list[r]; }
+	double chance(int r) const { return m_chance[r]; }   /* Below 0 if unknown. */
 	int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
 	int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : Columns; }
 	QVariant data(const QModelIndex &i, int role) const override
@@ -150,10 +154,11 @@ private:
 
 GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 			     const QString &band, QWidget *parent)
-	: QDialog(parent), m_pat(pat), m_modem(s.modemKey()), m_log(log), m_here(band)
+	: QDialog(parent), m_pat(pat), m_settings(s), m_log(log), m_here(band)
 {
 	setWindowTitle(tr("Find a gateway"));
-	resize(1100, 600);
+	const QSize room = (parent ? parent->screen() : screen())->availableSize() - QSize(40, 80);
+	resize(QSize(s.showMap ? 1540 : 1100, 640).boundedTo(room));
 
 	m_band = new QComboBox;
 	m_band->addItem(tr("All bands"), QString());
@@ -171,6 +176,9 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 
 	m_onlyFavorites = new QCheckBox(tr("&Favorites only"));
 	m_onlyFavorites->setFixedHeight(m_band->sizeHint().height());
+	m_showMap = new QCheckBox(tr("Show the &map"));
+	m_showMap->setFixedHeight(m_band->sizeHint().height());
+	m_showMap->setChecked(s.showMap);
 	m_favorite = new QPushButton;
 	m_favorite->setProperty("big", true);
 	m_favorite->setAutoDefault(false);
@@ -198,6 +206,7 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	top->addLayout(field(tr("&Band"), m_band));
 	top->addLayout(field(tr("&Within"), m_within));
 	top->addWidget(m_onlyFavorites, 0, Qt::AlignBottom);
+	top->addWidget(m_showMap, 0, Qt::AlignBottom);
 	top->addStretch();
 	top->addWidget(m_favorite, 0, Qt::AlignBottom);
 	top->addWidget(m_update, 0, Qt::AlignBottom);
@@ -223,6 +232,18 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	for (int i = 0; i < 8; i++)
 		h->resizeSection(i, widths[i]);
 	h->setStretchLastSection(true);
+
+	m_map = new GatewayMap(s.callsign, s.locator, s.miles);
+	m_map->setVisible(s.showMap);
+	auto *both = new QSplitter;
+	both->setObjectName("gateways");
+	both->setHandleWidth(12);
+	both->setChildrenCollapsible(false);
+	both->addWidget(m_table);
+	both->addWidget(m_map);
+	both->setStretchFactor(0, 0);
+	both->setStretchFactor(1, 1);
+	both->setSizes({1040, 460});
 
 	m_warning = new QWidget;
 	m_warning->setObjectName("warning");
@@ -263,7 +284,7 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	all->setSpacing(12);
 	all->addWidget(m_warning);
 	all->addLayout(top);
-	all->addWidget(m_table, 1);
+	all->addWidget(both, 1);
 	all->addLayout(bottom);
 
 	auto refilter = [this] {
@@ -275,11 +296,25 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 		if (searching && m_table->selectionModel()->selectedRows().isEmpty())
 			m_table->selectRow(0);
 		selectionChanged();
+		updateMap();
 	};
 	connect(m_search, &QLineEdit::textChanged, this, refilter);
 	connect(m_band, &QComboBox::currentIndexChanged, this, refilter);
 	connect(m_within, &QComboBox::currentIndexChanged, this, refilter);
 	connect(m_onlyFavorites, &QCheckBox::toggled, this, refilter);
+	connect(m_showMap, &QCheckBox::toggled, this, [this](bool on) {
+		m_map->setVisible(on);
+		emit mapToggled(on);
+	});
+	connect(m_map, &GatewayMap::picked, this, [this](int row) {
+		const QModelIndex i = m_filter->mapFromSource(m_model->index(row, 0));
+		m_table->selectRow(i.row());
+		m_table->scrollTo(i);
+	});
+	connect(m_map, &GatewayMap::opened, this, [this] {
+		if (m_ok->isEnabled())
+			accept();
+	});
 	connect(m_favorite, &QPushButton::clicked, this, [this] { toggleFavorite(); });
 	connect(m_table, &QTableView::clicked, this, [this](const QModelIndex &i) {
 		if (i.column() == GatewayModel::Star)
@@ -328,12 +363,60 @@ void GatewayDialog::toggleFavorite()
 	m_log->setFavorite(g, !m_log->isFavorite(g));
 	m_model->favoritesChanged();
 	selectionChanged();
+	updateMap();
+}
+
+/* One gateway can be listed at more than one place. */
+static QString place(const Gateway &g) { return g.call + ' ' + g.grid; }
+
+void GatewayDialog::updateMap()
+{
+	QList<MapStation> all;
+	QHash<QString, int> found;                     /* Where each is in there. */
+	QList<QStringList> channels;
+	m_dots.clear();
+	for (int r = 0; r < m_filter->rowCount(); r++) {
+		const int row = m_filter->mapToSource(m_filter->index(r, 0)).row();
+		const Gateway &g = m_model->at(row);
+		if (g.km < 0)
+			continue;
+		const double chance = std::max(0.0, m_model->chance(row));
+		const auto known = found.constFind(place(g));
+		if (known == found.constEnd()) {
+			const Propagation::Place at = Propagation::fromLocator(g.grid);
+			MapStation s;
+			s.call = g.call;
+			s.at = at.valid ? m_map->projection()(at.lat, at.lon) : Projection::at(g.bearing, g.km);
+			s.favorite = m_log->isFavorite(g);
+			s.chance = chance;
+			s.id = row;
+			s.tip = QStringLiteral("<b>%1</b>, %2, %3").arg(g.call.toHtmlEscaped(),
+				m_settings.distance(g.km), g.direction());
+			found[place(g)] = int(all.size());
+			all << s;
+			channels << QStringList();
+		} else if (chance > all[*known].chance) {
+			all[*known].chance = chance;
+			all[*known].id = row;
+		}
+		channels[found[place(g)]] << tr("%1, %2").arg(g.frequency(),
+			g.openAt(QDateTime::currentDateTime()) ? Propagation::words(chance) : tr("off the air now"));
+	}
+	for (int i = 0; i < all.size(); i++) {
+		all[i].tip += "<br>" + channels[i].join("<br>");
+		m_dots[place(m_model->at(all[i].id))] = all[i].id;
+	}
+	/* Someone who types a callsign searches everywhere. */
+	m_map->setStations(all, m_search->text().trimmed().isEmpty() ? m_within->currentData().toDouble() : 0);
+	Gateway g;
+	m_map->select(chosen(&g) ? m_dots.value(place(g), -1) : -1);
 }
 
 void GatewayDialog::selectionChanged()
 {
 	Gateway g;
 	const bool on = chosen(&g);
+	m_map->select(on ? m_dots.value(place(g), -1) : -1);
 	m_favorite->setEnabled(on);
 	m_favorite->setText(on && m_log->isFavorite(g) ? tr("Remove from favorites") : tr("Add to favorites"));
 	m_ok->setEnabled(on && m_canConnect);
@@ -361,7 +444,7 @@ void GatewayDialog::load(bool download)
 	m_update->setEnabled(false);
 	m_note->setText(tr("Getting the list of gateways\u2026"));
 	const QPointer<GatewayDialog> self(this);
-	m_pat->gateways(m_modem, download, [self](bool ok, const QByteArray &b) {
+	m_pat->gateways(m_settings.modemKey(), download, [self](bool ok, const QByteArray &b) {
 		if (!self)
 			return;
 		self->m_update->setEnabled(true);
@@ -370,7 +453,7 @@ void GatewayDialog::load(bool download)
 						 "connection, then choose Update list."));
 			return;
 		}
-		self->m_model->set(Gateway::listFromPat(b, self->m_modem));
+		self->m_model->set(Gateway::listFromPat(b, self->m_settings.modemKey()));
 		/* Start with the band the radio is on, if it has any. */
 		const int here = self->m_here.isEmpty() ? -1 : self->m_band->findData(self->m_here);
 		self->m_here.clear();
@@ -380,6 +463,7 @@ void GatewayDialog::load(bool download)
 				self->m_band->setCurrentIndex(0);
 		}
 		self->m_table->selectRow(0);         /* The best chance, unless sorted otherwise. */
+		self->updateMap();
 		self->selectionChanged();
 	});
 }

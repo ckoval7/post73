@@ -34,11 +34,12 @@
  * `resample.c` off that thread also keeps it a pure function that can be tested
  * on its own. The callbacks do nothing but memcpy and post a semaphore.
  *
- * The clock rule survives exactly. `read_audio` consumes precisely `k * m`
- * device samples and produces `k`, with no accumulator anywhere: if the card
- * runs at 47988 Hz instead of 48000, the modem clock runs at 11997 Hz and every
- * protocol deadline stretches by the same 0.025%. That is the property that
- * dissolved `FixTiming`, and it is why a non-integer ratio is refused outright.
+ * The clock rule survives exactly. The ratio between device and modem samples is
+ * fixed when the device opens -- 4:1 at 48000 Hz, 147:40 at 44100 -- so if the
+ * card runs at 47988 Hz instead of 48000, the modem clock runs at 11997 Hz and
+ * every protocol deadline stretches by the same 0.025%. That is the property
+ * that dissolved `FixTiming`. Capture and playback each keep their own native
+ * rate; the capture device is the protocol clock, as it always was.
  *
  * ## Three hazards, none of which fail loudly
  *
@@ -56,6 +57,9 @@
  */
 
 #define ARDOP_RATE ARDOP_MOD_SAMPLE_RATE   /* 12000 */
+
+/* What an odd rate our own resampler does not take is converted to first. */
+#define FALLBACK_RATE 48000u
 
 /* How long read_audio waits for the capture callback before declaring the
  * device gone. A virtual audio cable or a busy machine can go quiet for several
@@ -78,10 +82,10 @@ struct ardop_ma_backend {
 	bool capture_started;
 	bool playback_started;
 
-	unsigned m;              /**< device rate / 12000 */
-	unsigned device_rate;
+	unsigned capture_rate;   /**< Hz. The two need not be the same. */
+	unsigned playback_rate;
 	size_t block;            /**< modem-rate samples per loop iteration. */
-	unsigned period_ms;
+	unsigned period_ms;      /**< One playback period. */
 
 	ardop_ring cap_ring;
 	ardop_ring play_ring;
@@ -94,8 +98,9 @@ struct ardop_ma_backend {
 	ardop_resampler rx_rs;   /**< decimate: device -> modem */
 	ardop_resampler tx_rs;   /**< interpolate: modem -> device */
 
-	/* Scratch at device rate. ARDOP_LOOP_BLOCK modem samples at the highest
-	 * supported ratio. Allocated once; the callbacks never touch these. */
+	/* Scratch at device rate. ARDOP_LOOP_BLOCK modem samples, and the one in
+	 * progress, at the highest supported ratio. Allocated once; the callbacks
+	 * never touch these. */
 	int16_t *scratch;
 	size_t scratch_len;
 
@@ -179,13 +184,14 @@ static size_t ma_read_audio(void *ctx, int16_t *buf, size_t max)
 	if (max > b->block)
 		max = b->block;
 
-	/* Wait for at least one modem sample's worth of device samples. Blocking
+	/* Wait for enough device samples to make one modem sample. Blocking
 	 * here is what paces the whole program -- returning 0 immediately is
 	 * legal but spins the loop at 100% CPU, since it has no pacing of its
 	 * own. The timeout is not decoration: a device that has been unplugged
 	 * simply stops calling the callback, and without it the modem thread
 	 * would hang forever with no way to tell the operator. */
-	while (ardop_ring_avail(&b->cap_ring) < b->m) {
+	while (ardop_resample_out_for(&b->rx_rs, ardop_ring_avail(&b->cap_ring))
+	       == 0) {
 		if (!ardop_signal_wait(&b->cap_sig, READ_TIMEOUT_MS)) {
 			fault_set(b, ARDOP_FAULT_CAPTURE_LOST);
 			return 0;
@@ -194,17 +200,13 @@ static size_t ma_read_audio(void *ctx, int16_t *buf, size_t max)
 			return 0;
 	}
 
-	size_t avail = ardop_ring_avail(&b->cap_ring);
-	size_t k = avail / b->m;      /* whole modem samples only */
-	if (k > max)
-		k = max;
-	if (k == 0)
-		return 0;
-
-	size_t want = k * b->m;
+	size_t want = ardop_ring_avail(&b->cap_ring);
+	size_t most = ardop_resample_in_for(&b->rx_rs, max);
+	if (want > most)
+		want = most;
 	size_t got = ardop_ring_read(&b->cap_ring, b->scratch, want);
-	/* Exactly k*m in, exactly k out. No accumulator, ever: this is the
-	 * identity that keeps protocol time locked to device time. */
+	/* Every device sample goes through the resampler once, at a ratio that
+	 * never changes: that is what keeps protocol time locked to device time. */
 	return ardop_resample(&b->rx_rs, b->scratch, got, buf);
 }
 
@@ -393,6 +395,42 @@ static bool resolve_device(ma_context *ctx, ardop_audio_dir dir,
 	return true;
 }
 
+/* The app shows its operator a sentence for "in use by another program", so that
+ * wording is an interface. */
+static void say_why(const char *what, const ardop_audio_device *dev,
+		    ma_result why)
+{
+	fprintf(stderr, "audio: cannot %s device '%s': %s\n", what,
+		dev->name[0] ? dev->name : "default",
+		why == MA_BUSY || why == MA_ALREADY_IN_USE
+			? "it is in use by another program"
+			: ma_result_description(why));
+}
+
+/*
+ * Open at the device's own rate, so that ours is the only conversion in the
+ * path. For a rate our resampler does not take, miniaudio converts to one it
+ * does: also in this process and also at a fixed ratio, only less finely.
+ */
+static ma_result open_device(ma_context *ctx, ma_device_config *cfg,
+			     unsigned rate, ardop_resampler *rs,
+			     ardop_resample_dir dir, ma_device *dev)
+{
+	cfg->sampleRate = rate;
+	ma_result res = ma_device_init(ctx, cfg, dev);
+	if (res != MA_SUCCESS || ardop_resample_init(rs, dir, dev->sampleRate))
+		return res;
+
+	fprintf(stderr, "audio: converting an unusual rate, %u Hz\n",
+		(unsigned)dev->sampleRate);
+	ma_device_uninit(dev);
+	cfg->sampleRate = FALLBACK_RATE;
+	res = ma_device_init(ctx, cfg, dev);
+	if (res == MA_SUCCESS)
+		(void)ardop_resample_init(rs, dir, FALLBACK_RATE);
+	return res;
+}
+
 void ardop_backend_ma_close(ardop_ma_backend *b)
 {
 	if (!b)
@@ -480,115 +518,70 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 					cfg->playback_id, &play_id,
 					&b->play_match, &b->play_dev);
 
-	/* sampleRate 0 asks for the device's native rate: we would rather see
-	 * the truth and refuse than have miniaudio quietly convert for us. */
 	ma_device_config cc = ma_device_config_init(ma_device_type_capture);
 	cc.capture.pDeviceID = have_cap ? &cap_id : NULL;
 	cc.capture.format = ma_format_s16;
 	cc.capture.channels = 1;
-	cc.sampleRate = 0;
 	cc.dataCallback = capture_cb;
 	cc.pUserData = b;
-	if (ma_device_init(&b->ctx, &cc, &b->capture) != MA_SUCCESS) {
-		fprintf(stderr, "audio: cannot open the capture device\n");
+	ma_result res = open_device(&b->ctx, &cc, cfg->capture_rate, &b->rx_rs,
+				    ARDOP_RESAMPLE_DECIMATE, &b->capture);
+	if (res != MA_SUCCESS) {
+		say_why("open the capture", &b->cap_dev, res);
 		ardop_backend_ma_close(b);
 		return NULL;
 	}
 	b->capture_started = true;
+	b->capture_rate = (unsigned)b->capture.sampleRate;
 
 	ma_device_config pc = ma_device_config_init(ma_device_type_playback);
 	pc.playback.pDeviceID = have_play ? &play_id : NULL;
 	pc.playback.format = ma_format_s16;
 	pc.playback.channels = 1;
-	pc.sampleRate = b->capture.sampleRate;   /* one rate for both */
 	pc.dataCallback = playback_cb;
 	pc.pUserData = b;
-	if (ma_device_init(&b->ctx, &pc, &b->playback) != MA_SUCCESS) {
-		fprintf(stderr, "audio: cannot open the playback device\n");
+	res = open_device(&b->ctx, &pc, cfg->playback_rate, &b->tx_rs,
+			  ARDOP_RESAMPLE_INTERPOLATE, &b->playback);
+	if (res != MA_SUCCESS) {
+		say_why("open the playback", &b->play_dev, res);
 		ardop_backend_ma_close(b);
 		return NULL;
 	}
 	b->playback_started = true;
+	b->playback_rate = (unsigned)b->playback.sampleRate;
 
-	b->device_rate = (unsigned)b->capture.sampleRate;
-	if (b->device_rate == 0
-	    || b->device_rate % (unsigned)ARDOP_RATE != 0
-	    || b->device_rate / (unsigned)ARDOP_RATE > ARDOP_RESAMPLE_MAX_M) {
-		/*
-		 * Refused, not approximated. A fractional resampler carries its
-		 * own accumulator and inserts or drops samples on its own
-		 * schedule, which decouples protocol time from device time --
-		 * exactly the class of bug this architecture deletes. Saying so
-		 * is more honest than a session that mysteriously underperforms.
-		 */
-		fprintf(stderr,
-			"audio: this device runs at %u Hz, which is not a whole "
-			"multiple of %d Hz\n"
-			"       (up to %ux). 44100 is refused rather than "
-			"resampled, because in this\n"
-			"       modem the sample clock IS the protocol clock -- "
-			"an approximate\n"
-			"       conversion would break the link's timing, not "
-			"just the audio.\n"
-			"\n"
-			"       Set the device to 48000 Hz, which is what "
-			"nearly every sound card\n"
-			"       and every radio codec does natively:\n"
-			"\n"
-#ifdef _WIN32
-			"         Sound Control Panel -> the device -> "
-			"Properties -> Advanced,\n"
-			"         and choose a 48000 Hz format.\n",
-#else
-			"         PipeWire:   ~/.config/pipewire/pipewire.conf.d/"
-			"10-rate.conf\n"
-			"                     context.properties = "
-			"{ default.clock.rate = 48000 }\n"
-			"         PulseAudio: /etc/pulse/daemon.conf, "
-			"default-sample-rate = 48000\n"
-			"                     then: pulseaudio -k\n"
-			"         Or bypass the sound server entirely: "
-			"--audio-backend alsa\n",
-#endif
-			b->device_rate, ARDOP_RATE, ARDOP_RESAMPLE_MAX_M);
-		ardop_backend_ma_close(b);
-		return NULL;
-	}
-	b->m = b->device_rate / (unsigned)ARDOP_RATE;
-
-	if (!ardop_resample_init(&b->rx_rs, ARDOP_RESAMPLE_DECIMATE, b->m)
-	    || !ardop_resample_init(&b->tx_rs, ARDOP_RESAMPLE_INTERPOLATE,
-				    b->m)) {
-		fprintf(stderr, "audio: resampler init failed\n");
-		ardop_backend_ma_close(b);
-		return NULL;
-	}
+	/* What unkeying waits for is on the playback side. */
+	ma_uint32 period = b->playback.playback.internalPeriodSizeInFrames;
+	ma_uint32 rate = b->playback.playback.internalSampleRate;
+	b->period_ms = period && rate ? (unsigned)((period * 1000ull) / rate)
+				      : 10u;
+	if (b->period_ms == 0)
+		b->period_ms = 1;
 
 	/* Drive the loop in whole device periods where that is smaller than the
 	 * default, so capture-to-link latency tracks the hardware rather than a
 	 * fixed 100 ms. */
-	ma_uint32 period = b->capture.capture.internalPeriodSizeInFrames;
-	b->period_ms = period ? (unsigned)((period * 1000u) / b->device_rate)
-			      : 10u;
-	if (b->period_ms == 0)
-		b->period_ms = 1;
+	period = b->capture.capture.internalPeriodSizeInFrames;
+	rate = b->capture.capture.internalSampleRate;
 	b->block = ARDOP_LOOP_BLOCK;
-	if (period) {
-		size_t modem_period = period / b->m;
+	if (period && rate) {
+		size_t modem_period =
+			((size_t)period * ARDOP_RATE + rate - 1u) / rate;
 		if (modem_period >= 120 && modem_period < b->block)
 			b->block = modem_period;
 	}
 
 	/* One second of device audio each way. write_audio blocks when the
 	 * playback ring is full, so this is slack, not a transmit budget. */
-	size_t ring_cap = (size_t)b->device_rate;
-	b->cap_store = malloc(ring_cap * sizeof(int16_t));
-	b->play_store = malloc(ring_cap * sizeof(int16_t));
-	b->scratch_len = (size_t)ARDOP_LOOP_BLOCK * ARDOP_RESAMPLE_MAX_M;
+	b->cap_store = malloc(b->capture_rate * sizeof(int16_t));
+	b->play_store = malloc(b->playback_rate * sizeof(int16_t));
+	b->scratch_len = ((size_t)ARDOP_LOOP_BLOCK + 1u) * ARDOP_RESAMPLE_MAX_M;
 	b->scratch = malloc(b->scratch_len * sizeof(int16_t));
 	if (!b->cap_store || !b->play_store || !b->scratch
-	    || !ardop_ring_init(&b->cap_ring, b->cap_store, ring_cap)
-	    || !ardop_ring_init(&b->play_ring, b->play_store, ring_cap)
+	    || !ardop_ring_init(&b->cap_ring, b->cap_store,
+				b->capture_rate)
+	    || !ardop_ring_init(&b->play_ring, b->play_store,
+				b->playback_rate)
 	    || !ardop_signal_init(&b->cap_sig)
 	    || !ardop_signal_init(&b->play_sig)) {
 		fprintf(stderr, "audio: out of memory\n");
@@ -596,18 +589,25 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 		return NULL;
 	}
 
-	if (ma_device_start(&b->capture) != MA_SUCCESS
-	    || ma_device_start(&b->playback) != MA_SUCCESS) {
-		fprintf(stderr, "audio: cannot start the devices\n");
+	res = ma_device_start(&b->capture);
+	if (res != MA_SUCCESS) {
+		say_why("start the capture", &b->cap_dev, res);
+		ardop_backend_ma_close(b);
+		return NULL;
+	}
+	res = ma_device_start(&b->playback);
+	if (res != MA_SUCCESS) {
+		say_why("start the playback", &b->play_dev, res);
 		ardop_backend_ma_close(b);
 		return NULL;
 	}
 
 	fprintf(stderr,
-		"backend: miniaudio %s, %u Hz (%ux %d Hz), %zu-sample block, "
-		"ptt %s\n",
-		ma_get_backend_name(b->ctx.backend), b->device_rate, b->m,
-		ARDOP_RATE, b->block, ardop_ptt_describe(b->ptt));
+		"backend: miniaudio %s, %u Hz in, %u Hz out (modem %d Hz), "
+		"%zu-sample block, ptt %s\n",
+		ma_get_backend_name(b->ctx.backend), b->capture_rate,
+		b->playback_rate, ARDOP_RATE, b->block,
+		ardop_ptt_describe(b->ptt));
 
 	memset(ops, 0, sizeof(*ops));
 	ops->ctx = b;
@@ -677,9 +677,14 @@ size_t ardop_backend_ma_block(const ardop_ma_backend *b)
 	return b ? b->block : (size_t)ARDOP_LOOP_BLOCK;
 }
 
-unsigned ardop_backend_ma_ratio(const ardop_ma_backend *b)
+unsigned ardop_backend_ma_capture_rate(const ardop_ma_backend *b)
 {
-	return b ? b->m : 1u;
+	return b ? b->capture_rate : 0u;
+}
+
+unsigned ardop_backend_ma_playback_rate(const ardop_ma_backend *b)
+{
+	return b ? b->playback_rate : 0u;
 }
 
 uint64_t ardop_backend_ma_played(const ardop_ma_backend *b)
