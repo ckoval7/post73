@@ -119,7 +119,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	});
 	connect(&m_pat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart)
-			emit patFailed(tr("The mail program (pat) is missing. Reinstall Better ARDOP."));
+			emit patFailed(tr("The mail program (pat) is missing. Reinstall Post73."));
 	});
 	connect(&m_pat, &QProcess::finished, this, [this] {
 		if (!m_wanted)
@@ -530,7 +530,7 @@ void Station::startMercury()
 	const QString ini = Files::path("mercury.ini");
 	QFile f(ini);
 	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-		f.write("; Written by Better ARDOP each time it starts Mercury.\n"
+		f.write("; Written by Post73 each time it starts Mercury.\n"
 			"[main]\n"
 			"log_max_mb = 5\n"
 			"[audio]\n"

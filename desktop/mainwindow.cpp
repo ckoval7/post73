@@ -126,7 +126,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_pat = new PatClient(this);
 	m_telemetry = new TelemetryClient(this);
 
-	setWindowTitle(tr("Better ARDOP"));
+	setWindowTitle(tr("Post73"));
 	resize(1280, 820);
 	setMinimumSize(980, 620);
 	buildMenus();
@@ -240,7 +240,7 @@ void MainWindow::buildMenus()
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
-	add(help, tr("&About Better ARDOP"), [this] { about(); });
+	add(help, tr("&About Post73"), [this] { about(); });
 
 	auto *bar = new QToolBar(tr("Toolbar"));
 	bar->setMovable(false);
@@ -276,11 +276,11 @@ void MainWindow::buildMenus()
 void MainWindow::about()
 {
 	QMessageBox b(this);
-	b.setWindowTitle(tr("About Better ARDOP"));
+	b.setWindowTitle(tr("About Post73"));
 	b.setIconPixmap(windowIcon().pixmap(64, 64));
 	b.setTextFormat(Qt::RichText);
-	b.setText(tr("<h3>Better ARDOP %1</h3><p>Winlink mail over HF radio, built on the work of others:</p>")
-			  .arg(QStringLiteral(APP_VERSION)));
+	b.setText(tr("<h3>Post73 %1</h3><p>%2</p><p>Built on the work of others:</p>")
+			  .arg(QStringLiteral(APP_VERSION), QStringLiteral(APP_TAGLINE).toHtmlEscaped()));
 	b.setInformativeText(
 		tr("<p><b>Pat</b>, which handles the Winlink mail, is by Martin Hebnes Pedersen LA5NTA and "
 		   "contributors. It is included and needs no setup of its own. "
@@ -293,7 +293,7 @@ void MainWindow::about()
 		   "separately. <a href='https://github.com/Rhizomatica/mercury'>github.com/Rhizomatica/mercury</a></p>"
 		   "<p>The window uses <b>Qt</b> %1, \u00a9 The Qt Company Ltd. and other contributors, "
 		   "under the GNU LGPL version 3. <a href='https://www.qt.io'>qt.io</a></p>"
-		   "<p>Pat, the ARDOP modems and Better ARDOP use the MIT License. Better ARDOP is not made "
+		   "<p>Pat, the ARDOP modems and Post73 use the MIT License. Post73 is not made "
 		   "or endorsed by any of these projects, or by Winlink.</p>").arg(QLatin1String(qVersion())));
 	auto *licenses = b.addButton(tr("Licenses"), QMessageBox::ActionRole);
 	b.addButton(QMessageBox::Close);
@@ -311,7 +311,7 @@ void MainWindow::about()
 	text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 	text->setPlainText(f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll())
 						       : tr("The license file is missing. It is part of every "
-							    "release: github.com/ckoval7/better-ardop"));
+							    "release: github.com/ckoval7/post73"));
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
 	connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
 	auto *l = new QVBoxLayout(&d);
@@ -666,7 +666,7 @@ void MainWindow::useSettings(const SettingsDialog &d)
 
 void MainWindow::applySettings()
 {
-	setWindowTitle(tr("Better ARDOP: %1").arg(m_settings.callsign));
+	setWindowTitle(tr("Post73: %1").arg(m_settings.callsign));
 	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
 				  ? m_settings.radioName()
 				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));

@@ -19,45 +19,48 @@ OUT=$(realpath -m "${1:-dist}")
 : "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
 PAT=$(realpath "$PAT")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-VERSION=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
+VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
+TAGLINE=$(sed -n 's/^set(TAGLINE "\(.*\)").*/\1/p' "$ROOT/desktop/CMakeLists.txt")
 ARCH=$(dpkg --print-architecture)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 chmod 755 "$WORK"
 
-PKG="$WORK/debian/better-ardop"
-LIB="$PKG/usr/lib/better-ardop"
-DOC="$PKG/usr/share/doc/better-ardop"
-install -Dm755 -s "$ROOT/desktop/build/better-ardop" "$LIB/better-ardop"
+PKG="$WORK/debian/post73"
+LIB="$PKG/usr/lib/post73"
+DOC="$PKG/usr/share/doc/post73"
+install -Dm755 -s "$ROOT/desktop/build/post73" "$LIB/post73"
 install -Dm755 -s "$ROOT/ardopb" "$LIB/ardopb"
 install -Dm755 "$PAT" "$LIB/pat"
 install -d "$PKG/usr/bin"
-ln -s ../lib/better-ardop/better-ardop "$PKG/usr/bin/better-ardop"
-install -Dm644 "$ROOT/desktop/linux/better-ardop.desktop" "$PKG/usr/share/applications/better-ardop.desktop"
-install -Dm644 "$ROOT/desktop/icons/app.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/better-ardop.svg"
+ln -s ../lib/post73/post73 "$PKG/usr/bin/post73"
+install -Dm644 "$ROOT/desktop/linux/post73.desktop" "$PKG/usr/share/applications/post73.desktop"
+install -Dm644 "$ROOT/desktop/icons/app.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/post73.svg"
 install -d "$DOC"
 "$ROOT/tools/collect-licenses.py" --pat "$PAT" --pat-source "$PAT_SOURCE" "$DOC/copyright"
 install -d "$LIB/licenses"
-ln -s ../../../share/doc/better-ardop/copyright "$LIB/licenses/licenses.txt"   # For Help > About.
+ln -s ../../../share/doc/post73/copyright "$LIB/licenses/licenses.txt"   # For Help > About.
 chmod 644 "$DOC/copyright"
 
-printf 'Source: better-ardop\nPackage: better-ardop\nArchitecture: any\n' > "$WORK/debian/control"
-DEPENDS=$(cd "$WORK" && dpkg-shlibdeps -O debian/better-ardop/usr/lib/better-ardop/{better-ardop,ardopb} \
+printf 'Source: post73\nPackage: post73\nArchitecture: any\n' > "$WORK/debian/control"
+DEPENDS=$(cd "$WORK" && dpkg-shlibdeps -O debian/post73/usr/lib/post73/{post73,ardopb} \
 	| sed 's/^shlibs:Depends=//')
 
 mkdir "$PKG/DEBIAN"
 cat > "$PKG/DEBIAN/control" <<C
-Package: better-ardop
+Package: post73
 Version: $VERSION
 Architecture: $ARCH
-Maintainer: Better ARDOP <https://github.com/ckoval7/better-ardop>
+Maintainer: Post73 <https://github.com/ckoval7/post73>
 Section: hamradio
 Priority: optional
 Installed-Size: $(du -sk "$PKG/usr" | cut -f1)
 Depends: $DEPENDS, qt6-qpa-plugins, libqt6svg6
 Recommends: libasound2t64 | libasound2
-Homepage: https://github.com/ckoval7/better-ardop
-Description: Winlink mail over HF radio with ARDOP
+Homepage: https://github.com/ckoval7/post73
+Replaces: better-ardop
+Conflicts: better-ardop
+Description: $TAGLINE
  A mail program for Winlink that works over a radio. It includes the ARDOP
  modem and the Pat Winlink client, and runs both for you.
  .
@@ -65,4 +68,4 @@ Description: Winlink mail over HF radio with ARDOP
  radio that flrig controls.
 C
 mkdir -p "$OUT"
-dpkg-deb --root-owner-group --build "$PKG" "$OUT/better-ardop_${VERSION}_$ARCH.deb"
+dpkg-deb --root-owner-group --build "$PKG" "$OUT/post73_${VERSION}_$ARCH.deb"

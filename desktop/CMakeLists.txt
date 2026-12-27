@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
-project(better-ardop VERSION 0.4.5 LANGUAGES C CXX)   # The installers read this version.
+# The installers read the version and the tagline from the next two lines.
+project(post73 VERSION 0.5.0 LANGUAGES C CXX)
+set(TAGLINE "The modern Winlink-compatible email client")
 
 #
-# The Better ARDOP desktop app: Winlink mail over ARDOP in one window.
+# The Post73 desktop app: Winlink mail over ARDOP in one window.
 #
 #   make ardopb
 #   cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -23,7 +25,7 @@ find_package(Qt6 QUIET OPTIONAL_COMPONENTS PrintSupport)   # Without it, no File
 
 set(ARDOP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_executable(better-ardop
+add_executable(post73
     main.cpp
     addressbook.cpp
     composewindow.cpp
@@ -58,24 +60,25 @@ add_executable(better-ardop
     # Finds serial ports, for Settings.
     ${ARDOP_ROOT}/shell/serialports.c
 )
-target_include_directories(better-ardop PRIVATE
+target_include_directories(post73 PRIVATE
     ${ARDOP_ROOT} ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)
-target_link_libraries(better-ardop PRIVATE
+target_link_libraries(post73 PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
 if(TARGET Qt6::PrintSupport)
-    target_link_libraries(better-ardop PRIVATE Qt6::PrintSupport)
-    target_compile_definitions(better-ardop PRIVATE HAVE_PRINTING)
+    target_link_libraries(post73 PRIVATE Qt6::PrintSupport)
+    target_compile_definitions(post73 PRIVATE HAVE_PRINTING)
 endif()
-target_compile_definitions(better-ardop PRIVATE QT_NO_CAST_FROM_BYTEARRAY APP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(post73 PRIVATE QT_NO_CAST_FROM_BYTEARRAY APP_VERSION="${PROJECT_VERSION}"
+    APP_TAGLINE="${TAGLINE}")
 if(NOT MSVC)
-    target_compile_options(better-ardop PRIVATE -Wall -Wextra)
+    target_compile_options(post73 PRIVATE -Wall -Wextra)
 endif()
 if(WIN32)
-    set_target_properties(better-ardop PROPERTIES WIN32_EXECUTABLE ON)
+    set_target_properties(post73 PROPERTIES WIN32_EXECUTABLE ON)
     enable_language(RC)
-    configure_file(windows/better-ardop.rc.in better-ardop.rc @ONLY)
-    target_sources(better-ardop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/better-ardop.rc)
-    target_link_libraries(better-ardop PRIVATE setupapi)
+    configure_file(windows/post73.rc.in post73.rc @ONLY)
+    target_sources(post73 PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/post73.rc)
+    target_link_libraries(post73 PRIVATE setupapi)
 endif()
 
 option(BUILD_TESTING "Build desktop/test" OFF)

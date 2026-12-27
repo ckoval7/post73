@@ -30,7 +30,7 @@ For example, sending `BUFFER/r` to the command socket will return `BUFFER N/r` w
 
 ### Usage Example
 
-[diagnostichost.py](../host/python/diagnostichost.py) provides an example of how the ardopcf host interface can be used from Python with both Windows and Linux.  This was developed as a diagnostic tool for use by ardopcf developers, not as a tool for actaully communicating data using ardopcf.  Documentation for [diagnostichost.py](../host/python/diagnostichost.py) is provided in [README.md](../host/python/README.md) as well as in comments within the python file.
+ardopcf has an example of using this interface from Python, `diagnostichost.py`, in [its repository](https://github.com/pflarue/ardop).
 
 ## ARDOP Modes
 

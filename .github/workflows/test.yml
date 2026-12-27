@@ -18,12 +18,10 @@
 name: test
 
 # Runner minutes are limited (this repository is private, and a Windows minute
-# counts double), so nothing runs by itself on a push or a pull request. Start a
-# run from the Actions tab when one is wanted, or push a v* tag to make a
-# release. The publish-continuous job is upstream's and is therefore dormant.
+# costs more), so nothing runs by itself on a push or a pull request. Start a run
+# from the Actions tab when one is wanted. A v* tag runs release.yml instead. The
+# two publish jobs are upstream's and are therefore dormant.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 # A second push to main must not race the first for the `continuous` tag.
@@ -410,7 +408,7 @@ jobs:
 
   publish-release:
     needs: [linux, package-linux, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

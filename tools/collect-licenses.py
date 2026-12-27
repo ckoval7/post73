@@ -23,13 +23,36 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Shipped inside Pat with no license file of its own.
 NO_LICENSE_FILE = {
-    "github.com/harenber/Pat-PTB":
-        "By Torsten Harenberg DL1THM. Its source, https://github.com/harenber/Pat-PTB,\n"
-        "has no license file. Pat's own releases include it.",
+    # v0.0.1-beta1, in Pat 1.1.0. The next version has this license.
+    "github.com/harenber/Pat-PTB": """\
+The version inside this Pat has no license file. Its author has since put it under
+this license:
+
+The MIT License (MIT)
+
+Copyright (c) 2025-2026 Torsten Harenberg (DL1THM)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.""",
 }
 
 OURS = """\
-Better ARDOP is built on the work of others. Thank you to all of them.
+Post73 is built on the work of others. Thank you to all of them.
 
 ARDOP, the protocol and the original modem ... Rick Muething KN6KB
 ardopc, its version in C ..................... John Wiseman G8BPQ
@@ -41,7 +64,7 @@ Reed-Solomon coding in the modem ............. after Simon Rockliff, 1991
 miniaudio, sound in the modem ................ David Reid
 Qt, the windows and buttons .................. The Qt Company and contributors
 
-Winlink is a service of the Amateur Radio Safety Foundation. Better ARDOP is not
+Winlink is a service of the Amateur Radio Safety Foundation. Post73 is not
 made or endorsed by it, or by any of the projects above.
 
 The licenses follow.
@@ -99,7 +122,7 @@ def main():
     parts = []
     add = lambda title, text: parts.append("=" * 78 + "\n" + title + "\n" + "=" * 78 + "\n\n" + text.strip("\n") + "\n")
 
-    add("Better ARDOP and its modem\nhttps://github.com/ckoval7/better-ardop", read(f"{ROOT}/LICENSE"))
+    add("Post73 and its modem\nhttps://github.com/ckoval7/post73", read(f"{ROOT}/LICENSE"))
     ma = read(f"{ROOT}/third_party/miniaudio.h")
     add("miniaudio, in the modem\nhttps://miniaud.io", ma[ma.rindex("This software is available as a choice"):].replace("*/", ""))
 
