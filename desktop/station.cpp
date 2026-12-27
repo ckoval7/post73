@@ -83,7 +83,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connect(&m_modem, &QProcess::readyRead, this, &Station::readModem);
 	connect(&m_modem, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart) {
-			m_problem = tr("The modem program (ardopb) is missing");
+			m_problem = tr("The modem program (ardopb) is missing. Reinstall Post73");
 			emit modemDown(m_problem);
 		}
 	});
@@ -119,13 +119,13 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	});
 	connect(&m_pat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart)
-			emit patFailed(tr("The mail program (pat) is missing. Reinstall Post73."));
+			emit patFailed(tr("Can't find the mail program (pat). Reinstall Post73."));
 	});
 	connect(&m_pat, &QProcess::finished, this, [this] {
 		if (!m_wanted)
 			return;
 		if (++m_patFailures == 3)
-			emit patFailed(tr("The mail program keeps stopping. Its log is %1")
+			emit patFailed(tr("Pat keeps stopping. Check the log at %1")
 					       .arg(QDir::toNativeSeparators(Files::path("pat.log"))));
 		m_patRetry.start();
 	});
@@ -141,7 +141,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			m_mercuryLog.write(line);
 			emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
 			if (line.contains("Audio failed to start"))
-				m_problem = tr("Mercury could not open the radio's sound device");
+				m_problem = tr("Mercury couldn't open the radio's sound device. Check your audio settings");
 		}
 		m_mercuryLog.flush();
 	});
@@ -169,7 +169,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	});
 	connect(&m_look, &QTcpSocket::errorOccurred, this, [this] {
 		if (m_wanted && m_radioUp && !m_settings.startsMercury())
-			emit modemDown(tr("%1 is not running at %2:%3").arg(m_settings.modemName(), m_settings.modemHost)
+			emit modemDown(tr("Couldn't reach %1 at %2:%3. Check that it's running").arg(m_settings.modemName(), m_settings.modemHost)
 					       .arg(m_settings.modemPort));
 	});
 
@@ -374,11 +374,11 @@ void Station::start(const Settings &s)
 	m_externalUp = s.modem == Settings::Modem::Ardop;
 	m_patFailures = 0;
 	if (!pickPorts()) {
-		emit patFailed(tr("No free network ports were found on this computer."));
+		emit patFailed(tr("Couldn't find enough free network ports on this computer. Try starting Post73 again."));
 		return;
 	}
 	if (!writePatConfig(s)) {
-		emit patFailed(tr("Settings could not be saved in %1")
+		emit patFailed(tr("Couldn't save Pat's settings. Check that you can write to %1")
 				       .arg(QDir::toNativeSeparators(Files::path(QString()))));
 		return;
 	}
@@ -427,7 +427,7 @@ void Station::rigIsUp()
 		return;
 	m_radioUp = true;
 	if (!m_modemHeard)
-		note("The modem answers, but nothing it printed has arrived");
+		note("The modem responded, but Post73 hasn't received any log messages from it");
 	checkUp();
 }
 
@@ -438,8 +438,8 @@ void Station::checkSilence()
 	(void)m_modem.waitForReadyRead(0);       /* Looks in the pipe itself. */
 	if (m_modemHeard || m_radioUp || m_modemSince.elapsed() < kModemSilentMs)
 		return;
-	note("The modem neither printed nor answered anything. Starting it again");
-	m_problem = tr("The modem did not start properly");
+	note("No log messages or replies from the modem. Post73 is restarting it");
+	m_problem = tr("The modem didn't start properly");
 	stopModem();                             /* finished() starts it again. */
 }
 
@@ -452,31 +452,31 @@ void Station::readModem()
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
 		log(QStringLiteral("Modem"), line);
 		if (line.startsWith("ptt: no answer from flrig"))
-			m_problem = tr("flrig is not answering at %1:%2")
+			m_problem = tr("flrig isn't responding at %1:%2. Check that it's running")
 					    .arg(m_settings.flrigHost).arg(m_settings.flrigPort);
 		else if (line.startsWith("ptt: flrig is running but"))
-			m_problem = tr("flrig is running, but its radio is not connected");
+			m_problem = tr("flrig is running but isn't connected to your radio. Check the connection");
 		else if (line.contains("cannot reach") || line.contains("not a TCI server"))
-			m_problem = tr("Thetis is not answering at %1:%2")
+			m_problem = tr("Thetis isn't responding at %1:%2. Check the TCI server settings")
 					    .arg(m_settings.tciHost).arg(m_settings.tciPort);
 		else if (line.contains("never said it was"))
-			m_problem = tr("Thetis answered, but the radio is not ready");
+			m_problem = tr("Thetis responded, but the radio isn't ready");
 		else if (line.startsWith("ptt: open") && line.contains("Permission denied"))
-			m_problem = tr("This account may not use %1. Add it to the dialout group, then sign in again")
+			m_problem = tr("You don't have permission to use %1. Add your account to the dialout group, then sign in again")
 					    .arg(m_settings.serialPort);
 		else if (line.startsWith("ptt: open"))
-			m_problem = tr("%1 could not be opened. Another program may be using it")
+			m_problem = tr("Couldn't open %1. Check whether another program is using it")
 					    .arg(m_settings.serialPort);
 		else if (line.startsWith("ptt: no answer from") || line.startsWith("ptt: the radio did not answer"))
-			m_problem = tr("The radio is not answering. Check that it is on, and its port and speed");
+			m_problem = tr("The radio isn't responding. Make sure it's on and check the CAT port and speed");
 		else if (line.startsWith("audio: no device called"))
-			m_problem = tr("The radio's sound device is not plugged in");
+			m_problem = tr("The radio's sound device isn't plugged in. Check the connection");
 		else if (line.startsWith("audio: cannot") && line.contains("in use by another program"))
 			m_problem = tr("Another program is using the radio's sound device. Close it, and Post73 will try again");
 		else if (line.startsWith("audio: cannot"))
-			m_problem = tr("The radio's sound device could not be opened. Another program may be using it");
+			m_problem = tr("Couldn't open the radio's sound device. Check whether another program is using it");
 		else if (line.startsWith("fault:"))
-			m_problem = tr("The connection to the radio was lost");
+			m_problem = tr("Post73 lost contact with the radio. Check the connection");
 
 		if (line.startsWith("host: listening") || line.startsWith("radio: ready"))
 			rigIsUp();
@@ -516,7 +516,7 @@ void Station::startMercury()
 		return;
 	const QString exe = mercury();
 	if (exe.isEmpty()) {
-		m_problem = tr("Mercury is not installed");
+		m_problem = tr("Mercury isn't installed. Install it or choose ARDOP");
 		emit modemDown(m_problem);
 		m_mercuryRetry.start();
 		return;

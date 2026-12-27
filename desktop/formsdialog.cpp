@@ -118,13 +118,13 @@ void FormsDialog::show(const QJsonObject &tree)
 	m_update->setEnabled(true);
 	m_search->setEnabled(m_any);
 	if (!m_any) {
-		m_note->setText(tr("Winlink's standard forms are not on this computer yet. They are downloaded once, "
-				   "over the internet, and then work without it."));
+		m_note->setText(tr("Winlink's standard forms aren't on this computer yet. Download them once "
+				   "over the internet and you can use them offline."));
 		m_update->setFocus();
 		return;
 	}
 	QHash<QString, QString> names;
-	auto *used = new QTreeWidgetItem({tr("Used lately")});
+	auto *used = new QTreeWidgetItem({tr("Recently used")});
 	add(m_tree->invisibleRootItem(), tree, &names);
 	for (const QString &p : recent())
 		if (names.contains(p))
@@ -135,8 +135,8 @@ void FormsDialog::show(const QJsonObject &tree)
 	} else {
 		delete used;
 	}
-	m_note->setText(tr("The form opens in your web browser. When you submit it there, the finished message "
-			   "comes back here. Standard forms version %1.").arg(tree["version"].toString()));
+	m_note->setText(tr("Fill in the form in your browser. When you submit it, Post73 opens the message "
+			   "here for review. Standard forms version %1.").arg(tree["version"].toString()));
 	filter();
 	m_search->setFocus();
 }
@@ -180,8 +180,8 @@ void FormsDialog::download()
 			return;
 		if (!ok) {
 			self->m_update->setEnabled(true);
-			self->m_note->setText(tr("The forms could not be downloaded. Check the internet connection, "
-						 "then try again. %1").arg(QString::fromUtf8(b)));
+			self->m_note->setText(tr("Couldn't download the forms. Check your internet connection "
+						 "and try again. %1").arg(QString::fromUtf8(b)));
 			return;
 		}
 		if (self->m_any && QJsonDocument::fromJson(b).object()["action"].toString() == "none") {
@@ -201,8 +201,8 @@ FormWait::FormWait(PatClient *pat, const QUrl &url, const QString &key, QWidget 
 	setAttribute(Qt::WA_DeleteOnClose);
 	setWindowTitle(tr("New form"));
 	setMinimumWidth(460);
-	auto *text = new QLabel(tr("Fill in the form in your web browser and submit it there. The message then opens "
-				   "here, ready to check and put in the outbox."));
+	auto *text = new QLabel(tr("Fill in the form and submit it in your browser. "
+				   "You can then review the message here and put it in the outbox."));
 	text->setWordWrap(true);
 	auto *again = new QPushButton(tr("Open the form again"));
 	again->setAutoDefault(false);

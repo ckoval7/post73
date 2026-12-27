@@ -1,19 +1,20 @@
 # Post73, the desktop app
 
-Winlink mail over ARDOP in one window: folders, messages and a reading pane, with
-the radio along the bottom. It runs on Windows and Linux.
+Post73 runs on Windows and Linux. You can send and receive Winlink mail over
+ARDOP from one window, with your folders, messages and reading pane above
+the radio controls.
 
-Winlink mail is handled by [Pat](https://getpat.io), by Martin Hebnes Pedersen
-LA5NTA and contributors. The installers include it, and the app starts it and
-sets it up. There is nothing to install, configure or learn in Pat itself.
+[Pat](https://getpat.io), by Martin Hebnes Pedersen LA5NTA and contributors,
+handles Winlink mail. Pat comes with Post73, which sets it up and starts it
+for you. You don't have to install Pat separately or learn how to use it.
 
-The app needs two programs beside its own executable:
+If you build Post73 yourself, put these two programs beside its executable.
 
 - `ardopb`, the modem, from this repository ([MODEM.md](../MODEM.md))
-- `pat`, from <https://github.com/la5nta/pat>. Built and tested with 1.1.0; the
-  app uses its HTTP interface.
+- `pat`, from <https://github.com/la5nta/pat>. Post73 uses Pat's HTTP interface.
+  We built and tested Post73 with Pat 1.1.0.
 
-It picks free network ports each time and writes Pat's settings itself.
+Each time you start Post73, it picks free network ports and writes Pat's settings.
 
 ## Build
 
@@ -23,17 +24,18 @@ It picks free network ports each time and writes Pat's settings itself.
     cp "$(which pat)" desktop/build/
     ./desktop/build/post73
 
-Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu). File >
-Print is left out if Qt was built without its PrintSupport module.
+You'll need Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu).
+File > Print is available only if your Qt build includes PrintSupport.
 
 ## Installers
 
-- Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux with the
-  Qt from `tools/build-qt-windows.sh` and,
-  with `nsis` installed, makes a setup program. It asks whether to install
-  for one user, which needs no administrator, or for everyone on the PC. It is
-  not signed, so Windows warns about it. Releases are signed: a `v*` tag builds,
-  signs and publishes one (`docs/signing.md`).
+- Windows: Run `tools/build-desktop-windows.sh` on Linux to cross-build Post73
+  with Qt from `tools/build-qt-windows.sh`. If you've installed `nsis`, the script
+  also builds the installer. Choose Just me to install without admin rights.
+  You need admin rights to install or remove a copy for everyone on this PC.
+  Windows warns you about the installer you build because it's unsigned.
+  When you push a `v*` tag, the release workflow builds, signs and publishes
+  the Windows installer (`docs/signing.md`).
 - Linux: `tools/build-linux-packages.sh` makes both downloads in a Debian 12
   container, for the kind of processor it runs on. `tools/check-linux-package.sh`
   tries one on a clean system.
@@ -46,67 +48,73 @@ Better ARDOP, the app's name up to version 0.4.
 
 ## Radios
 
-`settingsdialog.*` offers Thetis over TCI, Icom, Kenwood and Yaesu over CAT, and
-anything else through flrig. `Settings::radioArgs()` turns the choice into the
-modem's options; `docs/thetis.md` and `docs/cat.md` explain those. The first run
-asks for the same settings one step at a time and then shows whether the radio
-answers.
+`settingsdialog.*` lists Thetis over TCI, Icom, Kenwood and Yaesu over CAT,
+and other radios through flrig. `Settings::radioArgs()` converts your choices
+to modem options. See `docs/thetis.md` and `docs/cat.md` for details.
+The first time you open Post73, you enter these settings step by step.
+Post73 then checks whether it can connect to your radio.
 
 ## Other modems
 
-File > Settings > Modem offers Mercury and VARA HF in place of ARDOP. ARDOP is the
-default, and the first-run setup does not mention the others.
+Post73 uses ARDOP during initial setup. After setup, you can switch modems
+in File > Settings > Modem.
 
-- [Mercury](https://github.com/Rhizomatica/mercury) is not included. If it is
-  installed, the app starts its console version out of sight, with the sound
-  devices chosen in Settings and a settings file of its own
-  (`mercury.ini` in the app's folder, rewritten each time). Or the app can use a
-  Mercury that is already running.
-- VARA HF has to be running already. Nobody has tested it with this app, and it is
-  not supported.
+- Install [Mercury](https://github.com/Rhizomatica/mercury) separately. Post73 can
+  start the console version in the background with the sound devices you chose
+  in Settings. Each time it does, Post73 rewrites `mercury.ini` in its own data
+  folder. You can also connect to a copy of Mercury that's already running.
+- Start VARA HF yourself before you connect. We haven't tested VARA HF with
+  Post73 and don't support it.
 
-Both have VARA's interface, which Pat calls `varahf`. The app still tunes and
-keys the radio, through `ardopb --rig-only`, so their own PTT must be off. With
-Thetis, their sound goes through VAC, not TCI. These things differ from ARDOP:
+Both modems use the VARA interface (`varahf` in Pat). Turn off PTT in the modem
+because Post73 tunes and keys the radio through `ardopb --rig-only`. If you use
+Thetis, route the audio through VAC. TCI doesn't carry audio in this setup.
 
-- Mercury reaches only stations that run Mercury, in a release that connects to
-  this one. Find a gateway lists those registered with the service code
-  `MERCURY`.
-- The app tunes the radio itself (`Station::tune()`), and not again until Mercury
-  has sent its closing station ID. Pat would tune back too soon.
-- Mercury decides how often to call, for about two minutes for each gateway.
-- There is no waterfall or receive level.
+Here's how Mercury and VARA HF differ from ARDOP.
+
+- With Mercury, you can only connect to stations running a compatible version
+  of Mercury.
+  Find a gateway lists gateways registered with the service code `MERCURY`.
+- With Mercury, Post73 handles tuning (`Station::tune()`). It waits for Mercury
+  to send its closing station ID before retuning. Pat would retune too soon.
+- Mercury controls how often it calls and spends about two minutes per gateway.
+- With either Mercury or VARA HF, you won't see a waterfall or receive level.
 
 ## Choosing gateways
 
-The first call goes to the gateway the person chose. If it does not answer, the
-next ones are called by themselves, on the same band unless File > Settings >
-Calling says otherwise. Defaults: on, same band, within 1000 miles, 3 calls to
-each. `gatewaysToTry()` in `gateways.cpp` decides the order:
+Post73 calls the gateway you choose first. If it doesn't answer, Post73
+automatically tries other gateways. By default, it stays on the same band,
+searches within 1000 miles and makes up to 3 calls per gateway. You can
+change these settings in File > Settings > Calling.
 
-1. favorites
-2. the first gateway's band, then the other ticked bands, most promising first
-3. within a band, the best chance: `propagation.*` guesses whether the path works
-   from band, distance and where the sun is, and `gateways.json` remembers who
-   has answered before
+In `gateways.cpp`, `gatewaysToTry()` sorts the remaining gateways in this order.
 
-Left out are gateways too far away and those off the air at this hour. The hours
-are in Winlink's list, which Pat keeps on disk but does not pass on. Winlink does
-not say which time zone they are in; the data only makes sense as UTC.
+1. Favorites come first.
+2. Post73 tries the original band first, then the other bands you checked,
+   starting with the most promising one.
+3. Within each band, Post73 ranks gateways by how likely you are to reach them.
+   It uses the band, distance and position of the sun (`propagation.*`), along
+   with past results from `gateways.json`.
 
-The guess needs no internet and knows nothing about today's conditions. It is a
-way to sort a list, not a forecast.
+Post73 skips gateways beyond your distance limit and those scheduled to be off
+the air at this hour. Pat saves Winlink's list on disk but doesn't include the
+hours in its API. Winlink doesn't specify a time zone. Post73 treats the hours
+as UTC because they fit the schedules in the list.
 
-A station typed in with Radio > Enter a station is called on its own.
+You don't need an internet connection to rank gateways. The ranking doesn't
+account for current band conditions, so don't use it as a propagation forecast.
+
+If you use Radio > Enter a station, Post73 calls only the station you enter.
 
 ## The map
 
-Find a gateway shows the gateways in its list on a map, so the same filters apply.
-`gatewaymap.*` draws it from outlines that are part of the program, so it needs no
-internet. It is an azimuthal equidistant map: distances and directions from the
-station are true. A dot is one gateway with all its frequencies that are in the list,
-and choosing it picks the most promising one. Places are as exact as the grid squares:
-four characters, such as FN31, can be 70 miles off.
+In Find a gateway, the same filters apply to the map and the list.
+You can use the map offline because `gatewaymap.*` draws the outlines included
+with Post73. The azimuthal equidistant projection preserves distances and
+bearings from your station. Each dot represents one gateway. Click it to
+select the most promising frequency for that gateway from the filtered list.
+Location accuracy depends on the grid square. With four characters (for
+example, FN31), the location can be off by 70 miles.
 
 `map/world.bin` is made by `tools/build-map-data.py` from
 [Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
@@ -114,37 +122,38 @@ public domain.
 
 ## Mail over the internet
 
-Radio > Get mail over the internet connects Pat to Winlink's servers by telnet.
-It needs no radio or modem. `cms` in `settings.json` sets another server. The
-connection is not encrypted, as on the air; the account password is only used to
-answer a challenge.
+Choose Radio > Get mail over the internet to connect to Winlink's servers
+through Pat over telnet. You don't need a radio or modem. To use a different
+server, change `cms` in `settings.json`. As on the air, the connection isn't
+encrypted. Pat uses your account password only to answer a challenge.
 
 ## Answering calls
 
-Radio > Answer calls from other stations has Pat listen (`listen` in its settings)
-on the frequency the radio is on, for calls to the station's own callsign. It makes
-the radio transmit without anyone pressing Connect, so it is never saved: it is off
-each time the app starts. The radio panel and the status bar say when it is on, who
-is connected, and afterwards how the call went.
+Choose Radio > Answer calls from other stations to listen for your callsign
+on the current frequency (`listen` in Pat's settings). Your radio will transmit
+when a station calls, even if you haven't pressed Connect. Post73 starts with
+this option off every time. Check the radio panel and status bar to see when
+you're listening, who's connected and how the call went.
 
 A caller gets the messages in the outbox that are addressed only to that caller.
 A message with "Deliver only when connected directly" ticked goes no other way.
 
-Pat reads its settings only when it starts again, so turning this on or off loses a
-form that is still open in the browser. If the modem is restarted during a call, the
-app has Pat start again too, because Pat does not notice.
+Pat reads its settings at startup. Turning this option on or off restarts Pat,
+so you'll lose any form still open in your browser. If the modem restarts
+during a call, Post73 also restarts Pat because Pat can't detect the restart.
 
 ## Forms
 
-File > New form lists Winlink's standard forms (ICS-213, check-ins and so on).
-They are not included. The first time, the app has Pat download them, and from then
-on they work without the internet. As in Winlink Express, a form is filled in in
-the web browser. Pat makes the message from it and holds the form's data, and
-`formsdialog.*` waits for that and opens the message. So a form that is not yet in
-the outbox is lost when Pat restarts, and can't be a draft.
+File > New form lists Winlink's standard forms, including ICS-213 and check-ins.
+Post73 doesn't include the forms. Pat downloads them the first time you use
+them. After that, you can use them offline. As in Winlink Express, you fill
+out the form in your browser. Pat keeps the form data and prepares the message.
+Once it's ready, `formsdialog.*` opens the message. You can't save a form as
+a draft. If Pat restarts before you put the message in the outbox, you'll lose
+the form.
 
-Received forms have a Show the form button. Reply offers the form's own reply form,
-if it has one.
+When you receive a form, click Show the form to view it. If it has its own
+reply form, you can choose that when you click Reply.
 
 ## Weather, bulletins and position
 
@@ -155,15 +164,16 @@ report writes to `QTH`. The answers come as mail.
 
 ## Folders
 
-Deleted and the person's own folders are directories beside Pat's four in its
-mailbox. Pat reads and moves messages in them but does not list them, so
-`mailfolders.*` does. Pat's own web page does not show them.
+Post73 stores Deleted and your custom folders alongside Pat's four folders
+in the mailbox. Pat can read and move messages in these folders, but it
+doesn't list them in its interface or on its web page. Post73 lists them
+using `mailfolders.*`.
 
 ## Not there yet
 
-Things Winlink Express does and this app does not: tactical addresses and several
-callsigns, message receipts, packet and PACTOR, radio-only mail, connecting on a
-schedule, and spelling.
+If you're coming from Winlink Express, Post73 doesn't yet support tactical
+addresses, multiple callsigns, message receipts, packet, PACTOR, radio-only
+mail, scheduled connections or spell checking.
 
 ## Files
 
@@ -172,10 +182,11 @@ Settings, drafts, the address book, gateway history and logs are in
 Linux. `modem.log` and `pat.log` there are the first places to look when
 something goes wrong.
 
-Mail is in Pat's own mailbox folder, so messages from a Pat you already use show
-up here. The first run also copies its callsign, grid square and password. Its
-settings file is never changed. Its schedule and listeners are not copied: the
-app transmits only after someone presses Connect.
+Post73 uses Pat's mailbox, so you can see your existing mail. The first time
+you run Post73, it copies your callsign, grid square and password from Pat
+without changing Pat's settings file. Post73 doesn't copy your schedule or
+listeners. Unless you turn on automatic answering, you have to press Connect
+to transmit.
 
 The app was called Better ARDOP up to version 0.4. On the first start, Post73 gives
 that folder its new name, with everything in it.
@@ -207,14 +218,14 @@ replace with their own build.
 | | |
 |---|---|
 | `station.*` | Starts, configures and stops the modem and Pat |
-| `patclient.*`, `websocket.*` | Everything that knows Pat's interface |
+| `patclient.*`, `websocket.*` | Pat's HTTP and WebSocket interfaces |
 | `mainwindow.*` | The window, and the course of a session |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
 | `gatewaymap.*`, `projection.h` | The map in Find a gateway |
 | `propagation.*` | Whether a path is likely to work now |
-| `mailfolders.*` | Folders that Pat does not list |
+| `mailfolders.*` | Folders Pat doesn't list |
 | `formsdialog.*` | Winlink forms |
 | `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
 | `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |

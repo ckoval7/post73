@@ -279,24 +279,24 @@ void MainWindow::about()
 	b.setWindowTitle(tr("About Post73"));
 	b.setIconPixmap(windowIcon().pixmap(64, 64));
 	b.setTextFormat(Qt::RichText);
-	b.setText(tr("<h3>Post73 %1</h3><p>%2</p><p>Built on the work of others:</p>")
+	b.setText(tr("<h3>Post73 %1</h3><p>%2</p><p>Credits</p>")
 			  .arg(QStringLiteral(APP_VERSION), QStringLiteral(APP_TAGLINE).toHtmlEscaped()));
 	b.setInformativeText(
-		tr("<p><b>Pat</b>, which handles the Winlink mail, is by Martin Hebnes Pedersen LA5NTA and "
-		   "contributors. It is included and needs no setup of its own. "
+		tr("<p><b>Pat</b> handles your Winlink mail. Martin Hebnes Pedersen LA5NTA and other contributors "
+		   "developed Pat. It comes with Post73, and you don't have to set it up. "
 		   "<a href='https://getpat.io'>getpat.io</a></p>"
-		   "<p><b>ARDOP</b> was created by Rick Muething KN6KB. The modem here is based on "
+		   "<p><b>ARDOP</b> was created by Rick Muething KN6KB. The Post73 modem is based on "
 		   "<a href='https://github.com/rfb/ardopb'>ardopb</a> by Ryan Barber, which comes from "
 		   "<a href='https://github.com/pflarue/ardop'>ardopcf</a> by Peter LaRue AI7YN and "
 		   "ardopc by John Wiseman G8BPQ.</p>"
-		   "<p><b>Mercury</b>, which can be used in place of ARDOP, is by Rhizomatica and is installed "
+		   "<p><b>Mercury</b> is a modem by Rhizomatica. To use it instead of ARDOP, install it "
 		   "separately. <a href='https://github.com/Rhizomatica/mercury'>github.com/Rhizomatica/mercury</a></p>"
 		   "<p>The window uses <b>Qt</b> %1, \u00a9 The Qt Company Ltd. and other contributors, "
 		   "under the GNU LGPL version 3. <a href='https://www.qt.io'>qt.io</a></p>"
-		   "<p>The map of gateways is made with <b>Natural Earth</b>, free map data in the public domain. "
+		   "<p>The gateway map uses free public domain data from <b>Natural Earth</b>. "
 		   "<a href='https://www.naturalearthdata.com'>naturalearthdata.com</a></p>"
-		   "<p>Pat, the ARDOP modems and Post73 use the MIT License. Post73 is not made "
-		   "or endorsed by any of these projects, or by Winlink.</p>").arg(QLatin1String(qVersion())));
+		   "<p>Pat, the ARDOP modems and Post73 use the MIT License. Winlink and these projects "
+		   "didn't create Post73 and don't endorse it.</p>").arg(QLatin1String(qVersion())));
 	auto *licenses = b.addButton(tr("Licenses"), QMessageBox::ActionRole);
 	b.addButton(QMessageBox::Close);
 	b.setDefaultButton(QMessageBox::Close);
@@ -312,8 +312,8 @@ void MainWindow::about()
 	text->setReadOnly(true);
 	text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 	text->setPlainText(f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll())
-						       : tr("The license file is missing. It is part of every "
-							    "release: github.com/ckoval7/post73"));
+						       : tr("Couldn't open the license file. You can find it in every "
+							    "release at github.com/ckoval7/post73"));
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
 	connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
 	auto *l = new QVBoxLayout(&d);
@@ -632,7 +632,7 @@ void MainWindow::begin()
 		editSettings(true);
 		if (!m_settings.complete()) {
 			setModem(false, tr("Not set up"));
-			m_empty->setText(tr("Choose File > Settings to enter your callsign and start."));
+			m_empty->setText(tr("To get started, enter your callsign in File > Settings."));
 			return;
 		}
 	} else {
@@ -821,7 +821,7 @@ void MainWindow::selectionChanged()
 		m_keep.clear();
 		clearReader();
 		if (const auto n = selection().size(); n > 1)
-			m_empty->setText(tr("%1 messages chosen.").arg(n));
+			m_empty->setText(tr("%1 messages selected.").arg(n));
 		updateActions();
 		return;
 	}
@@ -860,7 +860,7 @@ void MainWindow::showMessage(const MailMessage &m)
 	m_subject->setText(m.subject.isEmpty() ? tr("(no subject)") : m.subject);
 	const QString day = whenText(m.date, false), at = m.date.toString("HH:mm");
 	QString meta = folder() == Drafts
-		? tr("Draft to %1. Double-click it in the list to go on writing.")
+		? tr("Draft to %1. Double-click the draft in the list to keep writing.")
 			  .arg(m.to.isEmpty() ? tr("nobody yet") : m.to.join(", "))
 		: tr("From %1 to %2, %3 at %4").arg(m.from, m.to.join(", "), day, at);
 	if (!m.cc.isEmpty())
@@ -880,7 +880,7 @@ void MainWindow::showMessage(const MailMessage &m)
 		auto *b = new QPushButton(QIcon(form ? ":/icons/form.svg" : ":/icons/attach.svg"),
 					  form ? tr("Show the form")
 					       : QStringLiteral("%1 (%2)").arg(a.name, sizeText(a.size)));
-		b->setToolTip(form ? tr("Show this form, as it was filled in, in your web browser")
+		b->setToolTip(form ? tr("View the completed form in your web browser")
 				   : tr("Save this attachment"));
 		b->setEnabled(folder() != Drafts);
 		connect(b, &QPushButton::clicked, this, [this, form, name = a.name] {
@@ -913,7 +913,7 @@ void MainWindow::clearReader()
 	if (m_filter->rowCount() > 0)
 		m_empty->setText(tr("Choose a message to read it here."));
 	else if (!m_search->text().trimmed().isEmpty())
-		m_empty->setText(tr("No messages in this folder match the search."));
+		m_empty->setText(tr("No messages in this folder match your search."));
 	else if (folder() == Outbox)
 		m_empty->setText(tr("Nothing is waiting to be sent."));
 	else
@@ -979,7 +979,7 @@ void MainWindow::storeDrafts(const QList<MailMessage> &l)
 	for (const MailMessage &m : l)
 		a << m.toJson();
 	if (!Files::write(Files::path("drafts.json"), QJsonDocument(a)))
-		failed(tr("The draft could not be saved."), {});
+		failed(tr("Couldn't save the draft."), {});
 	refresh();
 }
 
@@ -1047,7 +1047,7 @@ void MainWindow::reply(bool all)
 			return;
 		}
 		QMessageBox ask(QMessageBox::Question, tr("Reply"),
-				tr("This message is a form that has a form for the reply."), QMessageBox::Cancel, this);
+				tr("This form has its own reply form."), QMessageBox::Cancel, this);
 		auto *fill = ask.addButton(tr("Fill in the reply form"), QMessageBox::AcceptRole);
 		auto *plain = ask.addButton(tr("Write a plain reply"), QMessageBox::ActionRole);
 		ask.setDefaultButton(fill);
@@ -1060,7 +1060,7 @@ void MainWindow::reply(bool all)
 			if (ok)
 				waitForForm(url, key, m);
 			else
-				failed(tr("The reply form could not be opened. File > New form can download the "
+				failed(tr("Couldn't open the reply form. Choose File > New form to download the "
 					  "latest forms."), why);
 		});
 	});
@@ -1101,7 +1101,7 @@ void MainWindow::composeWith(const MailMessage &m)
 				if (ok)
 					building->files << Attachment {a.name, data.size(), data};
 				else
-					failed(tr("The attachment %1 could not be read.").arg(a.name), data);
+					failed(tr("Couldn't read the attachment %1. Check the attachments before you send.").arg(a.name), data);
 				if (--*left == 0)
 					compose(*building);
 			});
@@ -1152,7 +1152,7 @@ void MainWindow::removeSelected()
 		storeDrafts(d);
 		return;
 	}
-	forEach(l, tr("Not everything could be deleted."), [this](const MailMessage &m, PatClient::Reply done) {
+	forEach(l, tr("Couldn't delete one or more messages. Check the folder and try again."), [this](const MailMessage &m, PatClient::Reply done) {
 		m_pat->remove(box(Deleted), m.mid, done);
 	});
 }
@@ -1163,7 +1163,7 @@ void MainWindow::moveSelected(const QString &to)
 	if (from.isEmpty() || from == to)
 		return;
 	QDir().mkpath(boxDir(to));               /* Pat makes only its own four. */
-	forEach(selection(), tr("Not everything could be moved."),
+	forEach(selection(), tr("Couldn't move one or more messages. Check the folder and try again."),
 		[this, from, to](const MailMessage &m, PatClient::Reply done) { m_pat->move(from, m.mid, to, done); });
 }
 
@@ -1192,7 +1192,7 @@ void MainWindow::markUnread()
 	const QList<MailMessage> l = selection();
 	const QString b = box();
 	m_table->clearSelection();
-	forEach(l, tr("Not everything could be marked as unread."),
+	forEach(l, tr("Couldn't mark one or more messages as unread. Try again."),
 		[this, b](const MailMessage &m, PatClient::Reply done) { m_pat->setRead(b, m.mid, false, done); });
 }
 
@@ -1254,7 +1254,7 @@ QString MainWindow::newFolder()
 		QMessageBox::information(this, tr("New folder"), problem);
 	}
 	if (!QDir().mkpath(boxDir(name))) {
-		failed(tr("The folder could not be made."), {});
+		failed(tr("Couldn't create the folder. Try a different name."), {});
 		return {};
 	}
 	loadFolders();
@@ -1270,7 +1270,7 @@ void MainWindow::renameFolder()
 		return;
 	const QString problem = MailFolders::problem(boxDir({}), name);
 	if (!problem.isEmpty() || !QDir().rename(boxDir(old), boxDir(name))) {
-		failed(problem.isEmpty() ? tr("The folder could not be renamed.") : problem, {});
+		failed(problem.isEmpty() ? tr("Couldn't rename the folder. Try a different name.") : problem, {});
 		return;
 	}
 	m_folders->currentItem()->setText(name);
@@ -1283,13 +1283,13 @@ void MainWindow::removeFolder()
 	const QString name = box();
 	const int n = m_model->rowCount();
 	const QString what = n == 0 ? tr("Remove the folder %1?").arg(name)
-		: tr("Remove the folder %1? Its messages (%2) go to Deleted.").arg(name).arg(n);
+		: tr("Remove the folder %1? Post73 will move all its messages (%2) to Deleted.").arg(name).arg(n);
 	if (QMessageBox::question(this, tr("Remove folder"), what, QMessageBox::Yes | QMessageBox::Cancel,
 				  QMessageBox::Cancel) != QMessageBox::Yes)
 		return;
 	m_keep.clear();
 	if (!MailFolders::dissolve(boxDir(name), boxDir(box(Deleted))))
-		failed(tr("The folder could not be removed completely."), {});
+		failed(tr("Couldn't finish removing the folder. Check which messages moved to Deleted."), {});
 	loadFolders();
 	refresh();
 }
@@ -1303,7 +1303,7 @@ void MainWindow::emptyDeleted()
 	ask.exec();
 	if (ask.clickedButton() != yes)
 		return;
-	forEach(MailFolders::read(boxDir(box(Deleted))), tr("Not everything could be deleted."),
+	forEach(MailFolders::read(boxDir(box(Deleted))), tr("Couldn't delete one or more messages. Check the folder and try again."),
 		[this](const MailMessage &m, PatClient::Reply done) { m_pat->remove(box(Deleted), m.mid, done); });
 }
 
@@ -1345,15 +1345,15 @@ void MainWindow::viewForm(const QString &file)
 		if (ok)
 			QDesktopServices::openUrl(url);
 		else
-			failed(tr("This form could not be shown. File > New form can download the latest forms. "
-				  "The text of the message has what was filled in."), why);
+			failed(tr("Couldn't display the form. Choose File > New form to download the latest forms. "
+				  "You can also read the answers in the message text."), why);
 	});
 }
 
 void MainWindow::queued()
 {
 	refresh();
-	statusBar()->showMessage(tr("In the outbox. It goes out the next time you connect."), 6000);
+	statusBar()->showMessage(tr("Added to the outbox. Post73 will send it the next time you connect."), 6000);
 }
 
 void MainWindow::request()
@@ -1367,7 +1367,7 @@ void MainWindow::request()
 		if (ok)
 			queued();
 		else
-			failed(tr("The request could not be put in the outbox."), why);
+			failed(tr("Couldn't add the request to the outbox."), why);
 	});
 }
 
@@ -1382,7 +1382,7 @@ void MainWindow::sendPosition()
 		if (ok)
 			queued();
 		else
-			failed(tr("The position report could not be put in the outbox."), why);
+			failed(tr("Couldn't add the position report to the outbox."), why);
 	});
 }
 
@@ -1400,7 +1400,7 @@ void MainWindow::addSender()
 {
 	const QString a = m_open.from;
 	if (AddressBook::knows(a)) {
-		QMessageBox::information(this, tr("Address book"), tr("%1 is in the address book already.").arg(a));
+		QMessageBox::information(this, tr("Address book"), tr("%1 is already in your address book.").arg(a));
 		return;
 	}
 	bool ok = false;
@@ -1427,7 +1427,7 @@ void MainWindow::saveMessage()
 	text += '\n' + m_open.body + '\n';
 	QSaveFile f(path);
 	if (!f.open(QIODevice::WriteOnly | QIODevice::Text) || f.write(text.toUtf8()) < 0 || !f.commit())
-		failed(tr("The message could not be saved."), f.errorString().toUtf8());
+		failed(tr("Couldn't save the message. Try a different file name or folder."), f.errorString().toUtf8());
 }
 
 void MainWindow::printMessage()
@@ -1457,7 +1457,7 @@ void MainWindow::saveAttachment(const QString &name)
 	m_pat->fetchAttachment(box(), m_open.mid, name, [this, path](bool ok, const QByteArray &data) {
 		QFile f(path);
 		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
-			failed(tr("The attachment could not be saved."), ok ? f.errorString().toUtf8() : data);
+			failed(tr("Couldn't save the attachment. Try saving it again."), ok ? f.errorString().toUtf8() : data);
 	});
 }
 
@@ -1610,7 +1610,7 @@ void MainWindow::updateSession()
 	m_panel->setSession(m_session, canConnect(), m_internet);
 	const bool idle = m_session == S::None;
 	if (m_finder)
-		m_finder->setRadio(canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". The app keeps trying."));
+		m_finder->setRadio(canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
 	m_connectAct->setEnabled(idle && canConnect());
 	m_stopAct->setEnabled(!idle);
 	m_internetAct->setEnabled(idle && m_pat->ready());
@@ -1630,7 +1630,7 @@ void MainWindow::updateSession()
 		if (m_station->answering()) {
 			session = m_listening ? tr("Answering calls") : tr("Not answering calls yet");
 			note = !m_lastCall.isEmpty() ? m_lastCall
-			       : m_listening ? tr("Answering calls to %1. The radio transmits when a station calls.")
+			       : m_listening ? tr("Answering calls to %1. Your radio will transmit when a station calls.")
 						       .arg(m_settings.callsign)
 					     : tr("Getting ready to answer calls\u2026");
 		}
@@ -1799,7 +1799,7 @@ void MainWindow::dial(PatClient::Reply done)
 		if (m_stopped)
 			done(false, {});
 		else if (!ok)
-			done(false, tr("The radio did not tune to %1.").arg(m_gateway.frequency()).toUtf8());
+			done(false, tr("The radio didn't tune to %1.").arg(m_gateway.frequency()).toUtf8());
 		else
 			m_pat->connectTo(url, done);
 	});
@@ -1971,7 +1971,7 @@ void MainWindow::callOver()
 			     : m_received == 1 ? tr("1 new message.")
 					       : tr("%1 new messages.").arg(m_received);
 	m_lastCall = tr("%1 called at %2.").arg(m_gateway.call, m_calledAt)
-		     + ' ' + mail + (cut ? ' ' + tr("The link was lost before the end.") : QString());
+		     + ' ' + mail + (cut ? ' ' + tr("The connection dropped before the session ended.") : QString());
 	m_incoming = false;
 	m_station->sessionEnded();       /* Before it is tuned back. */
 	m_heard.clear();                 /* The call was heard too, and is in the line above. */
@@ -2042,24 +2042,24 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	if (triedAll) {
 		QStringList about;
 		if (m_busy)
-			about << tr("Passed over because the channel stayed busy: %1.").arg(m_busy);
+			about << tr("Skipped because the channel stayed busy: %1.").arg(m_busy);
 		if (m_closed)
-			about << tr("Left out because they are off the air at this hour: %1.").arg(m_closed);
-		about << tr("You can change which gateways are tried in File > Settings.");
-		b->setText(m_called == 1 ? tr("%1 did not answer, and there is no other gateway to try.").arg(m_gateway.call)
+			about << tr("Skipped because the gateways are off the air at this hour: %1.").arg(m_closed);
+		about << tr("You can change which gateways Post73 tries in File > Settings.");
+		b->setText(m_called == 1 ? tr("%1 didn't answer. There are no other gateways to try.").arg(m_gateway.call)
 					 : tr("None of the %1 gateways answered.").arg(m_called));
 		b->setInformativeText(about.join(' '));
 	} else if (m_internet && !answered) {
-		b->setText(tr("Winlink could not be reached over the internet."));
-		b->setInformativeText(tr("Check the internet connection, then try again.\n\n%1").arg(reason));
+		b->setText(tr("Couldn't reach Winlink over the internet."));
+		b->setInformativeText(tr("Check your internet connection and try again.\n\n%1").arg(reason));
 	} else if (noAnswer) {
-		b->setText(tr("%1 did not answer.").arg(m_gateway.call));
+		b->setText(tr("%1 didn't answer.").arg(m_gateway.call));
 		b->setInformativeText(tr("It may be off the air, busy, or out of range on this band."));
 	} else if (answered) {
 		b->setText(tr("The session with %1 ended early.").arg(m_gateway.call));
-		b->setInformativeText(tr("Messages that were not finished stay in the outbox.\n\n%1").arg(reason));
+		b->setInformativeText(tr("Any messages Post73 didn't finish sending are still in the outbox.\n\n%1").arg(reason));
 	} else {
-		b->setText(tr("The call to %1 could not start.").arg(m_gateway.call));
+		b->setText(tr("Couldn't start the call to %1.").arg(m_gateway.call));
 		b->setInformativeText(reason);
 	}
 	m_station->note(b->text() + ' ' + reason);
@@ -2110,8 +2110,8 @@ void MainWindow::onPrompt(const QJsonObject &p)
 		for (const QJsonValue &v : p["options"].toArray()) {
 			QString label = v.toObject()["desc"].toString();
 			/* A gateway names each message. A station called directly may not. */
-			label.replace("Unkown sender", tr("Sender not given"));
-			label.replace("Unknown subject", tr("subject not given"));
+			label.replace("Unkown sender", tr("Unknown sender"));
+			label.replace("Unknown subject", tr("no subject"));
 			auto *c = new QCheckBox(label.replace('&', "&&"));
 			c->setProperty("mid", v.toObject()["value"].toString());
 			c->setChecked(v.toObject()["checked"].toBool());
@@ -2128,15 +2128,15 @@ void MainWindow::onPrompt(const QJsonObject &p)
 			return on.join(',');
 		};
 	} else if (kind == "pre-account-activation") {
-		text->setText(tr("Is %1 already registered with Winlink?\n\nThis could not be checked. If it is "
-				 "new, the first session creates the account and sends you a message with its "
-				 "password. Keep that message: without the password you can't get back in.")
+		text->setText(tr("Is %1 already registered with Winlink?\n\nPost73 couldn't check. If the callsign is "
+				 "new, Winlink will create your account during the first session and send you a message "
+				 "with your password. Keep that message. You can't sign back in without the password.")
 				      .arg(m_settings.callsign));
 		button(tr("Continue"), QDialogButtonBox::AcceptRole);
 		button(tr("Cancel"), QDialogButtonBox::RejectRole);
 		value = [] { return QStringLiteral("confirmed"); };
 	} else if (kind == "account-activation") {
-		text->setText(tr("Winlink is about to send the password for your new account. It is sent only "
+		text->setText(tr("Winlink is ready to send your new account password. It only sends it "
 				 "once, so write it down. Download it now?"));
 		button(tr("Download"), QDialogButtonBox::AcceptRole);
 		button(tr("Not now"), QDialogButtonBox::RejectRole);

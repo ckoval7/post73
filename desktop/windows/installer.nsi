@@ -123,24 +123,24 @@ Function WhoPage
 	${If} $Token != ""
 		Abort   ; Answered already, before it became administrator.
 	${EndIf}
-	!insertmacro MUI_HEADER_TEXT "Who is Post73 for?" "Mail and settings are separate for each person either way."
+	!insertmacro MUI_HEADER_TEXT "Who is Post73 for?" "You'll each have your own mail and settings either way."
 	nsDialogs::Create 1018
 	Pop $0
 	${NSD_CreateRadioButton} 0 10u 100% 12u "Just &me"
 	Pop $MeButton
-	${NSD_CreateLabel} 12u 23u 95% 18u "Needs no administrator."
+	${NSD_CreateLabel} 12u 23u 95% 18u "You don't need admin rights."
 	Pop $0
 	${NSD_CreateRadioButton} 0 48u 100% 12u "&Everyone on this PC"
 	Pop $EveryoneButton
-	${NSD_CreateLabel} 12u 61u 95% 18u "For a shared computer, such as at a club station. Needs an administrator."
+	${NSD_CreateLabel} 12u 61u 95% 18u "Use this for a shared PC, like one at a club station. You need admin rights."
 	Pop $0
 	ReadRegStr $1 HKCU "${KEY}" "InstallLocation"
 	ReadRegStr $2 HKLM "${KEY}" "InstallLocation"
 	${If} $2 != ""
-		${NSD_CreateLabel} 0 92u 100% 24u "Post73 is now installed for everyone on this PC. If you choose Just me, that copy is removed."
+		${NSD_CreateLabel} 0 92u 100% 24u "Choosing Just me removes the shared copy of Post73. You need admin rights to remove it."
 		Pop $0
 	${ElseIf} $1 != ""
-		${NSD_CreateLabel} 0 92u 100% 24u "Post73 is now installed just for you. If you choose Everyone, that copy is removed."
+		${NSD_CreateLabel} 0 92u 100% 24u "You have your own copy of Post73. Choosing Everyone on this PC removes it."
 		Pop $0
 	${EndIf}
 	${NSD_OnClick} $MeButton WhoClicked
@@ -277,7 +277,7 @@ Function RemoveUserCopy
 	DeleteRegKey HKCU $4
 	Goto done
 	failed:
-	MessageBox MB_OK|MB_ICONEXCLAMATION "$7 could not be removed. Uninstall it in Windows Settings." /SD IDOK
+	MessageBox MB_OK|MB_ICONEXCLAMATION "Couldn't remove $7. Uninstall it in Windows Settings." /SD IDOK
 	done:
 	${If} $AllUsers = 1
 		SetShellVarContext all
@@ -291,13 +291,13 @@ Function RemoveUserCopies
 	StrCpy $4 "Software\Microsoft\Windows\CurrentVersion\Uninstall\BetterARDOP"
 	StrCpy $5 "better-ardop.exe"
 	StrCpy $6 "Better ARDOP.lnk"
-	StrCpy $7 "Better ARDOP, the earlier version of this app,"
+	StrCpy $7 "Better ARDOP (the earlier version of Post73)"
 	Call RemoveUserCopy
 	${If} $AllUsers = 1
 		StrCpy $4 "${KEY}"
 		StrCpy $5 "post73.exe"
 		StrCpy $6 "Post73.lnk"
-		StrCpy $7 "The copy of Post73 that was just for you"
+		StrCpy $7 "Post73 (Just me)"
 		Call RemoveUserCopy
 	${EndIf}
 FunctionEnd
@@ -321,7 +321,7 @@ Function RemoveSharedCopy
 			Sleep 500
 		${Next}
 	${EndIf}
-	MessageBox MB_OK|MB_ICONEXCLAMATION "The copy of Post73 for everyone on this PC could not be removed, so nothing was changed. Close it if it is running, or choose Everyone on this PC." /SD IDOK
+	MessageBox MB_OK|MB_ICONEXCLAMATION "Couldn't remove the shared copy of Post73. Nothing changed. Close Post73 if it's running, or choose Everyone on this PC." /SD IDOK
 	SetErrorLevel 4
 	Quit
 FunctionEnd

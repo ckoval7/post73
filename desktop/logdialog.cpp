@@ -83,8 +83,8 @@ QList<MailMessage> LogDialog::chosen() const
 void LogDialog::count()
 {
 	const auto n = chosen().size();
-	m_count->setText(n == 1 ? tr("1 message, by the time it was written")
-				: tr("%1 messages, by the time they were written").arg(n));
+	m_count->setText(n == 1 ? tr("1 message written during this period")
+				: tr("%1 messages written during this period").arg(n));
 }
 
 QString LogDialog::html() const
@@ -139,7 +139,7 @@ void LogDialog::save()
 		path.replace(path.size() - 3, 3, "csv");
 	/* The file dialog asked about the other name. */
 	if (path != picked && QFile::exists(path)
-	    && QMessageBox::question(this, windowTitle(), tr("%1 exists. Replace it?").arg(QFileInfo(path).fileName()))
+	    && QMessageBox::question(this, windowTitle(), tr("%1 already exists. Replace it?").arg(QFileInfo(path).fileName()))
 		       != QMessageBox::Yes)
 		return;
 	QSaveFile f(path);
@@ -157,7 +157,7 @@ void LogDialog::save()
 		d.print(&w);
 	}
 	if (!ok || !f.commit()) {
-		QMessageBox::warning(this, windowTitle(), tr("The log could not be saved. %1").arg(f.errorString()));
+		QMessageBox::warning(this, windowTitle(), tr("Couldn't save the log. Try another folder. %1").arg(f.errorString()));
 		return;
 	}
 	QDesktopServices::openUrl(QUrl::fromLocalFile(path));

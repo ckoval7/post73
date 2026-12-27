@@ -125,7 +125,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("VARA HF (untested, not supported)")});
 	m_modem->setCurrentIndex(int(s.modem));
 	m_mercury = new QComboBox;
-	m_mercury->addItems({tr("Started by this app"), tr("Already running")});
+	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
 	m_mercury->setCurrentIndex(s.runMercury ? 0 : 1);
 	m_modemHost = new QLineEdit(s.modemHost);
 	m_modemPort = new QSpinBox;
@@ -178,7 +178,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	const int otherRow = form->rows();
 	form->addRow(heading(tr("Modem")));
 	form->addRow(tr("&Modem"), m_modem);
-	form->addRow(tr("Mercury is"), m_mercury);
+	form->addRow(tr("Mercury"), m_mercury);
 	form->addRow(tr("Modem's address and port"), m_modemAddress);
 	m_modemHint = hint(QString());
 	m_modemHint->setMinimumHeight(56);
@@ -266,7 +266,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 QWidget *SettingsDialog::callingPage()
 {
 	const Settings &s = m_base;
-	m_tryNext = new QCheckBox(tr("When a gateway does not answer, call the &next one"));
+	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer, call the &next one"));
 	m_tryNext->setChecked(s.tryNext);
 	m_anyBand = new QComboBox;
 	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});
@@ -307,16 +307,16 @@ QWidget *SettingsDialog::callingPage()
 	f->addRow(m_tryNext);
 	f->addRow(tr("&Bands"), m_anyBand);
 	f->addRow(tr("Meters"), m_bandBox);
-	f->addRow(tr("&Greatest distance"), m_tryFar);
-	f->addRow(tr("&Calls to each"), m_tryCalls);
-	auto *about = hint(tr("Favorites are called first, then the gateways most likely to work at this distance "
-			      "and time of day, counting which have answered before. Those off the air at this "
-			      "hour are left out, and a channel that stays busy is passed over. It stops at the "
-			      "first answer, at the end of the list, or when you choose Stop calling."));
+	f->addRow(tr("&Gateway distance limit"), m_tryFar);
+	f->addRow(tr("&Calls per gateway"), m_tryCalls);
+	auto *about = hint(tr("Post73 tries your favorites first, then ranks other gateways by "
+			      "distance, time of day and past replies. It skips gateways off the air "
+			      "at this hour and channels that stay busy. It stops when a gateway "
+			      "answers, it runs out of gateways or you choose Stop calling."));
 	about->setMinimumHeight(76);
 	f->addRow(about);
-	auto *antenna = hint(tr("The radio retunes and transmits by itself on every band you tick. Tick only "
-				"bands that your antenna and amplifier are ready for."));
+	auto *antenna = hint(tr("The radio retunes and transmits automatically on each band you "
+				"select. Pick only bands your antenna and amplifier can handle."));
 	antenna->setMinimumHeight(40);
 	f->addRow(antenna);
 
@@ -385,11 +385,11 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 		showLevel(QString());
 	}
 	m_checkHint->setText(
-		up ? tr("Turn the radio's dial: the frequency here should follow. Set the receive level in the "
-			"radio or the computer's sound settings until it is good. Nothing is transmitted.")
+		up ? tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
+			"your radio or computer until the level is good. Post73 won't transmit.")
 		: problem.isEmpty() ? QString()
-		: tr("This keeps trying. Go back to change the radio's settings, or finish now and "
-		     "change them later in File > Settings."));
+		: tr("Post73 will keep trying. Go back to change your radio "
+		     "settings or finish and use File > Settings later."));
 }
 
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
@@ -408,19 +408,19 @@ void SettingsDialog::showModemChoice()
 	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
 	m_form->setRowVisible(m_record, all && ardop);
 	const QString common = radio() == Settings::Radio::Thetis
-		? tr(" In Thetis, turn on VAC 1, because the sound does not go over TCI.") : QString();
+		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
 	if (runsMercury())
 		m_modemHint->setText((Station::mercury().isEmpty()
-			? tr("Mercury is not installed on this computer. Get it from "
-			     "<a href='https://github.com/Rhizomatica/mercury/releases'>its download page</a>.")
-			: tr("Mercury reaches only stations that also run Mercury. It uses the sound devices above."))
+			? tr("Mercury isn't installed. "
+			     "<a href='https://github.com/Rhizomatica/mercury/releases'>Download Mercury</a>.")
+			: tr("Mercury uses the devices above. You can only call stations that also use Mercury."))
 			+ common);
 	else if (modem() == Settings::Modem::Mercury)
-		m_modemHint->setText(tr("In Mercury, choose the radio's sound devices and set PTT to None: "
-					"this app keys the radio.") + common);
+		m_modemHint->setText(tr("In Mercury, select the radio's sound devices. "
+					"Set PTT to None. Post73 keys the radio.") + common);
 	else if (!ardop)
-		m_modemHint->setText(tr("Nobody has tested this. Start VARA HF yourself, choose the radio's sound "
-					"devices in it, and leave its PTT off: this app keys the radio.") + common);
+		m_modemHint->setText(tr("VARA HF is untested. Start it yourself and select the radio's "
+					"sound devices. Leave PTT off because Post73 keys the radio.") + common);
 }
 
 void SettingsDialog::showRadio()
@@ -440,17 +440,17 @@ void SettingsDialog::showRadio()
 				   "Options > Options-2, in case this computer crashes while transmitting."));
 		break;
 	case Settings::Radio::Icom:
-		m_hint->setText(tr("Set the CAT speed to match the CI-V USB baud rate in the radio's menu. The "
-				   "radio's own sound devices are usually called USB Audio CODEC."));
+		m_hint->setText(tr("Match CAT speed to the CI-V USB baud rate in the radio's menu. Look for "
+				   "USB Audio CODEC, the usual name for the radio's sound devices."));
 		break;
 	case Settings::Radio::Flrig:
-		m_hint->setText(tr("Start flrig first and connect it to the radio. In flrig's transceiver setup, "
-				   "choose a PTT method: without one the radio never transmits, and nothing "
-				   "here can tell."));
+		m_hint->setText(tr("Start flrig first and connect it to your radio. In "
+				   "flrig's transceiver setup, choose a PTT method. "
+				   "Otherwise the radio won't transmit and Post73 can't tell."));
 		break;
 	default:
-		m_hint->setText(tr("Set the CAT speed to match the radio's menu, and put the radio in its data "
-				   "mode. Its own sound devices are usually called USB Audio CODEC."));
+		m_hint->setText(tr("Match CAT speed to the radio's menu setting. Use data mode. The "
+				   "radio's sound devices usually appear as USB Audio CODEC."));
 	}
 	if (sound)
 		findDevices();
@@ -473,7 +473,7 @@ void SettingsDialog::fillPorts()
 	m_serial->clear();
 	for (const Devices::Item &i : ports)
 		m_serial->addItem(i.name, i.id);
-	m_serial->lineEdit()->setPlaceholderText(ports.isEmpty() ? tr("None found. You can type a name")
+	m_serial->lineEdit()->setPlaceholderText(ports.isEmpty() ? tr("No ports found. Type a name")
 								 : tr("Choose one, or type its name"));
 	const int at = m_serial->findData(keep, Qt::UserRole, Qt::MatchFixedString);
 	m_serial->setCurrentIndex(at);
@@ -547,26 +547,26 @@ bool SettingsDialog::check()
 		where = m_locator;
 	} else if (rig && m_form->isRowVisible(m_address)
 		   && (m_host->text().trimmed().isEmpty() || m_host->text().trimmed().contains(' '))) {
-		wrong = tr("Enter the address of the computer running %1. "
-			   "It is 127.0.0.1 if that is this computer.")
+		wrong = tr("Enter the address of the computer running "
+			   "%1. If it's this one, use 127.0.0.1.")
 				.arg(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
 		where = m_host;
 	} else if (rig && s.usesSerial() && s.serialPort.isEmpty()) {
 		wrong = tr("Choose the CAT port the radio is connected to.");
 		where = m_serial;
 	} else if (rig && s.usesSound() && s.audioIn.isEmpty()) {
-		wrong = tr("Choose the sound device that carries sound from the radio.");
+		wrong = tr("Choose the input device for audio from your radio.");
 		where = m_in;
 	} else if (rig && s.usesSound() && s.audioOut.isEmpty()) {
-		wrong = tr("Choose the sound device that carries sound to the radio.");
+		wrong = tr("Choose the output device for audio to your radio.");
 		where = m_out;
 	} else if (rig && m_form->isRowVisible(m_modemAddress)
 		   && (s.modemHost.isEmpty() || s.modemHost.contains(' '))) {
-		wrong = tr("Enter the address of the computer running %1. "
-			   "It is 127.0.0.1 if that is this computer.").arg(s.modemName());
+		wrong = tr("Enter the address of the computer running "
+			   "%1. If it's this one, use 127.0.0.1.").arg(s.modemName());
 		where = m_modemHost;
 	} else if (rig && s.startsMercury() && Station::mercury().isEmpty()) {
-		wrong = tr("Mercury is not installed. Install it first, or choose ARDOP.");
+		wrong = tr("Mercury isn't installed. Install it or choose ARDOP.");
 		where = m_modem;
 	} else if (m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
 		wrong = tr("Choose at least one band to step through.");

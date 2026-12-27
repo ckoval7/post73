@@ -1,8 +1,8 @@
 # Using ardopb with Thetis
 
-`ardopb --tci` takes receive audio, transmit audio, keying and frequency control
-from Thetis over one TCI connection. It needs no virtual audio cable, no CAT
-port and no Hamlib.
+`ardopb --tci` uses one TCI connection to Thetis for receive and transmit audio,
+keying and frequency control. You don't need a virtual audio cable, a CAT port
+or Hamlib.
 
 It was written against the TCI server in Thetis v2.10.3.13. Sound, keying and tuning
 have been used with a real radio on Windows, and `make test-tci` tests it against a
@@ -11,10 +11,10 @@ simulation.
 ## In Thetis
 
 1. **Setup > Serial/Network/Midi CAT > Network**: tick **TCI Server Running**.
-   The default address, `127.0.0.1:50001`, is the one ardopb uses.
+   By default, ardopb connects to `127.0.0.1:50001`.
 2. **Setup > General > Options > Options-2 > Time Out Timers**: tick **MOX** and
    set a limit, for example 60 seconds. ardopb unkeys the radio when it stops,
-   but Thetis does not unkey by itself if a TCI program crashes.
+   but if a TCI program crashes, Thetis can leave the radio keyed.
 3. On the main window, choose **DIGU** and a filter from 0 to 3000 Hz or wider.
    Turn off noise reduction, automatic notch, compression and the TX equaliser.
 4. Start with low drive, into a dummy load.
@@ -31,8 +31,8 @@ simulation.
 | `--drive PERCENT` | Transmit audio level, 1 to 100 (default 100) |
 | `--log DIR` | Record each session, for working out what went wrong |
 
-If the other station keeps asking for repeats although it hears you well, the
-end of each transmission may be cut off: try `--tci-tail 150`. If you miss the
+If the other station hears you well but keeps asking for repeats, you may be
+losing the end of each transmission. Try `--tci-tail 150`. If you miss the
 start of its replies, try a smaller value.
 
 To tune and key Thetis for a different modem, use `ardopb MYCALL --rig-only --tci

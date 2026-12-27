@@ -304,14 +304,14 @@ jobs:
           {
             echo "| | |"
             echo "|---|---|"
-            echo "| **Windows** | \`$setup\`. Run it. It needs no administrator. |"
+            echo "| **Windows** | Run \`$setup\`. Choose Just me to install without admin rights. You need admin rights to install or remove a copy for everyone on this PC. |"
             echo "| **Ubuntu 24.04, Debian 12 or later** | \`post73_${name}_amd64.deb\` |"
             echo "| **Raspberry Pi OS, 64-bit** | \`post73_${name}_arm64.deb\` |"
-            echo "| **Other Linux** | \`Post73-$name-x86_64.AppImage\`, or \`aarch64\` for ARM. Allow it to run as a program, then open it. |"
+            echo "| **Other Linux** | \`Post73-$name-x86_64.AppImage\`, or \`aarch64\` for ARM. Mark the file as executable, then open it. |"
             echo
-            echo "To install a \`.deb\`, open it, or run \`sudo apt install ./\` followed by its name in the folder it is in."
+            echo "Open the \`.deb\` file to install it. You can also open a terminal in the same folder and run \`sudo apt install ./\` followed immediately by the file name."
             echo
-            echo "The Windows setup program is signed. [VirusTotal report](https://www.virustotal.com/gui/file/$hash)"
+            echo "We sign the Windows installer. You can check the [VirusTotal report](https://www.virustotal.com/gui/file/$hash)."
             echo
             echo "SHA-256:"
             echo '```'

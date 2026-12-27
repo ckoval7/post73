@@ -122,8 +122,8 @@ RequestDialog::RequestDialog(const Settings &s, QWidget *parent) : QDialog(paren
 	f->addRow(tr("&Detail"), m_spacing);
 	f->addRow(tr("&Forecast for"), m_days);
 	f->addRow(tr("Show"), what);
-	f->addRow(caption(tr("Saildocs answers with a GRIB file, a weather map that needs a GRIB viewer such as XyGrib "
-			     "to open. A larger area, more detail and more days make a larger file.")));
+	f->addRow(caption(tr("Saildocs sends a GRIB file. Open it in a GRIB viewer such as XyGrib to see the weather map. "
+			     "A wider area, finer detail or more days will increase the file size.")));
 
 	auto *bulletins = new QWidget;
 	m_bulletins = new QTableWidget(0, 2);
@@ -172,8 +172,8 @@ RequestDialog::RequestDialog(const Settings &s, QWidget *parent) : QDialog(paren
 	b->setSpacing(10);
 	b->addWidget(m_bulletins, 1);
 	b->addLayout(other);
-	b->addWidget(caption(tr("Winlink answers with one message for each. It has many more, such as local weather. "
-				"Ask for LIST to get their names.")));
+	b->addWidget(caption(tr("Winlink sends each bulletin in a separate message. For a list of all bulletins, "
+				"including local weather, request LIST.")));
 
 	m_tabs = new QTabWidget;
 	m_tabs->addTab(weather, tr("Weather map"));
@@ -263,7 +263,7 @@ PositionDialog::PositionDialog(const Settings &s, QWidget *parent) : QDialog(par
 	all->setContentsMargins(22, 18, 22, 18);
 	all->setSpacing(14);
 	all->addLayout(f);
-	all->addWidget(caption(tr("Winlink puts reported positions on a public map, with your callsign and comment.")));
+	all->addWidget(caption(tr("Winlink publishes your position, callsign and comment on a public map.")));
 	all->addWidget(buttons);
 	connect(m_where, &QLineEdit::textChanged, this, &PositionDialog::read);
 	read();

@@ -70,7 +70,7 @@ public:
 			switch (i.column()) {
 			case Star: return m_log->isFavorite(g) ? GatewayDialog::tr("Remove from favorites")
 							       : GatewayDialog::tr("Add to favorites");
-			case Chance: return GatewayDialog::tr("A rough guess from the band, the distance and the time of day");
+			case Chance: return GatewayDialog::tr("Post73 estimates your chances from the band, distance and time of day.");
 			case LastTry: return m_log->history(g);
 			}
 		} else if (role == Qt::AccessibleTextRole && i.column() == Star) {
@@ -346,7 +346,7 @@ void GatewayDialog::setRadio(bool canConnect, const QString &why)
 {
 	m_canConnect = canConnect;
 	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>")
-				     : tr("<b>The radio is not connected.</b> %1").arg(why.toHtmlEscaped()));
+				     : tr("<b>The radio isn't connected.</b> %1").arg(why.toHtmlEscaped()));
 	m_warning->setVisible(!canConnect);
 	/* A message about the list itself stays. */
 	if (m_model->rowCount() > 0)
@@ -423,19 +423,19 @@ void GatewayDialog::selectionChanged()
 	if (!on)
 		m_note->setText(m_model->rowCount() == 0 ? QString()
 				: m_filter->rowCount() == 0 && m_onlyFavorites->isChecked()
-					? tr("No favorite matches. Choose a gateway, then Add to favorites.")
+					? tr("No favorites match. Clear Favorites only, select a gateway and choose Add to favorites.")
 				: m_filter->rowCount() == 0 && !m_search->text().trimmed().isEmpty()
-					? tr("No gateway with that callsign is in the list. For any other station, "
+					? tr("That callsign isn't on the gateway list. To call another station, "
 					     "use Radio > Enter a station.")
 				: m_filter->rowCount() == 0
-					? tr("No gateway matches. Try another band or a longer distance.")
-					: tr("The list shows registered gateways, which may not be on the air."));
+					? tr("No gateways match. Try another band or increase the distance.")
+					: tr("This list includes registered gateways even when they're off the air."));
 	else if (!m_canConnect)
-		m_note->setText(tr("%1 can be called once the radio is connected.").arg(g.call));
+		m_note->setText(tr("You can call %1 once the radio is connected.").arg(g.call));
 	else if (!g.openAt(QDateTime::currentDateTime()))
 		m_note->setText(tr("%1 is usually off the air at this hour.").arg(g.call));
 	else
-		m_note->setText(tr("The radio tunes to %1 and listens for a clear channel before it calls.")
+		m_note->setText(tr("Post73 tunes the radio to %1 and listens for a clear channel before calling.")
 					.arg(g.frequency()));
 }
 
@@ -449,7 +449,7 @@ void GatewayDialog::load(bool download)
 			return;
 		self->m_update->setEnabled(true);
 		if (!ok) {
-			self->m_note->setText(tr("The list could not be downloaded. Check the internet "
+			self->m_note->setText(tr("Couldn't get the gateway list. Check your internet "
 						 "connection, then choose Update list."));
 			return;
 		}
@@ -487,7 +487,7 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	form->setVerticalSpacing(8);
 	form->addRow(tr("&Callsign"), call);
 	form->addRow(tr("&Dial frequency"), freq);
-	form->addRow(tr("&Bandwidth, at most"), bw);
+	form->addRow(tr("&Bandwidth limit"), bw);
 	auto *ok = new QPushButton(tr("Use this station"));
 	ok->setProperty("kind", "primary");
 	ok->setDefault(true);
