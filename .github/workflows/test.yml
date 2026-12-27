@@ -17,11 +17,13 @@
 
 name: test
 
+# Runner minutes are limited (this repository is private, and a Windows minute
+# counts double), so nothing runs by itself on a push or a pull request. Start a
+# run from the Actions tab when one is wanted, or push a v* tag to make a
+# release. The publish-continuous job is upstream's and is therefore dormant.
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 # A second push to main must not race the first for the `continuous` tag.
