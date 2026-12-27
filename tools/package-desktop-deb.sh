@@ -6,7 +6,7 @@
 #   make ardopb
 #   cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build desktop/build
-#   PAT=path/to/pat PAT_LICENSE=path/to/pat/LICENSE tools/package-desktop-deb.sh dist
+#   PAT=path/to/pat PAT_SOURCE=path/to/pat/source tools/package-desktop-deb.sh dist
 #
 # It uses the distribution's Qt, so it installs on the release it was built on
 # and later ones. The modem and Pat go in a private folder, out of the way of
@@ -16,9 +16,8 @@ set -euo pipefail
 
 OUT=$(realpath -m "${1:-dist}")
 : "${PAT:?set PAT to the Linux pat program}"
-: "${PAT_LICENSE:?set PAT_LICENSE to the LICENSE file from the source of Pat}"
+: "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
 PAT=$(realpath "$PAT")
-PAT_LICENSE=$(realpath "$PAT_LICENSE")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 VERSION=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
 ARCH=$(dpkg --print-architecture)
@@ -37,15 +36,9 @@ ln -s ../lib/better-ardop/better-ardop "$PKG/usr/bin/better-ardop"
 install -Dm644 "$ROOT/desktop/linux/better-ardop.desktop" "$PKG/usr/share/applications/better-ardop.desktop"
 install -Dm644 "$ROOT/desktop/icons/app.svg" "$PKG/usr/share/icons/hicolor/scalable/apps/better-ardop.svg"
 install -d "$DOC"
-{
-	echo "Better ARDOP: https://github.com/ckoval7/better-ardop"
-	echo
-	cat "$ROOT/LICENSE"
-	echo
-	echo "/usr/lib/better-ardop/pat is Pat: https://github.com/la5nta/pat"
-	echo
-	cat "$PAT_LICENSE"
-} > "$DOC/copyright"
+"$ROOT/tools/collect-licenses.py" --pat "$PAT" --pat-source "$PAT_SOURCE" "$DOC/copyright"
+install -d "$LIB/licenses"
+ln -s ../../../share/doc/better-ardop/copyright "$LIB/licenses/licenses.txt"   # For Help > About.
 chmod 644 "$DOC/copyright"
 
 printf 'Source: better-ardop\nPackage: better-ardop\nArchitecture: any\n' > "$WORK/debian/control"

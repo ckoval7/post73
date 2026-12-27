@@ -145,7 +145,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 
 	setFrequency(0);
 	clearLevel();
-	setGateways({});
+	m_gateway->setCurrentIndex(-1);
 	setSession(Session::None, false);
 }
 
@@ -182,12 +182,12 @@ void RadioPanel::setLevel(float, float peak)
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
 }
 
-void RadioPanel::setGateways(const QList<Gateway> &list)
+void RadioPanel::setGateways(const GatewayLog &log)
 {
-	m_gateways = list;
+	const QList<Gateway> list = m_gateways = log.choices();
 	m_gateway->clear();
 	for (const Gateway &g : list)
-		m_gateway->addItem(g.label());
+		m_gateway->addItem(log.isFavorite(g) ? QStringLiteral("\u2605 ") + g.label() : g.label());
 	m_gateway->addItem(tr("Choose another gateway"));
 	m_gateway->setPlaceholderText(tr("None chosen yet"));
 	m_gateway->setCurrentIndex(list.isEmpty() ? -1 : 0);
@@ -204,11 +204,11 @@ bool RadioPanel::currentGateway(Gateway *g) const
 
 void RadioPanel::setHeadersFirst(bool on) { m_what->setCurrentIndex(on ? 1 : 0); }
 
-void RadioPanel::setSession(Session s, bool canConnect)
+void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 {
 	m_session = s;
 	const bool idle = s == Session::None;
-	m_connect->setText(idle ? tr("Connect") : s == Session::Calling ? tr("Stop calling")
+	m_connect->setText(idle ? tr("Connect") : s == Session::Calling ? (internet ? tr("Stop") : tr("Stop calling"))
 			   : s == Session::Ending ? tr("Stop now") : tr("Disconnect"));
 	m_connect->setEnabled(!idle || canConnect);
 	m_gateway->setEnabled(idle);

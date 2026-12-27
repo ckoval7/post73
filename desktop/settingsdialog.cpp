@@ -3,10 +3,13 @@
 #include "gateways.h"
 #include "station.h"
 
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QStandardItemModel>
+#include <QTabBar>
 #include <QVBoxLayout>
+#include <cmath>
 
 namespace {
 QLabel *heading(const QString &t)
@@ -183,7 +186,15 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	auto *all = new QVBoxLayout(this);
 	all->setContentsMargins(22, 16, 22, 18);
 	all->setSpacing(10);
-	all->addLayout(form);
+	m_tabs = new QTabWidget;
+	auto *station = new QWidget;
+	auto *stationLayout = new QVBoxLayout(station);
+	stationLayout->addLayout(form);
+	stationLayout->addStretch();
+	m_tabs->addTab(station, tr("Station"));
+	m_tabs->addTab(callingPage(), tr("Calling"));
+	m_tabs->setDocumentMode(true);
+	all->addWidget(m_tabs);
 	all->addWidget(m_checkPage);
 	all->addStretch();
 	all->addSpacing(6);
@@ -213,6 +224,79 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	showStep(guided ? You : Everything);
 }
 
+QWidget *SettingsDialog::callingPage()
+{
+	const Settings &s = m_base;
+	m_tryNext = new QCheckBox(tr("When a gateway does not answer, call the &next one"));
+	m_tryNext->setChecked(s.tryNext);
+	m_anyBand = new QComboBox;
+	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});
+	m_anyBand->setCurrentIndex(s.anyBand ? 1 : 0);
+	m_bandBox = new QWidget;
+	auto *bands = new QGridLayout(m_bandBox);
+	bands->setContentsMargins(0, 0, 0, 0);
+	int n = 0;
+	for (const char *b : {"160", "80", "60", "40", "30", "20", "17", "15", "12", "10"}) {
+		auto *c = new QCheckBox(b);
+		c->setChecked(s.tryBands.contains(b));
+		bands->addWidget(c, n / 5, n % 5);
+		m_bands << c;
+		n++;
+	}
+	m_tryFar = new QSpinBox;
+	m_tryFar->setRange(0, 20000);
+	m_tryFar->setSingleStep(100);
+	m_tryFar->setSpecialValueText(tr("Any distance"));
+	m_tryFar->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	const auto showFar = [this](bool miles, double km) {
+		m_tryFar->setSuffix(miles ? tr(" miles") : tr(" km"));
+		m_tryFar->setValue(qRound(miles ? km / 1.609344 : km));
+	};
+	showFar(s.miles, s.tryKm);
+	connect(m_units, &QComboBox::currentIndexChanged, this, [this, showFar](int i) {
+		showFar(i == 0, m_tryFar->value() * (i == 0 ? 1 : 1.609344));
+	});
+	m_tryCalls = new QSpinBox;
+	m_tryCalls->setRange(1, 15);
+	m_tryCalls->setValue(s.tryCalls);
+	m_tryCalls->setButtonSymbols(QAbstractSpinBox::NoButtons);
+
+	auto *page = new QWidget;
+	auto *f = new QFormLayout(page);
+	f->setHorizontalSpacing(16);
+	f->setVerticalSpacing(10);
+	f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+	f->addRow(m_tryNext);
+	f->addRow(tr("&Bands"), m_anyBand);
+	f->addRow(tr("Meters"), m_bandBox);
+	f->addRow(tr("&Greatest distance"), m_tryFar);
+	f->addRow(tr("&Calls to each"), m_tryCalls);
+	auto *about = hint(tr("Favorites are called first, then the gateways most likely to work at this distance "
+			      "and time of day, counting which have answered before. Those off the air at this "
+			      "hour are left out, and a channel that stays busy is passed over. It stops at the "
+			      "first answer, at the end of the list, or when you choose Stop calling."));
+	about->setMinimumHeight(76);
+	f->addRow(about);
+	auto *antenna = hint(tr("The radio retunes and transmits by itself on every band you tick. Tick only "
+				"bands that your antenna and amplifier are ready for."));
+	antenna->setMinimumHeight(40);
+	f->addRow(antenna);
+
+	const auto show = [=, this] {
+		const bool on = m_tryNext->isChecked(), all = m_anyBand->currentIndex() == 1;
+		for (QWidget *w : {static_cast<QWidget *>(m_anyBand), static_cast<QWidget *>(m_tryFar),
+				   static_cast<QWidget *>(m_tryCalls), m_bandBox})
+			w->setEnabled(on);
+		f->setRowVisible(m_bandBox, all);
+		f->setRowVisible(antenna, all);
+	};
+	connect(m_tryNext, &QCheckBox::toggled, this, show);
+	connect(m_anyBand, &QComboBox::currentIndexChanged, this, show);
+	show();
+	return page;
+}
+
 void SettingsDialog::showStep(Step step)
 {
 	m_step = step;
@@ -222,6 +306,8 @@ void SettingsDialog::showStep(Step step)
 		m_form->setRowVisible(i, step == Everything || step == Radio);
 	for (int i : m_otherRows)
 		m_form->setRowVisible(i, step == Everything);
+	m_tabs->tabBar()->setVisible(step == Everything);
+	m_tabs->setVisible(step != Check);
 	m_checkPage->setVisible(step == Check);
 	m_back->setVisible(step == Radio || step == Check);
 	m_cancel->setVisible(step != Check);
@@ -318,6 +404,17 @@ Settings SettingsDialog::settings() const
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.tryNext = m_tryNext->isChecked();
+	s.anyBand = m_anyBand->currentIndex() == 1;
+	s.tryBands.clear();
+	for (const QCheckBox *b : m_bands)
+		if (b->isChecked())
+			s.tryBands << b->text();
+	s.tryCalls = m_tryCalls->value();
+	/* Left as it was unless changed, so that it does not drift by rounding. */
+	const double km = m_tryFar->value() * (s.miles ? 1.609344 : 1);
+	if (std::abs(km - s.tryKm) > 1)
+		s.tryKm = km;
 	s.radio = radio();
 	if (s.radio == Settings::Radio::Thetis) {
 		s.tciHost = m_host->text().trimmed();
@@ -370,8 +467,12 @@ bool SettingsDialog::check()
 	} else if (rig && s.radio != Settings::Radio::Thetis && s.audioOut.isEmpty()) {
 		wrong = tr("Choose the sound device that carries sound to the radio.");
 		where = m_out;
+	} else if (m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
+		wrong = tr("Choose at least one band to step through.");
+		where = m_bandBox;
 	}
 	if (where) {
+		m_tabs->setCurrentIndex(where == m_bandBox ? 1 : 0);
 		QMessageBox::information(this, windowTitle(), wrong);
 		where->setFocus();
 		return false;

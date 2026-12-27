@@ -164,6 +164,19 @@ async def unanswered():
     await a.stop()
 
 
+async def busy_channel():
+    """The host is told, because Pat waits for a clear channel only if it is."""
+    ra, rb = Radio("A"), Radio("B")
+    await serve(ra, rb, BASE + 8, BASE + 9)
+    a = await Modem().start("N0AAA", BASE + 8, BASE + 32)
+    await asyncio.sleep(2)
+    ra.carrier = True
+    check(await until(lambda: "BUSY TRUE" in a.lines, 8), "a busy channel is reported")
+    ra.carrier = False
+    check(await until(lambda: a.lines and "BUSY FALSE" in a.lines, 15), "and that it is clear again")
+    await a.stop()
+
+
 async def silent_radio():
     """A radio that keys but never asks for audio has to be unkeyed."""
     ra, rb = Radio("A"), Radio("B")
@@ -195,7 +208,7 @@ async def power_off():
 
 
 async def main():
-    await asyncio.gather(session(), unanswered(), silent_radio(), power_off())
+    await asyncio.gather(session(), unanswered(), busy_channel(), silent_radio(), power_off())
     print(f"{check.failed} failed")
     return 1 if check.failed else 0
 

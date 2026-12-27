@@ -9,6 +9,7 @@ only.
 """
 import array
 import asyncio
+import math
 import base64
 import hashlib
 import random
@@ -38,6 +39,7 @@ class Radio:
         self.overs = 0
         self.cut_queue = 0      # loud samples still queued at unkey
         self.cut_dsp = 0        # loud samples still in the filters at unkey
+        self.carrier, self.heard = False, 0
         self.gaps = 0           # queue ran dry between loud samples
         self.peak = 0.0
         self.ticks = self.key_tick = self.last_loud = 0
@@ -183,6 +185,11 @@ class Radio:
             return
         if self.mox:
             sig = [0.0] * TICK
+        if self.carrier:            # Somebody else, keying on and off.
+            n = self.heard
+            sig = [x + (0.1 * math.sin(2 * math.pi * 1500 * (n + i) / RATE)
+                        if (n + i) % RATE < 0.6 * RATE else 0) for i, x in enumerate(sig)]
+            self.heard += len(sig)
         g = self.rng.gauss
         self.rxbuf += [x + g(0, self.noise) for x in sig]
         while len(self.rxbuf) >= self.samples:

@@ -40,6 +40,35 @@ modem's options; `docs/thetis.md` and `docs/cat.md` explain those. The first run
 asks for the same settings one step at a time and then shows whether the radio
 answers.
 
+## Choosing gateways
+
+The first call goes to the gateway the person chose. If it does not answer, the
+next ones are called by themselves, on the same band unless File > Settings >
+Calling says otherwise. Defaults: on, same band, within 1000 miles, 3 calls to
+each. `gatewaysToTry()` in `gateways.cpp` decides the order:
+
+1. favorites
+2. the first gateway's band, then the other ticked bands, most promising first
+3. within a band, the best chance: `propagation.*` guesses whether the path works
+   from band, distance and where the sun is, and `gateways.json` remembers who
+   has answered before
+
+Left out are gateways too far away and those off the air at this hour. The hours
+are in Winlink's list, which Pat keeps on disk but does not pass on. Winlink does
+not say which time zone they are in; the data only makes sense as UTC.
+
+The guess needs no internet and knows nothing about today's conditions. It is a
+way to sort a list, not a forecast.
+
+A station typed in with Radio > Enter a station is called on its own.
+
+## Mail over the internet
+
+Radio > Get mail over the internet connects Pat to Winlink's servers by telnet.
+It needs no radio or modem. `cms` in `settings.json` sets another server. The
+connection is not encrypted, as on the air; the account password is only used to
+answer a challenge.
+
 ## Files
 
 Settings, drafts, the address book, gateway history and logs are in
@@ -61,6 +90,19 @@ standard input closes, which happens both when the app exits and when it
 crashes. The app waits up to six seconds for that before it ends the modem by
 force.
 
+## Credits and licenses
+
+This app is mostly other people's work, above all Pat, by Martin Hebnes Pedersen
+LA5NTA, and the ARDOP modems of Rick Muething KN6KB, John Wiseman G8BPQ, Peter
+LaRue AI7YN and Ryan Barber. Help > About names them and shows every license.
+
+`tools/collect-licenses.py` gathers the licenses when an installer is made,
+including those of the modules inside Pat and the code inside Qt. It stops if it
+meets a module of Pat without a license it knows about.
+
+Qt is used under the LGPL version 3, as separate libraries that anyone may
+replace with their own build.
+
 ## Where things are
 
 | | |
@@ -70,7 +112,8 @@ force.
 | `mainwindow.*` | The window, and the course of a session |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
-| `gateways.*`, `gatewaydialog.*` | Gateways, and how each one's last call went |
+| `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
+| `propagation.*` | Whether a path is likely to work now |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `style.qss` | Colors and sizes |
 

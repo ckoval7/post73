@@ -35,6 +35,9 @@ public:
 	void start(const Settings &s);       /**< Also restarts with new settings. */
 	void stop();                         /**< Blocks until both have stopped. */
 
+	/** Tunes the radio, trying again for a few seconds if it is busy. */
+	void tune(quint64 hz);
+
 	/** Writes Pat's settings; the caller then asks Pat to reload. */
 	bool writePatConfig(const Settings &s);
 	void setPassword(const QString &password);
@@ -70,4 +73,6 @@ private:
 	quint16 m_basePort = 0, m_patPort = 0;
 	bool m_wanted = false, m_up = false;
 	int m_patFailures = 0;
+	quint64 m_tuneTo = 0;
+	int m_tuneTries = 0;
 };

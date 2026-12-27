@@ -4,6 +4,7 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QPointer>
+#include <QTimer>
 #include <QTableView>
 #include <QTextBrowser>
 
@@ -33,6 +34,7 @@ private:
 
 	void buildMenus();
 	void buildCentre();
+	void about();
 	void connectStation();
 
 	/* Mail. */
@@ -67,6 +69,7 @@ private:
 	void findGateway();
 	void enterGateway();
 	void connectNow();
+	void connectInternet();
 	void stopSession();
 	void sessionOver(bool ok, const QByteArray &why);
 	void onStatus(bool dialing, bool connected);
@@ -94,7 +97,7 @@ private:
 	RadioPanel *m_panel;
 	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_connectAct,
-		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct;
+		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct;
 
 	QString m_keep;             /* Message to stay on across a refresh. */
 	MailMessage m_open;         /* The one in the reading pane, with its text. */
@@ -105,8 +108,23 @@ private:
 	/* The session in progress. */
 	RadioPanel::Session m_session = RadioPanel::Session::None;
 	Gateway m_gateway;
+	bool m_internet = false;     /* To Winlink itself, without the radio. */
+	bool m_reloadLater = false;  /* Pat has settings to read once this is over. */
 	bool m_answered = false, m_stopped = false;
 	QString m_progress, m_lastLog, m_promptId;
 	QPointer<QDialog> m_prompt;
 	quint64 m_run = 0;
+
+	/* Trying one gateway after another. */
+	void prepareToTry();
+	void call();
+	bool tryNext(bool noAnswer);
+	void tuneAndCall();
+	void endTrying();
+	bool m_trying = false, m_busySkip = false;
+	QList<Gateway> m_queue;
+	int m_called = 0, m_total = 0, m_busy = 0, m_closed = 0;
+	quint64 m_homeHz = 0;        /* Where the dial was before. */
+	QTimer m_settle;             /* Listens on a new frequency before calling. */
+	QTimer m_busyWait;
 };
