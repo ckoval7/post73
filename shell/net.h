@@ -82,6 +82,9 @@ void ardop_net_close(ardop_socket *s);
  */
 ardop_socket ardop_net_listen(uint16_t port);
 
+/** @brief As ::ardop_net_listen, but reachable from this machine only. */
+ardop_socket ardop_net_listen_local(uint16_t port);
+
 /** @brief Room for "255.255.255.255:65535" and for an IPv6 literal. */
 #define ARDOP_NET_PEER_MAX 64
 

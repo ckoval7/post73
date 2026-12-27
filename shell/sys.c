@@ -247,8 +247,13 @@ static volatile sig_atomic_t stop_flag;
 #ifdef _WIN32
 static BOOL WINAPI console_ctrl(DWORD type)
 {
-	(void)type;
 	stop_flag = 1;
+	/* When the window is closed or the user logs off, Windows ends the
+	 * process as soon as this returns, which could leave a radio keyed over
+	 * TCI or CAT. Hold on while main() unkeys and exits; Windows allows
+	 * about five seconds. */
+	if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT)
+		Sleep(4500);
 	return TRUE;
 }
 #else

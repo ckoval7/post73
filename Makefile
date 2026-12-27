@@ -225,6 +225,7 @@ core: $(CORE_OBJS) $(SHELL_OBJS)
 
 # --- ardopb : the modem ----------------------------------------------------
 ARDOPB_OBJS = shell/main.o shell/backend_null.o \
+	shell/backend_tci.o shell/tci_proto.o shell/rigctl_tcp.o \
 	shell/telemetry_tcp.o \
 	shell/host_tcp.o \
 	$(AUDIO_BACKEND_OBJS)
@@ -429,6 +430,7 @@ CORE_TESTS = \
 	test/core/test_ptt$(EXE) \
 	test/core/test_usbtopo$(EXE) \
 	test/core/test_backend_ma$(EXE) \
+	test/core/test_tci$(EXE) \
 	test/core/test_asp_wire$(EXE) \
 	test/core/test_fecchat$(EXE) \
 	test/core/test_asp$(EXE)
@@ -495,6 +497,20 @@ test/core/test_usbtopo$(EXE): test/core/test_usbtopo.c $(CORE_OBJS) \
 		$< $(CORE_OBJS) $(TEMPLATES) $(SHELL_OBJS) $(MA_OBJS) \
 		test/core/setup.o \
 		-lcmocka $(AUDIO_LDLIBS) $(PTT_LDLIBS) $(PLATFORM_LDLIBS) -lm -o $@
+
+# The TCI wire format and the rigctld answers, with no backend behind them.
+test/core/test_tci$(EXE): test/core/test_tci.c shell/tci_proto.o \
+		shell/rigctl_tcp.o shell/net.o test/core/setup.o
+	$(CC) $(CORE_CPPFLAGS) -I. -Itest/core $(CFLAGS) \
+		$< shell/tci_proto.o shell/rigctl_tcp.o shell/net.o \
+		test/core/setup.o \
+		-lcmocka $(PLATFORM_LDLIBS) -lm -o $@
+
+# Two ardopb processes, each on its own mock Thetis, holding a real ARQ session.
+# Needs python3 and about a minute. Not part of test-core: it runs in real time.
+.PHONY: test-tci
+test-tci: ardopb$(EXE)
+	python3 test/tci/run.py ./ardopb$(EXE)
 
 # test_ptt needs the keying objects, which live in MA_OBJS.
 test/core/test_ptt$(EXE): test/core/test_ptt.c $(CORE_OBJS) $(TEMPLATES) \

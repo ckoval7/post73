@@ -10,10 +10,12 @@
 #include "shell/audio_devices.h"
 #include "shell/backend_ma.h"
 #include "shell/backend_null.h"
+#include "shell/backend_tci.h"
 #include "shell/host_tcp.h"
 #include "shell/loop.h"
 #include "shell/platform.h"
 #include "shell/capture.h"
+#include "shell/rigctl_tcp.h"
 #include "shell/runtime.h"
 #include "shell/wavwriter.h"
 #include "shell/sys.h"
@@ -176,6 +178,7 @@ static void usage(const char *me)
 		"       [--log DIR]\n"
 		"       [--null [SECONDS] | --audio [CAPTURE PLAYBACK]]\n"
 		"       [--audio-backend NAME] [--ptt SPEC] [--list-devices]\n"
+		"       [--tci [HOST:PORT]] [--tci-tail MS] [--rigctl PORT]\n"
 		"\n"
 		"  --audio          the sound card. With no arguments, the\n"
 		"                   system defaults; a device may be given by\n"
@@ -185,6 +188,15 @@ static void usage(const char *me)
 		"                   otherwise; use alsa to bypass PulseAudio.\n"
 		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT\n"
 		"                   (a bare device path means rts:).\n"
+		"  --tci            a radio over TCI, such as Thetis: audio,\n"
+		"                   keying and tuning on one connection, with\n"
+		"                   no --audio or --ptt. Default\n"
+		"                   127.0.0.1:50001.\n"
+		"  --tci-tail MS    how long to stay keyed after the last\n"
+		"                   sample (default 80). Raise it if the far\n"
+		"                   end misses the end of transmissions.\n"
+		"  --rigctl PORT    with --tci: let Pat tune the radio through\n"
+		"                   the modem, as if it were rigctld.\n"
 		"  --capture FILE   write every frame, and the session's\n"
 		"                   narrative around them, to a .pcap file for\n"
 		"                   offline review (apps/ardop-pcap-dump).\n"
@@ -203,7 +215,23 @@ static void usage(const char *me)
 }
 
 /* Which backend --null / --audio selected. */
-enum backend_kind { BACKEND_NULL, BACKEND_MA };
+enum backend_kind { BACKEND_NULL, BACKEND_MA, BACKEND_TCI };
+
+/* rigctl_tcp.h's view of the TCI backend. */
+static uint64_t rig_get_freq(void *ctx)
+{
+	return ardop_backend_tci_freq(ctx);
+}
+
+static bool rig_set_freq(void *ctx, uint64_t hz)
+{
+	return ardop_backend_tci_set_freq(ctx, hz);
+}
+
+static bool rig_get_ptt(void *ctx)
+{
+	return ardop_backend_tci_keyed(ctx);
+}
 
 int main(int argc, char **argv)
 {
@@ -238,6 +266,8 @@ int main(int argc, char **argv)
 	const char *log_dir = NULL;
 	uint16_t host_port = 0;
 	uint16_t tlm_port = 0;
+	uint16_t rigctl_port = 0;
+	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
 	bool want_tlm = false;
 	bool ma_null_device = false;
 	const char *audio_backend = NULL;
@@ -285,6 +315,27 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			host_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+		} else if (!strcmp(argv[i], "--tci")) {
+			kind = BACKEND_TCI;
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				tci_cfg.address = argv[++i];
+		} else if (!strcmp(argv[i], "--tci-tail")) {
+			if (i + 1 >= argc) {
+				usage(argv[0]);
+				return 2;
+			}
+			unsigned long ms = strtoul(argv[++i], NULL, 10);
+			if (ms > 1000) {
+				fprintf(stderr, "--tci-tail: at most 1000\n");
+				return 2;
+			}
+			tci_cfg.tail_ms = (unsigned)ms;
+		} else if (!strcmp(argv[i], "--rigctl")) {
+			if (i + 1 >= argc) {
+				usage(argv[0]);
+				return 2;
+			}
+			rigctl_port = (uint16_t)strtoul(argv[++i], NULL, 10);
 		} else if (!strcmp(argv[i], "--telemetry")) {
 			want_tlm = true;
 			if (i + 1 < argc && argv[i + 1][0] != '-')
@@ -313,6 +364,15 @@ int main(int argc, char **argv)
 			usage(argv[0]);
 			return 2;
 		}
+	}
+
+	if (kind == BACKEND_TCI && ptt_spec) {
+		fprintf(stderr, "--tci keys the radio itself; leave out --ptt\n");
+		return 2;
+	}
+	if (rigctl_port != 0 && kind != BACKEND_TCI) {
+		fprintf(stderr, "--rigctl needs --tci\n");
+		return 2;
 	}
 
 	/* --log DIR is sugar for --capture/--record sharing one timestamp, so
@@ -370,7 +430,7 @@ int main(int argc, char **argv)
 	 * device are unrelated in reality, so an operator can pair any
 	 * interface with any radio. */
 	ardop_ptt *ptt = NULL;
-	if (kind != BACKEND_NULL) {
+	if (kind == BACKEND_MA) {
 		ardop_ptt_config pc;
 		if (!ardop_ptt_parse(ptt_spec, &pc))
 			return 2;
@@ -385,6 +445,7 @@ int main(int argc, char **argv)
 	ardop_platform_ops ops;
 	ardop_null_backend nb;
 	ardop_ma_backend *mb = NULL;
+	ardop_tci_backend *tb = NULL;
 	switch (kind) {
 	case BACKEND_NULL:
 		ardop_backend_null_init(&nb, &ops,
@@ -410,6 +471,27 @@ int main(int argc, char **argv)
 		}
 		break;
 	}
+
+	case BACKEND_TCI:
+		tb = ardop_backend_tci_open(&tci_cfg, &ops);
+		if (!tb)
+			return 1;
+		break;
+	}
+
+	ardop_rigctl_tcp *rig = NULL;
+	if (rigctl_port != 0) {
+		ardop_rigctl_ops ro = {
+			.ctx = tb,
+			.get_freq = rig_get_freq,
+			.set_freq = rig_set_freq,
+			.get_ptt = rig_get_ptt,
+		};
+		rig = ardop_rigctl_tcp_open(rigctl_port, &ro);
+		if (!rig) {
+			ardop_backend_tci_close(tb);
+			return 1;
+		}
 	}
 
 	static struct app app;
@@ -475,6 +557,8 @@ int main(int argc, char **argv)
 	lp.rec = app.rec;
 	if (mb)
 		lp.block = ardop_backend_ma_block(mb);
+	if (tb)
+		lp.block = ardop_backend_tci_block(tb);
 
 	/* Edge detector for the host client's presence -- see the ABORT injection
 	 * below. */
@@ -509,6 +593,7 @@ int main(int argc, char **argv)
 			host_was_connected = host_connected;
 		}
 		ardop_telemetry_tcp_service(app.tlm, &rt);
+		ardop_rigctl_tcp_service(rig);
 		ardop_loop_step(&lp);
 
 		/*
@@ -519,6 +604,7 @@ int main(int argc, char **argv)
 		 * feeding the link.
 		 */
 		ardop_fault f = mb ? ardop_backend_ma_fault(mb)
+			      : tb ? ardop_backend_tci_fault(tb)
 				   : ARDOP_FAULT_NONE;
 		if (f == ARDOP_FAULT_NONE)
 			f = ardop_ptt_fault(ptt);
@@ -539,6 +625,8 @@ int main(int argc, char **argv)
 	ardop_telemetry_tcp_close(app.tlm);
 	ardop_capture_close(app.capture);
 	ardop_wav_writer_close(app.rec);
+	ardop_rigctl_tcp_close(rig);
+	ardop_backend_tci_close(tb);
 	/*
 	 * A faulted device is not safe to close gracefully: ardop_backend_ma_
 	 * close() joins the device's worker thread with no timeout of its

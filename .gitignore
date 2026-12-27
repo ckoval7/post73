@@ -92,6 +92,9 @@ newArdopSampleArrays.c
 /test/golden/shell_tx_wav
 /test/golden/resample_decode_wav
 
+# test/tci
+__pycache__/
+
 # ThreadSanitizer stress binaries (test-ring-tsan / test-app-tsan)
 /test/core/stress_ring
 /test/core/stress_spine
