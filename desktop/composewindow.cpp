@@ -45,7 +45,7 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 	m_body->setAccessibleName(tr("Message"));
 	m_body->setTabChangesFocus(true);
 	m_p2p = new QCheckBox(tr("Deliver only when connected directly to this station"));
-	m_p2p->setToolTip(tr("Peer to peer: the message never goes to a Winlink gateway."));
+	m_p2p->setToolTip(tr("With peer-to-peer delivery, your message never goes to a Winlink gateway."));
 	m_p2p->setChecked(start.peerToPeer);
 
 	auto *form = new QFormLayout;
@@ -66,7 +66,7 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 	draft->setProperty("big", true);
 	if (!start.formKey.isEmpty()) {
 		draft->setEnabled(false);
-		draft->setToolTip(tr("A filled-in form can't be kept as a draft. Put it in the outbox instead."));
+		draft->setToolTip(tr("You can't save a completed form as a draft. Put it in the outbox instead."));
 	}
 	auto *file = new QPushButton(QIcon(":/icons/attach.svg"), tr("Attach a file"));
 	file->setProperty("big", true);
@@ -164,12 +164,12 @@ void ComposeWindow::attach()
 		QFile f(path);
 		if (!f.open(QIODevice::ReadOnly)) {
 			QMessageBox::warning(this, tr("Attach a file"),
-					     tr("%1 could not be read.").arg(QFileInfo(path).fileName()));
+					     tr("Couldn't read %1. Check that you can open the file and try again.").arg(QFileInfo(path).fileName()));
 			continue;
 		}
 		if (f.size() > 10 * kWinlinkLimit) {
 			QMessageBox::warning(this, tr("Attach a file"),
-					     tr("%1 is %2. Winlink accepts messages of up to 120 KB.")
+					     tr("%1 is %2. Choose a smaller file. Winlink limits each message to 120 KB.")
 						     .arg(QFileInfo(path).fileName(), sizeText(f.size())));
 			continue;
 		}
@@ -196,7 +196,7 @@ void ComposeWindow::queue()
 		return;
 	}
 	if (m.body.trimmed().isEmpty() && m.files.isEmpty()) {
-		QMessageBox::information(this, tr("New message"), tr("The message is empty."));
+		QMessageBox::information(this, tr("New message"), tr("The message is empty. Enter some text or attach a file."));
 		m_body->setFocus();
 		return;
 	}
@@ -214,9 +214,9 @@ void ComposeWindow::queue()
 		self->m_send->setEnabled(true);
 		QMessageBox::warning(self, tr("New message"),
 				     why.contains("form instance key")
-				     ? tr("The filled-in form is gone, because Pat was restarted meanwhile. Copy "
-					  "the text if you need it, and fill in the form again.")
-				     : tr("The message could not be put in the outbox.\n\n%1")
+				     ? tr("Pat restarted and lost your completed form. Copy any text you want to keep, "
+					  "then fill in the form again.")
+				     : tr("Couldn't put the message in the outbox. Try again.\n\n%1")
 					       .arg(QString::fromUtf8(why)));
 	});
 }
@@ -238,7 +238,7 @@ void ComposeWindow::closeEvent(QCloseEvent *e)
 	}
 	if (!m_msg.formKey.isEmpty()) {
 		e->setAccepted(QMessageBox::question(this, tr("New message"),
-				tr("Discard this form? It has not been put in the outbox."),
+				tr("Discard this form? You haven't put it in the outbox yet."),
 				QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard);
 		return;
 	}

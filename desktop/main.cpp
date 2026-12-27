@@ -20,7 +20,7 @@ int main(int argc, char **argv)
 	QCommandLineParser args;
 	args.addHelpOption();
 	const QCommandLineOption dir("data-dir",
-		"Keep settings and mail in <folder>, apart from any other copy.", "folder");
+		"Store mail and settings in <folder> to keep them separate from other copies of Post73.", "folder");
 	args.addOption(dir);
 	args.process(app);
 

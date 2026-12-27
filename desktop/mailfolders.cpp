@@ -64,12 +64,12 @@ QString MailFolders::problem(const QString &mailbox, const QString &name)
 	if (name.isEmpty())
 		return text("Give the folder a name.");
 	if (name.size() > 40)
-		return text("That name is too long.");
+		return text("That name is too long. Use 40 characters or fewer.");
 	if (name.contains(bad) || name.startsWith('.') || name.endsWith('.') || device.match(name).hasMatch())
-		return text("That name can't be used. Letters, digits, spaces and dashes always work.");
+		return text("You can't use that name. Try letters, numbers, spaces and dashes.");
 	if (kPats.contains(name, Qt::CaseInsensitive) || shown.contains(name, Qt::CaseInsensitive)
 	    || own(mailbox).contains(name, Qt::CaseInsensitive))
-		return text("There is a folder with that name already.");
+		return text("That folder name is already in use. Choose another name.");
 	return {};
 }
 
