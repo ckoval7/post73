@@ -106,6 +106,16 @@ bool ardop_tlm_parse_hello(const uint8_t *buf, size_t avail, uint16_t *bins,
 
 /* --- records -------------------------------------------------------------- */
 
+static void put_call(uint8_t **p, const char *call)
+{
+	size_t n = strlen(call);
+	if (n > ARDOP_TLM_CALL_LEN)
+		n = ARDOP_TLM_CALL_LEN;
+	memset(*p, 0, ARDOP_TLM_CALL_LEN);
+	memcpy(*p, call, n);
+	*p += ARDOP_TLM_CALL_LEN;
+}
+
 size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 {
 	uint8_t *p = out + ARDOP_TLM_HEADER_LEN;   /* header filled in last. */
@@ -170,6 +180,17 @@ size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 		put_u8(&p, t->frame_dir);
 		put_i16(&p, t->quality);
 		put_i16(&p, t->sn);
+		break;
+
+	case ARDOP_TLM_HEARD:
+		need = ARDOP_TLM_HEADER_LEN + 4u + 2u * ARDOP_TLM_CALL_LEN;
+		if (cap < need || t->from == NULL || t->to == NULL)
+			return 0;
+		put_u8(&p, t->frame_type);
+		put_u8(&p, t->session);
+		put_i16(&p, t->sn);
+		put_call(&p, t->from);
+		put_call(&p, t->to);
 		break;
 
 	default:
@@ -267,6 +288,20 @@ bool ardop_tlm_parse(const uint8_t *buf, size_t avail, ardop_tlm_decoded *out,
 		out->rec.frame_dir = b[9];
 		out->rec.quality = get_i16(b + 10);
 		out->rec.sn = get_i16(b + 12);
+		return true;
+
+	case ARDOP_TLM_HEARD:
+		if (payload != 4u + 2u * ARDOP_TLM_CALL_LEN)
+			return false;
+		out->rec.kind = ARDOP_TLM_HEARD;
+		out->rec.frame_type = b[0];
+		out->rec.session = b[1];
+		out->rec.sn = get_i16(b + 2);
+		memcpy(out->from, b + 4, ARDOP_TLM_CALL_LEN);
+		memcpy(out->to, b + 4 + ARDOP_TLM_CALL_LEN, ARDOP_TLM_CALL_LEN);
+		out->from[ARDOP_TLM_CALL_LEN] = out->to[ARDOP_TLM_CALL_LEN] = '\0';
+		out->rec.from = out->from;
+		out->rec.to = out->to;
 		return true;
 
 	default:

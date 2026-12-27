@@ -25,7 +25,9 @@ public:
 	bool currentGateway(Gateway *g) const;
 	void setHeadersFirst(bool on);
 	void setSession(Session s, bool canConnect, bool internet = false);
-	void setNote(const QString &text);
+	/** Empty where not known. @p talking when they are about a station in contact with this one. */
+	void setSignals(const QString &received, const QString &reported, bool talking);
+	void setNote(const QString &text, const QString &tip = {});
 
 signals:
 	void connectPressed();
@@ -35,7 +37,7 @@ signals:
 
 private:
 	Waterfall *m_waterfall;
-	QLabel *m_freq, *m_radio, *m_levelText, *m_note;
+	QLabel *m_freq, *m_radio, *m_levelText, *m_note, *m_received, *m_reported, *m_receivedName, *m_reportedName;
 	QWidget *m_bar;
 	QComboBox *m_gateway, *m_what;
 	QPushButton *m_connect, *m_find;

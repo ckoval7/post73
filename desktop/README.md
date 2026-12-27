@@ -197,6 +197,8 @@ replace with their own build.
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders that Pat does not list |
 | `formsdialog.*` | Winlink forms |
+| `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
+| `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |

@@ -1446,6 +1446,7 @@ void ardop_link_init(ardop_link *l)
 				    * human required to notice and disconnect
 				    * by hand, before this existed. Zero
 				    * disables it entirely (host IDLETIMEOUT). */
+	l->last_session_id = 0xFF;   /* none yet; no session uses 0xFF. */
 	l->last_data_to_host = -1;
 	l->last_acked_type = -1;
 	l->fec_frame_type = 0x40;  /* 4PSK.200.100.E, the FECMODE default. */

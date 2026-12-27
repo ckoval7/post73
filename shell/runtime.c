@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "codec/frame.h"
+#include "link/session.h"
 
 /**
  * @file runtime.c
@@ -190,6 +191,22 @@ static void perform(ardop_runtime *rt, const ardop_action *a)
 	}
 }
 
+/* Tell the demodulator whose frames are ours, as the original's globals did.
+ * Without it a station that is idle, or in a session, takes the frames of any
+ * other pair on the frequency for its own: it answered their DISC with an END. */
+static void sync_frametype_ctx(ardop_runtime *rt)
+{
+	const ardop_link *l = &rt->link;
+	ardop_frametype_decode_ctx *c = &rt->demod.ft_ctx;
+
+	c->rxo = l->mode != ARDOP_MODE_ARQ || l->state == ARDOP_LINK_FEC_SEND;
+	c->pending = l->state == ARDOP_LINK_ISS_CON_REQ
+		     || l->state == ARDOP_LINK_IRS_CON_ACK;
+	c->arq_connected = l->state != ARDOP_LINK_DISC && !c->pending;
+	c->session_id = l->state == ARDOP_LINK_DISC ? 0xFF : l->session_id;
+	c->last_arq_session_id = l->last_session_id;
+}
+
 /* Step the link with one input, perform every resulting action, then surface
  * any state change. */
 static void step_and_perform(ardop_runtime *rt, const ardop_link_input *in,
@@ -207,6 +224,7 @@ static void step_and_perform(ardop_runtime *rt, const ardop_link_input *in,
 		ardop_demod_memarq_reset(&rt->demod);
 	for (size_t i = 0; i < na; i++)
 		perform(rt, &acts[i]);
+	sync_frametype_ctx(rt);
 	emit_state_diffs(rt);
 }
 
@@ -297,7 +315,7 @@ bool ardop_runtime_init(ardop_runtime *rt, const int *rslens, int n_rs)
 			rt->valid_types[rt->valid_len++] = (uint8_t)b;
 	rt->demod.ft_ctx.valid_types = rt->valid_types;
 	rt->demod.ft_ctx.valid_len = rt->valid_len;
-	rt->demod.ft_ctx.rxo = true;   /* session-independent frame-type decode. */
+	sync_frametype_ctx(rt);
 
 	ardop_busy_window(rt->busy_window);
 	ardop_busy_clear(&rt->busy, 0);
@@ -529,10 +547,43 @@ static void emit_constellation(ardop_runtime *rt, uint8_t frame_type)
 				      .point_mag = rt->tlm_pmag});
 }
 
+/* Report who is on the frequency: the callsigns in a call, a ping or an ID, or
+ * only the session of a frame inside one. A display matches the two up. */
+static void emit_heard(ardop_runtime *rt, const ardop_event *ev, uint8_t session)
+{
+	if (rt->tlm_fn == NULL)
+		return;
+
+	ardop_stationid from = {0}, to = {0};
+	const uint8_t t = ev->frame_type;
+	if (session == 0xFF) {
+		const bool call = t >= ARDOP_FT_CON_REQ_MIN && t <= ARDOP_FT_CON_REQ_MAX;
+		if (!call && t != ARDOP_FT_PING && t != ARDOP_FT_ID)
+			return;
+		if (ev->data_len < 2 * (int)ARDOP_PACKED6_SIZE
+		    || ardop_stationid_from_bytes(ev->data, &from) != ARDOP_STATIONID_OK)
+			return;
+		/* An ID carries a grid square where the others name a station. */
+		if (t != ARDOP_FT_ID
+		    && ardop_stationid_from_bytes(ev->data + ARDOP_PACKED6_SIZE, &to)
+			       != ARDOP_STATIONID_OK)
+			return;
+		if (call)
+			session = ardop_session_id(from.str, to.str);
+	}
+	rt->tlm_fn(rt->tlm_ctx, &(ardop_telemetry){.kind = ARDOP_TLM_HEARD,
+						   .frame_type = t,
+						   .session = session,
+						   .sn = rt->last_sn,
+						   .from = from.str,
+						   .to = to.str});
+}
+
 void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 		      uint64_t now_samples)
 {
 	rt->now = now_samples;
+	sync_frametype_ctx(rt);   /* The host may have changed the mode. */
 	feed_busy(rt, samples, n, now_samples);
 	feed_spectrum(rt, samples, n);
 	ardop_event events[MAX_EVENTS];
@@ -566,7 +617,14 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 			continue;   /* not a link input. */
 		}
 
+		if (ev->kind == ARDOP_EV_OVERHEARD) {
+			emit_heard(rt, ev, ev->session_id);
+			continue;   /* Not ours: the link must not see it. */
+		}
+
 		if (ev->kind == ARDOP_EV_FRAME_DECODED) {
+			if (rt->link.state == ARDOP_LINK_DISC)
+				emit_heard(rt, ev, 0xFF);
 			/* Latch quality before emitting, so the status mirror
 			 * emit() sends carries this frame's figures. */
 			rt->last_quality = (int16_t)ev->quality;

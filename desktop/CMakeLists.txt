@@ -33,6 +33,8 @@ add_executable(post73
     formsdialog.cpp
     gateways.cpp
     gatewaydialog.cpp
+    heard.cpp
+    livelog.cpp
     logdialog.cpp
     mailfolders.cpp
     mailmodel.cpp
@@ -44,6 +46,7 @@ add_executable(post73
     requestdialog.cpp
     settings.cpp
     settingsdialog.cpp
+    signalreport.cpp
     station.cpp
     waterfall.cpp
     websocket.cpp
@@ -52,6 +55,8 @@ add_executable(post73
     ${ARDOP_ROOT}/gui/telemetryclient.cpp
     ${ARDOP_ROOT}/gui/panelsource.h
     ${ARDOP_ROOT}/shell/telemetry.c
+    ${ARDOP_ROOT}/core/codec/frame.c
+    ${ARDOP_ROOT}/core/link/quality.c
     # Finds serial ports, for Settings.
     ${ARDOP_ROOT}/shell/serialports.c
 )
@@ -80,8 +85,10 @@ option(BUILD_TESTING "Build desktop/test" OFF)
 if(BUILD_TESTING)
     enable_testing()
     add_executable(mailtest test/mailtest.cpp
-        addressbook.cpp mailfolders.cpp patclient.cpp requestdialog.cpp settings.cpp websocket.cpp)
-    target_include_directories(mailtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        addressbook.cpp heard.cpp mailfolders.cpp patclient.cpp requestdialog.cpp settings.cpp signalreport.cpp websocket.cpp
+        ${ARDOP_ROOT}/core/link/quality.c)
+    target_include_directories(mailtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)
     target_link_libraries(mailtest PRIVATE Qt6::Widgets Qt6::Network)
     add_test(NAME mailtest COMMAND mailtest)
 endif()

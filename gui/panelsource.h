@@ -52,6 +52,9 @@ signals:
 	void constellation(const ConstellationFrame &frame);
 	void audioLevel(float rms, float peak);
 	void status(const LinkStatus &st);
+	/* Not of the five: only a telemetry stream has these so far. */
+	void frame(const FrameRecord &f);
+	void heard(const HeardFrame &f);
 	void connectionChanged(bool up, const QString &detail);
 };
 

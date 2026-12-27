@@ -205,6 +205,28 @@ static void test_tlm_frame_roundtrip(void **state)
 	assert_true(out.rec.frame_at == 0);
 }
 
+/* Callsigns arrive whole, and an empty one as empty. */
+static void test_tlm_heard_roundtrip(void **state)
+{
+	(void)state;
+	uint8_t buf[ARDOP_TLM_MAX_RECORD];
+	ardop_tlm_decoded out;
+	size_t consumed;
+
+	ardop_telemetry t = {.kind = ARDOP_TLM_HEARD, .frame_type = 0x32,
+			     .session = 0x2a, .sn = -9,
+			     .from = "N0CALLX-15", .to = ""};
+	size_t n = ardop_tlm_encode(&t, buf, sizeof(buf));
+	assert_true(n > 0);
+	assert_true(ardop_tlm_parse(buf, n, &out, &consumed));
+	assert_int_equal(consumed, n);
+	assert_int_equal(out.rec.frame_type, 0x32);
+	assert_int_equal(out.rec.session, 0x2a);
+	assert_int_equal(out.rec.sn, -9);
+	assert_string_equal(out.rec.from, "N0CALLX-15");
+	assert_string_equal(out.rec.to, "");
+}
+
 /* A stream of back-to-back records parses one at a time, and an unknown kind
  * reports its length so a reader can skip it -- the property that lets a newer
  * daemon add records without breaking an older display. */
@@ -287,6 +309,7 @@ int main(void)
 		cmocka_unit_test(test_tlm_constellation_roundtrip),
 		cmocka_unit_test(test_tlm_audio_and_status_roundtrip),
 		cmocka_unit_test(test_tlm_frame_roundtrip),
+		cmocka_unit_test(test_tlm_heard_roundtrip),
 		cmocka_unit_test(test_tlm_stream_and_forward_compat),
 		cmocka_unit_test(test_tlm_encode_refuses_short_buffer),
 	};

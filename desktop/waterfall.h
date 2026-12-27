@@ -12,7 +12,7 @@ public:
 	void setGeometryOf(int bins, int firstBin, float binHz);
 	void addRow(const SpectrumRow &row);
 	void setMessage(const QString &text);   /**< Shown until audio arrives. */
-	QSize sizeHint() const override { return {380, 114}; }
+	QSize sizeHint() const override { return {380, 138}; }
 
 protected:
 	void paintEvent(QPaintEvent *) override;

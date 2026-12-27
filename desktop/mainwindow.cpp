@@ -47,6 +47,11 @@
 #include "requestdialog.h"
 #include "settingsdialog.h"
 
+extern "C" {
+#include "codec/frame.h"
+#include "link/quality.h"
+}
+
 namespace {
 constexpr int CountRole = Qt::UserRole + 1;
 
@@ -230,7 +235,8 @@ void MainWindow::buildMenus()
 	add(tools, tr("Send &position report\u2026"), [this] { sendPosition(); });
 	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { messageLog(); });
 	tools->addSeparator();
-	add(tools, tr("Open the &log folder"),
+	add(tools, tr("&Live log"), [this] { showLog(); }, QKeySequence("Ctrl+L"));
+	add(tools, tr("Open the lo&g folder"),
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
@@ -416,6 +422,24 @@ void MainWindow::buildCentre()
 	auto *all = new QVBoxLayout(centre);
 	all->setContentsMargins(0, 0, 0, 0);
 	all->setSpacing(0);
+	m_strip = new QWidget;
+	m_strip->setObjectName("strip");
+	m_strip->setAttribute(Qt::WA_StyledBackground);
+	m_stripText = new QLabel;
+	m_stripText->setTextFormat(Qt::PlainText);
+	m_stripText->setWordWrap(true);
+	m_stripClose = new QToolButton;
+	m_stripClose->setText(QStringLiteral("\u2715"));
+	m_stripClose->setToolTip(tr("Close"));
+	m_stripClose->setAccessibleName(tr("Close"));
+	connect(m_stripClose, &QToolButton::clicked, m_strip, &QWidget::hide);
+	auto *strip = new QHBoxLayout(m_strip);
+	strip->setContentsMargins(16, 4, 8, 4);
+	strip->addWidget(m_stripText, 1);
+	strip->addWidget(m_stripClose);
+	m_strip->setMinimumHeight(40);
+	m_strip->hide();
+	all->addWidget(m_strip);
 	all->addLayout(mail, 1);
 	all->addWidget(m_panel);
 	setCentralWidget(centre);
@@ -479,6 +503,7 @@ void MainWindow::connectStation()
 		m_pat->answerPrompt(m_promptId, "abort");
 	});
 
+	connect(m_station, &Station::logged, &m_live, &LiveLog::add);
 	connect(m_station, &Station::started, this, [this] {
 		m_pat->start(m_station->patPort());
 		if (m_station->telemetryPort())
@@ -496,6 +521,13 @@ void MainWindow::connectStation()
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
 	connect(m_station, &Station::frequency, this, [this](quint64 hz) {
+		if (hz != m_hz) {
+			m_heard.clear();
+			m_signal.clear();
+			m_station->note(hz ? QStringLiteral("The radio is on %1 MHz").arg(frequencyText(hz))
+					   : QStringLiteral("The frequency is not known"));
+			updateSignals();
+		}
 		m_hz = hz;
 		m_panel->setFrequency(hz);
 	});
@@ -516,10 +548,26 @@ void MainWindow::connectStation()
 	connect(m_telemetry, &PanelSource::audioLevel, this,
 		[this](float rms, float peak) { m_panel->setLevel(rms, peak); });
 	connect(m_telemetry, &PanelSource::status, this, &MainWindow::onLink);
+	connect(m_telemetry, &PanelSource::heard, this, [this](const HeardFrame &f) {
+		const QDateTime now = QDateTime::currentDateTime();
+		m_heard.add(f, now);
+		if (f.from.isEmpty())              /* Others have a frame of their own. */
+			m_signal.add(f, now);
+		updateSession();
+	});
+	connect(m_telemetry, &PanelSource::frame, this, &MainWindow::onFrame);
+	m_heardTimer.setInterval(5000);
+	connect(&m_heardTimer, &QTimer::timeout, this, [this] {
+		if (!m_heard.isEmpty() && m_session == RadioPanel::Session::None)
+			updateSession();
+		else
+			updateSignals();
+	});
+	m_heardTimer.start();
 
 	connect(m_pat, &PatClient::readyChanged, this, [this](bool ready) {
 		if (std::exchange(m_patUp, ready) != ready)
-			m_station->note(ready ? "Pat is ready" : "Pat is restarting");
+			m_station->note(ready ? "Pat is ready" : "Pat is not ready");
 		if (ready) {
 			refresh();
 		} else {
@@ -562,6 +610,9 @@ void MainWindow::connectStation()
 		if (m_session == RadioPanel::Session::None || l.contains(" QSX "))
 			return;
 		m_lastLog = l;
+		static const QRegularExpression title("(Transmitting|Receiving) \\[(.*)\\] \\[offset \\d+\\]$");
+		if (const auto m = title.match(l); m.hasMatch())
+			(m.captured(1) == QLatin1String("Receiving") ? m_receivedTitle : m_sentTitle) = m.captured(2);
 		/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
 		 * the first star, and then leaves the reason out of its own error. */
 		static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
@@ -662,6 +713,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
 	QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
 	geometry.setValue("geometry", saveGeometry());
 	hide();
+	m_live.close();
 	m_pat->stop();
 	m_station->stop();
 	e->accept();
@@ -1433,7 +1485,8 @@ bool MainWindow::canConnect() const { return m_modemUp && m_pat->ready(); }
 void MainWindow::setModem(bool up, const QString &why)
 {
 	m_modemUp = up;
-	m_modemWhy = why;
+	if (std::exchange(m_modemWhy, why) != why && !why.isEmpty())
+		m_station->note(why);
 	m_dot->setPixmap([up] {
 		QPixmap p(26, 18);
 		p.fill(Qt::transparent);
@@ -1459,6 +1512,94 @@ void MainWindow::setModem(bool up, const QString &why)
 void MainWindow::onLink(const LinkStatus &s)
 {
 	m_stChannel->setText(s.ptt ? tr("Transmitting") : s.busy ? tr("Channel busy") : tr("Channel clear"));
+}
+
+/* Named as in the protocol, which is what anyone reading this along with another
+ * program's log needs. */
+void MainWindow::onFrame(const FrameRecord &f)
+{
+	if (m_session == RadioPanel::Session::None && f.frameType >= ARDOP_FT_CON_REQ_MIN
+	    && f.frameType <= ARDOP_FT_CON_REQ_MAX)
+		m_signal.clear();          /* A new contact begins. */
+	m_signal.add(f, QDateTime::currentDateTime());
+	updateSignals();
+
+	const ardop_frame_spec *spec = ardop_frame_spec_for(f.frameType);
+	QString line = QString::fromLatin1(spec ? spec->name : "?");
+	if (f.frameType <= ARDOP_FRAME_DATA_NAK_MAX || f.frameType >= ARDOP_FRAME_DATA_ACK_MIN)
+		line += QStringLiteral(", reporting quality %1").arg(ardop_quality_from_type(f.frameType));
+	if (f.direction == FrameRecord::Sent)
+		line = "Sent " + line;
+	else
+		line = QStringLiteral("%1 %2, S/N %3 dB")
+			       .arg(f.direction == FrameRecord::Received ? "Received" : "Could not read", line).arg(f.sn);
+	if (f.direction == FrameRecord::Received && f.quality > 0)      /* The shortest ones have none. */
+		line += QStringLiteral(", quality %1").arg(f.quality);
+	m_station->log(QStringLiteral("Modem"), line);
+}
+
+void MainWindow::updateSignals()
+{
+	using S = RadioPanel::Session;
+	const bool talking = !m_internet && (m_session == S::Connected || (m_session == S::Ending && m_answered));
+	if (!talking && m_signal.old(QDateTime::currentDateTime()))
+		m_panel->setSignals({}, {}, false);
+	else
+		m_panel->setSignals(m_signal.received(), m_signal.reported(), talking || !m_signal.reported().isEmpty());
+}
+
+void MainWindow::showResult(const QString &text, bool done)
+{
+	m_stripText->setText(text);
+	m_stripClose->setVisible(done);
+	if (m_strip->property("done").toBool() != done) {
+		m_strip->setProperty("done", done);
+		m_strip->style()->polish(m_strip);
+	}
+	m_strip->setVisible(!text.isEmpty());
+}
+
+void MainWindow::beginSession()
+{
+	m_progress.clear();
+	m_lastLog.clear();
+	m_farEnd.clear();
+	m_sentTitle.clear();
+	m_receivedTitle.clear();
+	m_eventsAt = QFileInfo(Files::path("pat-events.json")).size();
+	showResult({}, false);
+}
+
+/* What went each way in the session that just ended, by Pat's own record: one JSON
+ * object a line, written before it says that the session is over. */
+QString MainWindow::mailMoved() const
+{
+	qsizetype sent = 0, received = 0;
+	QFile f(Files::path("pat-events.json"));
+	if (f.open(QIODevice::ReadOnly) && f.seek(m_eventsAt <= f.size() ? m_eventsAt : 0))
+		while (!f.atEnd()) {
+			const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
+			if (o["what"].toString() != QLatin1String("exchange"))
+				continue;
+			sent += o["sent"].toArray().size();
+			received += o["received"].toArray().size();
+		}
+	const QString out = sent == 0 ? QString()
+		: sent > 1 ? tr("%1 messages were sent.").arg(sent)
+		: m_sentTitle.isEmpty() ? tr("1 message was sent.") : tr("\u201c%1\u201d was sent.").arg(m_sentTitle);
+	const QString in = received == 0 ? tr("No new messages.")
+		: received > 1 ? tr("%1 new messages arrived.").arg(received)
+		: m_receivedTitle.isEmpty() ? tr("1 new message arrived.")
+					    : tr("\u201c%1\u201d arrived.").arg(m_receivedTitle);
+	return out.isEmpty() ? in : out + ' ' + in;
+}
+
+void MainWindow::showLog()
+{
+	m_live.show();
+	m_live.setWindowState(m_live.windowState() & ~Qt::WindowMinimized);
+	m_live.raise();
+	m_live.activateWindow();
 }
 
 void MainWindow::updateSession()
@@ -1511,7 +1652,7 @@ void MainWindow::updateSession()
 	case S::Connected:
 		session = m_internet ? tr("Connected to Winlink over the internet")
 			  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
-		note = m_progress.isEmpty() ? session : m_progress;
+		note = !m_progress.isEmpty() ? m_progress : m_internet ? tr("Connected to Winlink. Checking for mail\u2026") : session;
 		break;
 	case S::Ending:
 		session = m_answered || m_internet ? tr("Ending the session") : tr("Stopping the call");
@@ -1519,7 +1660,22 @@ void MainWindow::updateSession()
 		break;
 	}
 	m_stSession->setText(session);
-	m_panel->setNote(note);
+	QString tip;
+	if (idle && !m_heard.isEmpty()) {
+		const QDateTime now = QDateTime::currentDateTime();
+		const QString heard = m_heard.text(now, m_settings.callsign);
+		if (!heard.isEmpty())
+			note += (note.isEmpty() ? "" : "\n") + heard;
+		if (std::exchange(m_lastHeard, heard) != heard && !heard.isEmpty())
+			m_station->note(heard);
+		tip = m_heard.history(now);
+	}
+	m_panel->setNote(note, tip);
+	if (m_internet && !idle)
+		showResult(note, false);
+	updateSignals();
+	if (std::exchange(m_lastState, session) != session)
+		m_station->note(session);
 	const QDateTime last = m_log.lastConnected();
 	m_stLast->setText(last.isValid()
 		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
@@ -1574,6 +1730,7 @@ void MainWindow::connectNow()
 	m_log.use(m_gateway);
 	m_panel->setGateways(m_log, m_settings.modemKey());
 	m_session = RadioPanel::Session::Calling;
+	m_signal.clear();
 	m_answered = m_stopped = m_internet = false;
 	/* A station typed in by hand was called for itself, not for its mail. */
 	m_trying = m_settings.tryNext && m_gateway.km >= 0;
@@ -1593,11 +1750,10 @@ void MainWindow::connectInternet()
 	m_gateway = Gateway();
 	m_gateway.call = tr("Winlink");
 	m_session = RadioPanel::Session::Calling;
+	m_signal.clear();
 	m_internet = true;
 	m_answered = m_stopped = m_trying = m_busySkip = false;
-	m_progress.clear();
-	m_lastLog.clear();
-	m_farEnd.clear();
+	beginSession();
 	updateSession();
 	const quint64 run = ++m_run;
 	/* The password here is the same for everyone. The account's own is asked
@@ -1611,9 +1767,7 @@ void MainWindow::connectInternet()
 
 void MainWindow::call()
 {
-	m_progress.clear();
-	m_lastLog.clear();
-	m_farEnd.clear();
+	beginSession();
 	m_busySkip = false;
 	m_called++;
 	updateSession();
@@ -1794,9 +1948,7 @@ void MainWindow::onCall(const QString &from)
 	m_stopped = m_internet = false;
 	m_received = 0;
 	m_calledAt = QTime::currentTime().toString("HH:mm");
-	m_progress.clear();
-	m_lastLog.clear();
-	m_farEnd.clear();
+	beginSession();
 	m_lastCall.clear();
 	m_log.connectedNow();
 	m_session = RadioPanel::Session::Connected;
@@ -1816,6 +1968,7 @@ void MainWindow::callOver()
 		     + ' ' + mail + (cut ? ' ' + tr("The link was lost before the end.") : QString());
 	m_incoming = false;
 	m_station->sessionEnded();       /* Before it is tuned back. */
+	m_heard.clear();                 /* The call was heard too, and is in the line above. */
 	endTrying();
 	afterSession();
 }
@@ -1852,8 +2005,10 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	const bool triedAll = m_trying && !answered && (noAnswer || m_busySkip) && canConnect();
 	if (answered && !m_internet)
 		m_station->sessionEnded();       /* Before it is tuned back. */
+	const QString with = m_internet ? tr("Internet mail") : m_gateway.call;
 	endTrying();
 	afterSession();
+	showResult({}, false);
 	/* The modem itself may be gone. After a session, leave it alone until it has
 	 * sent its closing station ID. */
 	if (!ok && !stopped && !noAnswer && !m_internet)
@@ -1861,6 +2016,11 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 			if (m_session == RadioPanel::Session::None)
 				m_station->recheckModem();
 		});
+	if (ok) {
+		const QString result = tr("%1, %2: %3").arg(with, QTime::currentTime().toString("HH:mm"), mailMoved());
+		showResult(result, true);
+		m_station->note(result);
+	}
 	if (ok || stopped)
 		return;
 
@@ -1896,6 +2056,7 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 		b->setText(tr("The call to %1 could not start.").arg(m_gateway.call));
 		b->setInformativeText(reason);
 	}
+	m_station->note(b->text() + ' ' + reason);
 	b->open();
 }
 

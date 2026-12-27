@@ -19,6 +19,7 @@ everything else it needs are included, and there is no .NET to install.
 - **Winlink forms** such as ICS-213, weather (GRIB) and bulletin requests, position reports and an ICS-309 log
 - **Mail over the internet** when you have it, with no radio needed
 - **Answers calls** from other stations, if you turn that on
+- **Shows what is going on:** who is on the frequency, signal reports, and a live log of the modem and the app
 
 Not there yet: tactical addresses, several callsigns, receipts, packet and PACTOR,
 radio-only mail, scheduled connections, and spelling.
