@@ -65,6 +65,9 @@
 /** @brief Largest whole record, header included. */
 #define ARDOP_TLM_MAX_RECORD (ARDOP_TLM_HEADER_LEN + ARDOP_TLM_MAX_PAYLOAD)
 
+/** @brief Bytes for one callsign in a HEARD record, NUL-padded. */
+#define ARDOP_TLM_CALL_LEN 12
+
 /** @brief What a telemetry record carries. */
 typedef enum {
 	ARDOP_TLM_SPECTRUM = 1,      /**< One waterfall row. */
@@ -72,6 +75,7 @@ typedef enum {
 	ARDOP_TLM_AUDIO = 3,         /**< Capture level, RMS and peak. */
 	ARDOP_TLM_STATUS = 4,        /**< Discrete state mirror (see above). */
 	ARDOP_TLM_FRAME = 5,         /**< One frame sent or received. */
+	ARDOP_TLM_HEARD = 6,         /**< Another station, heard while idle. */
 } ardop_tlm_kind;
 
 /**
@@ -145,6 +149,13 @@ typedef struct {
 	int16_t quality;        /**< Last frame's decode quality, 0..100. */
 	int16_t bandwidth;      /**< Negotiated session width, Hz. */
 	uint32_t buffer_len;    /**< Bytes queued to send. */
+
+	/* HEARD. Also uses frame_type and sn. Who is on the frequency, never what
+	 * they send. Calls and pings name both stations, an ID one, and frames
+	 * inside a session neither: those have only the session. */
+	uint8_t session;        /**< Session id; 0xFF outside a session. */
+	const char *from;       /**< Sender, or "". */
+	const char *to;         /**< Station called, or "". */
 } ardop_telemetry;
 
 /** @brief Which way a ::ARDOP_TLM_FRAME went, and whether it arrived. */
@@ -193,6 +204,8 @@ typedef struct {
 	float mag[ARDOP_BUSY_MAG_BINS];
 	int16_t phase_mrad[ARDOP_TLM_MAX_POINTS];
 	int16_t point_mag[ARDOP_TLM_MAX_POINTS];
+	char from[ARDOP_TLM_CALL_LEN + 1];
+	char to[ARDOP_TLM_CALL_LEN + 1];
 } ardop_tlm_decoded;
 
 /**

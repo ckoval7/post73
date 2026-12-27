@@ -26,6 +26,7 @@ typedef int net_socklen;
 #  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
+#  include <netinet/tcp.h>
 #  include <sys/select.h>
 #  include <sys/socket.h>
 #  include <unistd.h>
@@ -118,7 +119,7 @@ const char *ardop_net_last_error(void)
 #endif
 }
 
-ardop_socket ardop_net_listen(uint16_t port)
+static ardop_socket listen_on(uint32_t addr_host_order, uint16_t port)
 {
 	if (!net_startup())
 		return ARDOP_SOCKET_INVALID;
@@ -144,7 +145,7 @@ ardop_socket ardop_net_listen(uint16_t port)
 	struct sockaddr_in addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
-	addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr.sin_addr.s_addr = htonl(addr_host_order);
 	addr.sin_port = htons(port);
 
 	if (bind(fd, (const struct sockaddr *)&addr,
@@ -163,6 +164,16 @@ ardop_socket ardop_net_listen(uint16_t port)
 		return ARDOP_SOCKET_INVALID;
 	}
 	return fd;
+}
+
+ardop_socket ardop_net_listen(uint16_t port)
+{
+	return listen_on(INADDR_ANY, port);
+}
+
+ardop_socket ardop_net_listen_local(uint16_t port)
+{
+	return listen_on(INADDR_LOOPBACK, port);
 }
 
 ardop_socket ardop_net_accept(ardop_socket listener, char *peer, size_t peer_cap)
@@ -240,7 +251,15 @@ ardop_socket ardop_net_connect(const char *host, uint16_t port)
 		fprintf(stderr, "net: connect %s:%u: %s\n", host,
 			(unsigned)port, ardop_net_last_error());
 		net_cleanup();
+		return fd;
 	}
+
+	/* Without this a small write waits for the previous one to be
+	 * acknowledged, which the far end may put off for 40 ms (Linux) or
+	 * 200 ms (Windows): far too long for keying or for audio packets. */
+	int one = 1;
+	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const void *)&one,
+			 (net_socklen)sizeof(one));
 	return fd;
 }
 

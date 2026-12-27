@@ -87,7 +87,7 @@ endif
 # The miniaudio backend and everything it needs. ptt.o is here rather than in
 # SHELL_OBJS because it talks to serial ports and rigctld -- it is device code.
 MA_OBJS = shell/backend_ma.o shell/ma_impl.o shell/audio_devices.o \
-	shell/ptt.o shell/ptt_cat.o shell/ptt_cm108.o shell/usbtopo.o \
+	shell/ptt.o shell/ptt_cat.o shell/flrig.o shell/ptt_cm108.o shell/usbtopo.o \
 	shell/serialports.o \
 	shell/radios.o
 
@@ -225,7 +225,8 @@ core: $(CORE_OBJS) $(SHELL_OBJS)
 
 # --- ardopb : the modem ----------------------------------------------------
 ARDOPB_OBJS = shell/main.o shell/backend_null.o \
-	shell/telemetry_tcp.o \
+	shell/backend_tci.o shell/tci_proto.o shell/rigctl_tcp.o \
+	shell/rig_only.o shell/telemetry_tcp.o \
 	shell/host_tcp.o \
 	$(AUDIO_BACKEND_OBJS)
 
@@ -428,7 +429,9 @@ CORE_TESTS = \
 	test/core/test_devices$(EXE) \
 	test/core/test_ptt$(EXE) \
 	test/core/test_usbtopo$(EXE) \
+	test/core/test_memarq$(EXE) \
 	test/core/test_backend_ma$(EXE) \
+	test/core/test_tci$(EXE) \
 	test/core/test_asp_wire$(EXE) \
 	test/core/test_fecchat$(EXE) \
 	test/core/test_asp$(EXE)
@@ -496,6 +499,24 @@ test/core/test_usbtopo$(EXE): test/core/test_usbtopo.c $(CORE_OBJS) \
 		test/core/setup.o \
 		-lcmocka $(AUDIO_LDLIBS) $(PTT_LDLIBS) $(PLATFORM_LDLIBS) -lm -o $@
 
+# The TCI wire format and the rigctld answers, with no backend behind them.
+test/core/test_tci$(EXE): test/core/test_tci.c shell/tci_proto.o \
+		shell/rigctl_tcp.o shell/net.o test/core/setup.o
+	$(CC) $(CORE_CPPFLAGS) -I. -Itest/core $(CFLAGS) \
+		$< shell/tci_proto.o shell/rigctl_tcp.o shell/net.o \
+		test/core/setup.o \
+		-lcmocka $(PLATFORM_LDLIBS) -lm -o $@
+
+# Two ardopb processes, each on its own mock Thetis, holding a real ARQ session.
+# Needs python3 and about a minute. Not part of test-core: it runs in real time.
+.PHONY: test-cat
+test-cat: ardopb$(EXE)
+	python3 test/cat/run.py ./ardopb$(EXE)
+
+.PHONY: test-tci
+test-tci: ardopb$(EXE)
+	python3 test/tci/run.py ./ardopb$(EXE)
+
 # test_ptt needs the keying objects, which live in MA_OBJS.
 test/core/test_ptt$(EXE): test/core/test_ptt.c $(CORE_OBJS) $(TEMPLATES) \
 		$(SHELL_OBJS) $(MA_OBJS) test/core/setup.o
@@ -559,6 +580,17 @@ test/core/test_backend_ma$(EXE): test/core/test_backend_ma.c $(CORE_OBJS) \
 		test/core/setup.o \
 		-lcmocka $(AUDIO_LDLIBS) $(PTT_LDLIBS) $(PLATFORM_LDLIBS) -lm -o $@
 
+# --- measurement (not part of the test sweep) ------------------------------
+#
+# memarq_bench drives the Memory-ARQ measurements in analysis/18. It is slow and
+# reports numbers rather than pass/fail, so it is built on request, not by
+# `make` or `make test-core`.
+.PHONY: memarq-bench
+memarq-bench: tools/memarq_bench$(EXE)
+tools/memarq_bench$(EXE): tools/memarq_bench.c $(CORE_OBJS) $(TEMPLATES)
+	$(CC) $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) \
+		$< $(CORE_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) -lm -o $@
+
 # --- golden-corpus conformance (see test/golden/README.md) -----------------
 #
 # The frozen corpus of ardopcf-generated TX audio and recordings is the
@@ -621,4 +653,5 @@ clean:
 		test/core/stress_ring$(EXE) test/core/stress_spine$(EXE) \
 		test/golden/core_decode_wav$(EXE) test/golden/shell_decode_wav$(EXE) \
 		test/golden/shell_tx_wav$(EXE) test/golden/resample_decode_wav$(EXE) \
-		test/golden/*.d
+		test/golden/*.d \
+		tools/memarq_bench$(EXE) tools/*.d

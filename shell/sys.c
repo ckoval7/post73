@@ -247,8 +247,13 @@ static volatile sig_atomic_t stop_flag;
 #ifdef _WIN32
 static BOOL WINAPI console_ctrl(DWORD type)
 {
-	(void)type;
 	stop_flag = 1;
+	/* When the window is closed or the user logs off, Windows ends the
+	 * process as soon as this returns, which could leave a radio keyed over
+	 * TCI or CAT. Hold on while main() unkeys and exits; Windows allows
+	 * about five seconds. */
+	if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT)
+		Sleep(4500);
 	return TRUE;
 }
 #else
@@ -278,6 +283,49 @@ void ardop_install_signal_handlers(void)
 bool ardop_stop_requested(void)
 {
 	return stop_flag != 0;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI watch_stdin(LPVOID arg)
+{
+	(void)arg;
+	HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+	char buf[64];
+	DWORD n;
+	while (ReadFile(in, buf, sizeof buf, &n, NULL) && n > 0)
+		;
+	stop_flag = 1;
+	return 0;
+}
+#else
+static void *watch_stdin(void *arg)
+{
+	(void)arg;
+	char buf[64];
+	ssize_t n;
+	do
+		n = read(STDIN_FILENO, buf, sizeof buf);
+	while (n > 0 || (n < 0 && errno == EINTR));
+	stop_flag = 1;
+	return NULL;
+}
+#endif
+
+bool ardop_stop_when_stdin_closes(void)
+{
+#ifdef _WIN32
+	HANDLE h = CreateThread(NULL, 0, watch_stdin, NULL, 0, NULL);
+	if (!h)
+		return false;
+	CloseHandle(h);
+	return true;
+#else
+	pthread_t t;
+	if (pthread_create(&t, NULL, watch_stdin, NULL) != 0)
+		return false;
+	pthread_detach(t);
+	return true;
+#endif
 }
 
 /* --- the timed binary semaphore -------------------------------------------- */

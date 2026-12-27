@@ -75,6 +75,8 @@ static void test_host_config_queries_and_sets(void **state)
 	assert_string_equal(cmd("LISTEN MAYBE"),
 			    "FAULT Syntax Err: LISTEN MAYBE");
 	assert_string_equal(cmd("AUTOBREAK TRUE"), "AUTOBREAK now TRUE");
+	assert_string_equal(cmd("FASTSTART"), "FASTSTART TRUE");
+	assert_string_equal(cmd("FASTSTART FALSE"), "FASTSTART now FALSE");
 	assert_true(g_rt.link.auto_break);
 
 	/* PROTOCOLMODE. */
@@ -200,6 +202,20 @@ static void test_host_arqcall_connects(void **state)
 	assert_string_equal(cmd("ARQCALL n0bbb 3"), "ARQCALL n0bbb 3");
 	assert_true(ardop_runtime_tx_active(&g_rt));
 	assert_int_equal(g_rt.link.state, ARDOP_LINK_ISS_CON_REQ);
+
+	/* A number of attempts that is not one -> FAULT, no connect. */
+	reset();
+	assert_string_equal(cmd("MYCALL N0AAA"), "MYCALL now N0AAA");
+	assert_string_equal(cmd("ARQCALL N0BBB 0"), "FAULT Syntax Err: ARQCALL "
+			    "N0BBB 0: NATTEMPTS not valid");
+	assert_int_equal(g_rt.link.state, ARDOP_LINK_DISC);
+
+	/* The transmit level. */
+	assert_string_equal(cmd("DRIVELEVEL"), "DRIVELEVEL 100");
+	assert_string_equal(cmd("DRIVELEVEL 40"), "DRIVELEVEL now 40");
+	assert_string_equal(cmd("DRIVELEVEL"), "DRIVELEVEL 40");
+	assert_string_equal(cmd("DRIVELEVEL 101"),
+			    "FAULT Syntax Err: DRIVELEVEL 101");
 
 	/* Bad target -> FAULT, no connect. */
 	reset();

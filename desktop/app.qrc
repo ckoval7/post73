@@ -1,0 +1,21 @@
+<RCC>
+<qresource prefix="/">
+  <file>icons/app.svg</file>
+  <file>icons/new.svg</file>
+  <file>icons/reply.svg</file>
+  <file>icons/forward.svg</file>
+  <file>icons/delete.svg</file>
+  <file>icons/contacts.svg</file>
+  <file>icons/internet.svg</file>
+  <file>icons/inbox.svg</file>
+  <file>icons/outbox.svg</file>
+  <file>icons/sent.svg</file>
+  <file>icons/down.svg</file>
+  <file>icons/drafts.svg</file>
+  <file>icons/archive.svg</file>
+  <file>icons/attach.svg</file>
+  <file>icons/folder.svg</file>
+  <file>icons/form.svg</file>
+  <file>style.qss</file>
+</qresource>
+</RCC>

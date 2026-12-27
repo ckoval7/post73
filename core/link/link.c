@@ -34,6 +34,13 @@
 /** Resend a ConReq this often while awaiting a ConAck (ARQ.c 2000 ms). */
 #define CONREQ_REPEAT_MS 2000
 
+/** Longest wait for our turn before a DISC goes anyway: past the longest frame
+ *  plus the sender's repeat interval. */
+#define DISC_TURN_TIMEOUT_MS 10000
+
+/** Tries at an unanswered call when the host names no number (ARQConReqRepeats). */
+#define CONREQ_ATTEMPTS 5
+
 /** A ConReq frame: 2 header + mycall(6) + target(6) + RS(4). */
 #define CONREQ_LEN 18
 #define CONREQ_RS_LEN 4
@@ -127,7 +134,9 @@ static void arm_repeat(ardop_link *l, uint8_t frame_type, size_t len,
 }
 
 /* Tear the machine back down to a clean disconnected state, keeping the session
- * id available (a late DISC can still be answered). */
+ * id available (a late DISC can still be answered). Data still queued was meant
+ * for this station and must not go to the next one, so it is dropped, as
+ * SetARDOPProtocolState(DISC) does. */
 static void reset_to_disc(ardop_link *l)
 {
 	l->last_session_id = l->session_id;
@@ -138,6 +147,10 @@ static void reset_to_disc(ardop_link *l)
 	l->pending_deadline = 0;
 	l->stall_deadline = 0;
 	l->idle_deadline = 0;
+	l->disc_pending = false;
+	l->disc_deadline = 0;
+	l->disc_repeat_count = 0;
+	l->tx_len = 0;
 }
 
 /* (Re)arm the silence deadline: rule 1.7. Called once a connection completes
@@ -159,6 +172,30 @@ static void arm_idle(ardop_link *l, uint64_t now)
 	if (l->idle_timeout <= 0)
 		return;
 	l->idle_deadline = now + ARDOP_MS_TO_SAMPLES((uint64_t)l->idle_timeout * 1000u);
+}
+
+/*
+ * Forget which data frames were delivered and ACKed, on becoming the IRS. The
+ * even/odd frame types start over with each new sender, so a type remembered
+ * from an earlier session or turn would make a new frame look like a repeat:
+ * dropped if it decoded, or ACKed without being delivered if it did not.
+ */
+static void forget_received(ardop_link *l)
+{
+	l->last_data_to_host = -1;
+	l->last_acked_type = -1;
+}
+
+/*
+ * Whether a good data frame repeats the last one delivered. Its even/odd bit
+ * decides, not its whole type: the sender flips the bit for each new frame and
+ * keeps it on a resend, even one in another mode. A resend changes mode when our
+ * ACK was misheard as a NAK, and would otherwise be delivered twice.
+ */
+static bool already_delivered(const ardop_link *l, uint8_t frame_type)
+{
+	return l->last_data_to_host >= 0
+	       && ((l->last_data_to_host ^ frame_type) & 1) == 0;
 }
 
 /* The session width a ConAck frame type establishes. */
@@ -184,6 +221,34 @@ static void send_end_and_disconnect(ardop_link *l, uint64_t now,
 	l->final_id_deadline = now + ARDOP_MS_TO_SAMPLES(FINAL_ID_HOLD_MS);
 	set_timer(l, actions, n, max, l->final_id_deadline);
 	reset_to_disc(l);
+}
+
+/* Our turn has come with a disconnect pending: announce it and send the first
+ * DISC. */
+static void start_disconnect(ardop_link *l, uint64_t now, ardop_action *actions,
+			     size_t *n, size_t max)
+{
+	l->disc_pending = false;
+	l->disc_deadline = 0;
+	notify_host(l, actions, n, max, "STATUS INITIATING ARQ DISCONNECT");
+	send_control(l, actions, n, max, ARDOP_FT_DISC);
+	l->disc_repeat_count = 1;
+	l->repeat_interval_ms = 2000;
+	arm_repeat(l, ARDOP_FT_DISC, 2, now);
+}
+
+/* Send DISC again, or after five tries force the disconnect regardless
+ * (GetNextARQFrame's DISC path). */
+static void repeat_disconnect(ardop_link *l, uint64_t now,
+			      ardop_action *actions, size_t *n, size_t max)
+{
+	if (++l->disc_repeat_count > 5) {
+		notify_host(l, actions, n, max, "DISCONNECTED");
+		reset_to_disc(l);
+		return;
+	}
+	send_control(l, actions, n, max, ARDOP_FT_DISC);
+	arm_repeat(l, ARDOP_FT_DISC, 2, now);
 }
 
 /*
@@ -406,6 +471,7 @@ static size_t step_iss_conreq_rx(ardop_link *l, const ardop_event *ev,
 		a.data_len = len;
 		a.leader_ms = l->leader_ms;
 		emit(actions, &n, max, &a);
+		l->connect_tries = 1;
 		arm_repeat(l, ev->frame_type, len, now);
 		set_timer(l, actions, &n, max, l->repeat_deadline);
 		return n;
@@ -624,11 +690,23 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 	 * the link is demonstrably alive, unlike the silence case above, so a
 	 * DISC is worth sending rather than just vanishing locally -- the peer
 	 * gets a real reason instead of a connection that quietly stops
-	 * answering. step_host_disconnect() is exactly the host DISCONNECT
+	 * answering. It goes at our next turn. step_host_disconnect() is exactly the host DISCONNECT
 	 * command's own behavior; this is that command, self-issued. */
 	if (l->idle_deadline && now >= l->idle_deadline) {
 		l->idle_deadline = 0;
 		return step_host_disconnect(l, now, actions, max);
+	}
+
+	/* A disconnect waiting for our turn. The repeat timer running out is a
+	 * turn: we sent something and no answer came. While receiving there is
+	 * no repeat timer, so a sender that has gone quiet is caught by the
+	 * longer deadline. */
+	if (l->disc_pending) {
+		uint64_t due = l->repeat_deadline ? l->repeat_deadline
+						  : l->disc_deadline;
+		if (now >= due)
+			start_disconnect(l, now, actions, &n, max);
+		return n;
 	}
 
 	/* The closing ID after END: once the hold expires, send our ID frame.
@@ -646,17 +724,28 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 	}
 
 	if (l->repeat_deadline && now >= l->repeat_deadline) {
-		/* A DISC we are sending to disconnect gets five tries, then we
-		 * force the disconnect regardless (GetNextARQFrame's DISC path). */
-		if (l->repeat_frame_type == ARDOP_FT_DISC
-		    && l->disc_repeat_count > 0) {
-			l->disc_repeat_count++;
-			if (l->disc_repeat_count > 5) {
-				l->disc_repeat_count = 0;
-				notify_host(l, actions, &n, max, "DISCONNECTED");
+		if (l->disc_repeat_count > 0) {
+			repeat_disconnect(l, now, actions, &n, max);
+			return n;
+		}
+		/* A call nobody answers, or that stops being answered during the
+		 * handshake, ends after the number of tries the host asked for.
+		 * Without this the station calls forever, unattended
+		 * (GetNextARQFrame's ISSConReq and IRSConAck paths). */
+		if (l->state == ARDOP_LINK_ISS_CON_REQ
+		    || l->state == ARDOP_LINK_ISS_CON_ACK) {
+			if (l->connect_tries >= l->connect_attempts) {
+				char msg[64];
+				snprintf(msg, sizeof(msg),
+					 "STATUS CONNECT TO %s FAILED!",
+					 l->remote.str);
+				notify_host(l, actions, &n, max, msg);
+				/* Not to be sent to whoever is called next. */
+				l->tx_len = 0;
 				reset_to_disc(l);
 				return n;
 			}
+			l->connect_tries++;
 		}
 		ardop_action a = {0};
 		a.kind = ARDOP_ACT_SEND_FRAME;
@@ -682,10 +771,14 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
  * ProcessRcvdARQFrame.
  */
 /* Initialise the gear-shift ladder and counters to begin sending as the ISS.
- * Shared by the connect-time start and the BREAK-driven turnover. */
+ * Shared by the connect-time start and the BREAK-driven turnover.
+ *
+ * The even/odd bit is not touched: it starts over with a session, not with a
+ * turn. RMS Trimode remembers the last type it ACKed across a turnover. A new
+ * frame of that type which it cannot read is ACKed as a repeat, and its bytes
+ * are lost. Seen on the air as a CMS refusing our answer to its proposal. */
 static void iss_begin_sending(ardop_link *l)
 {
-	l->last_data_acked = 1;   /* odd -> first data frame is even. */
 	l->avg_quality = 0;
 	l->modes = ardop_data_modes(l->session_bw, l->fsk_only,
 				    l->tuning_range, l->use_600_modes,
@@ -693,7 +786,9 @@ static void iss_begin_sending(ardop_link *l)
 	l->thresholds = ardop_shift_up_thresholds(l->session_bw,
 						  l->tuning_range,
 						  l->use_600_modes);
-	l->mode_ptr = 0;
+	/* Midway up the ladder is usually close to right, and gearshift() steps
+	 * down after a single NAK from a mode that has never worked. */
+	l->mode_ptr = l->fast_start ? (int)(l->modes_len / 2) : 0;
 	l->ack_ctr = 0;
 	l->nak_ctr = 0;
 	l->shift_up_dn = 0;
@@ -712,6 +807,7 @@ static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
 
 	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
 		l->pending = false;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
 		iss_begin_sending(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
@@ -770,7 +866,7 @@ static void iss_yield_on_break(ardop_link *l, ardop_action *actions, size_t *n,
 			       size_t max)
 {
 	l->outstanding_len = 0;
-	l->last_data_to_host = -1;
+	forget_received(l);
 	l->repeat_deadline = 0;
 	l->state = ARDOP_LINK_IRS_FROM_ISS;
 	send_control(l, actions, n, max, ardop_quality_to_ack_type(100));
@@ -882,9 +978,8 @@ static size_t step_idle_rx(ardop_link *l, const ardop_event *ev, uint64_t now,
  * quality, and become IRS_DATA ready to receive. Ported from the ISS-ConAck arm
  * of ProcessRcvdARQFrame's IRS/IRSConAck state (rule 1.4).
  *
- * A repeated ConReq here (the ISS missed our ConAck) should re-send the ConAck;
- * that robustness path is not yet ported -- noted for when the handshake is
- * exercised over a lossy loopback.
+ * A repeated ConReq from the same caller means it missed our ConAck, so answer
+ * it again.
  */
 static size_t step_irs_conack_rx(ardop_link *l, const ardop_event *ev,
 				 uint64_t now, ardop_action *actions, size_t max)
@@ -894,11 +989,24 @@ static size_t step_irs_conack_rx(ardop_link *l, const ardop_event *ev,
 	if (ev->kind != ARDOP_EV_FRAME_DECODED)
 		return 0;
 
+	if (ev->frame_type >= ARDOP_FT_CON_REQ_MIN
+	    && ev->frame_type <= ARDOP_FT_CON_REQ_MAX) {
+		ardop_stationid caller;
+		if (ev->data_len < 2 * (int)ARDOP_PACKED6_SIZE
+		    || ardop_stationid_from_bytes(ev->data, &caller)
+			       != ARDOP_STATIONID_OK
+		    || strcmp(caller.str, l->remote.str) != 0)
+			return 0;
+		return step_disc_conreq(l, ev, now, actions, max);
+	}
+
 	if (ev->frame_type >= ARDOP_FT_CON_ACK_MIN
 	    && ev->frame_type <= ARDOP_FT_CON_ACK_MAX) {
 		l->session_bw = conack_bandwidth(ev->frame_type);
 		l->pending = false;
 		l->pending_deadline = 0;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
+		forget_received(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
 		l->avg_quality = 0;
@@ -958,8 +1066,7 @@ static void send_break(ardop_link *l, uint64_t now, ardop_action *actions,
 
 /*
  * Connected and receiving. A good data frame is delivered to the host unless it
- * repeats the last one delivered (the even/odd type alternation makes a genuine
- * retransmission share its type), and is always ACKed with the decode quality --
+ * repeats the last one delivered (already_delivered), and is always ACKed with the decode quality --
  * the ISS may have missed the previous ACK. A failed decode is re-ACKed if it
  * matches the last frame already delivered, else NAKed. A DISC ends the session.
  *
@@ -977,6 +1084,16 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 
 	if (connected_teardown(l, ev, now, actions, &n, max))
 		return n;
+
+	/* The ISS repeats its ConAck: it missed the ACK that completed the
+	 * handshake, and sends nothing else until it hears one. */
+	if (ev->kind == ARDOP_EV_FRAME_DECODED
+	    && ev->frame_type >= ARDOP_FT_CON_ACK_MIN
+	    && ev->frame_type <= ARDOP_FT_CON_ACK_MAX) {
+		send_control(l, actions, &n, max,
+			     ardop_quality_to_ack_type(ev->quality));
+		return n;
+	}
 
 	/* The ISS is idle: if we have data queued and want the link, BREAK;
 	 * otherwise keep the link alive with an ACK. */
@@ -1007,7 +1124,7 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 			send_break(l, now, actions, &n, max);
 			return n;
 		}
-		if ((int)ev->frame_type != l->last_data_to_host) {
+		if (!already_delivered(l, ev->frame_type)) {
 			deliver_data(l, actions, &n, max, ev->data,
 				     ev->data_len);
 			l->last_data_to_host = ev->frame_type;
@@ -1062,7 +1179,7 @@ static size_t step_irs_to_iss_rx(ardop_link *l, const ardop_event *ev,
 	if (ev->kind == ARDOP_EV_FRAME_DECODED
 	    && ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
 		iss_begin_sending(l);
-		l->last_data_to_host = -1;   /* re-arm dedup for the new IRS. */
+		forget_received(l);
 		iss_send_next(l, now, actions, &n, max);
 		return n;
 	}
@@ -1115,6 +1232,8 @@ static size_t step_host_connect(ardop_link *l, const ardop_host_cmd *cmd,
 	l->pending = true;
 	l->state = ARDOP_LINK_ISS_CON_REQ;
 	l->repeat_interval_ms = CONREQ_REPEAT_MS;
+	l->connect_attempts = cmd->arg > 0 ? cmd->arg : CONREQ_ATTEMPTS;
+	l->connect_tries = 1;
 
 	ardop_action a = {0};
 	a.kind = ARDOP_ACT_SEND_FRAME;
@@ -1156,26 +1275,59 @@ static size_t step_host_send_data(ardop_link *l, const ardop_host_cmd *cmd,
 }
 
 /*
- * Host DISCONNECT: from a connected state, begin a graceful disconnect -- send
- * DISC and repeat it (up to five tries in the timer service) until the peer
- * answers END. From DISC there is nothing to disconnect. Ported from
- * CheckForDisconnect.
+ * Host DISCONNECT: from a connected state, ask for a graceful disconnect. The
+ * DISC does not go out here: the peer may be sending, or about to answer us, and
+ * neither station can hear while it transmits. It goes when the turn is ours
+ * (step_disconnecting_rx, step_timer) and repeats, up to five tries, until the
+ * peer answers END. With no session there is nothing to disconnect. Ported from
+ * CheckForDisconnect and its call sites.
  */
 static size_t step_host_disconnect(ardop_link *l, uint64_t now,
 				   ardop_action *actions, size_t max)
 {
 	size_t n = 0;
 
-	if (l->state == ARDOP_LINK_DISC) {
+	if (l->state == ARDOP_LINK_DISC || l->state == ARDOP_LINK_FEC_SEND) {
 		notify_host(l, actions, &n, max, "DISCONNECT IGNORED");
 		return n;
 	}
+	if (l->disc_pending || l->disc_repeat_count > 0)
+		return n;   /* already on its way. */
 
-	notify_host(l, actions, &n, max, "STATUS INITIATING ARQ DISCONNECT");
-	send_control(l, actions, &n, max, ARDOP_FT_DISC);
-	l->disc_repeat_count = 1;
-	l->repeat_interval_ms = 2000;
-	arm_repeat(l, ARDOP_FT_DISC, 2, now);
+	l->disc_pending = true;
+	l->disc_deadline = now + ARDOP_MS_TO_SAMPLES(DISC_TURN_TIMEOUT_MS);
+	return n;
+}
+
+/*
+ * A demodulator event while a disconnect is pending or under way. A frame from
+ * the peer means it has finished sending and is listening, so DISC goes now in
+ * place of whatever we would have answered. A good data frame is still delivered
+ * first: the peer will hear no ACK for it, but our host should not lose it.
+ */
+static size_t step_disconnecting_rx(ardop_link *l, const ardop_event *ev,
+				    uint64_t now, ardop_action *actions,
+				    size_t max)
+{
+	size_t n = 0;
+
+	if (ev->kind != ARDOP_EV_FRAME_DECODED)
+		return 0;
+	if (connected_teardown(l, ev, now, actions, &n, max))
+		return n;
+
+	if ((l->state == ARDOP_LINK_IRS_DATA
+	     || l->state == ARDOP_LINK_IRS_FROM_ISS)
+	    && ardop_frame_is_data(ev->frame_type)
+	    && !already_delivered(l, ev->frame_type)) {
+		deliver_data(l, actions, &n, max, ev->data, ev->data_len);
+		l->last_data_to_host = ev->frame_type;
+	}
+
+	if (l->disc_pending)
+		start_disconnect(l, now, actions, &n, max);
+	else
+		repeat_disconnect(l, now, actions, &n, max);
 	return n;
 }
 
@@ -1286,6 +1438,7 @@ void ardop_link_init(ardop_link *l)
 	l->state = ARDOP_LINK_DISC;
 	l->leader_ms = 240;        /* inherited LeaderLength default. */
 	l->reply_leader_ms = 240;  /* inherited intARQDefaultDlyMs default. */
+	l->fast_start = true;      /* inherited ARDOPC.c fastStart default. */
 	l->arq_timeout = 120;      /* inherited ARDOPC.c ARQTimeout default. */
 	l->idle_timeout = 90;      /* not inherited -- see idle_timeout's doc
 				    * comment (link.h). Enabled by default: a
@@ -1293,6 +1446,7 @@ void ardop_link_init(ardop_link *l)
 				    * human required to notice and disconnect
 				    * by hand, before this existed. Zero
 				    * disables it entirely (host IDLETIMEOUT). */
+	l->last_session_id = 0xFF;   /* none yet; no session uses 0xFF. */
 	l->last_data_to_host = -1;
 	l->last_acked_type = -1;
 	l->fec_frame_type = 0x40;  /* 4PSK.200.100.E, the FECMODE default. */
@@ -1454,6 +1608,9 @@ size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
 		    && l->state != ARDOP_LINK_FEC_SEND)
 			return step_fec_rx(l, &in->as.rx, actions,
 					   max_actions);
+		if (l->disc_pending || l->disc_repeat_count > 0)
+			return step_disconnecting_rx(l, &in->as.rx, now_samples,
+						     actions, max_actions);
 		switch (l->state) {
 		case ARDOP_LINK_DISC:
 			return step_disc_rx(l, &in->as.rx, now_samples,

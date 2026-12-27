@@ -28,14 +28,15 @@
  * | `none` | VOX, or no keying at all |
  * | `rts:DEVICE` | Assert RTS on a serial port |
  * | `dtr:DEVICE` | Assert DTR on a serial port |
- * | `civ:DEVICE[@ADDR]` | Icom CI-V, and every Xiegu. Address in hex; default 00 |
+ * | `civ:DEVICE[@ADDR]` | Icom CI-V, and every Xiegu. Address in hex; found by asking if left out |
  * | `kenwood:DEVICE` | `TX;` / `RX;` |
  * | `yaesu:DEVICE` | `TX1;` / `TX0;` |
  * | `cm108[:PATH\|VID:PID\|auto][+N]` | C-Media GPIO, pin N (default 3) |
  * | `rigctld:HOST:PORT` | `T 1` / `T 0` to a running rigctld |
+ * | `flrig[:HOST:PORT]` | Through a running flrig, for any radio it supports |
  * | `gpio:N` | Recognised and refused; not implemented yet |
  *
- * For a rigctld host that is an IPv6 literal, bracket it: `rigctld:[::1]:4532`.
+ * For a rigctld or flrig host that is an IPv6 literal, bracket it: `rigctld:[::1]:4532`.
  *
  * **The right method is a property of the radio, and getting it wrong is
  * silent.** A Xiegu or an Icom keys by CAT command and ignores RTS entirely; a
@@ -54,6 +55,7 @@ typedef enum {
 	ARDOP_PTT_SERIAL_RTS,
 	ARDOP_PTT_SERIAL_DTR,
 	ARDOP_PTT_RIGCTLD,
+	ARDOP_PTT_FLRIG,
 	ARDOP_PTT_CAT,        /**< The radio's own command, over its serial port. */
 	ARDOP_PTT_CM108,      /**< C-Media GPIO over raw HID. */
 	ARDOP_PTT_GPIO        /**< Declared; not implemented (needs libgpiod). */
@@ -65,7 +67,7 @@ typedef enum {
 typedef struct {
 	ardop_ptt_method method;
 	char target[ARDOP_PTT_TARGET_MAX];   /**< Device path, hostname or HID path. */
-	uint16_t port;                       /**< rigctld only; 4532 by default. */
+	uint16_t port;                       /**< rigctld (4532) and flrig (12345). */
 	int cat_family;                      /**< ::ardop_cat_family, for CAT. */
 	uint8_t civ_addr;                    /**< CI-V transceiver address. */
 	unsigned baud;                       /**< CAT only; 19200 by default. */
@@ -96,6 +98,25 @@ ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg);
  * through ::ardop_ptt_fault instead.
  */
 void ardop_ptt_set(ardop_ptt *p, bool key);
+
+/**
+ * @brief Whether the keying link also controls frequency: CAT and flrig do.
+ */
+bool ardop_ptt_has_freq(const ardop_ptt *p);
+
+/**
+ * @brief The radio's frequency in Hz, or 0 if it does not answer.
+ *
+ * Waits for the radio to answer, except while keyed, when it gives the last
+ * known value: transmit audio must not wait for a radio.
+ */
+uint64_t ardop_ptt_get_freq(ardop_ptt *p);
+
+/**
+ * @brief Tune the radio, and where the radio offers it select USB data mode.
+ * @return false while keyed, or if the radio does not end up on @p hz.
+ */
+bool ardop_ptt_set_freq(ardop_ptt *p, uint64_t hz);
 
 /** @brief True if currently keyed (as far as this object knows). */
 bool ardop_ptt_keyed(const ardop_ptt *p);

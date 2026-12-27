@@ -1,0 +1,132 @@
+#pragma once
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QProcess>
+#include <QTcpSocket>
+#include <QTimer>
+#include <functional>
+
+#include "settings.h"
+
+/**
+ * Runs the programs the app is built on, the modem (ardopb) and the Winlink
+ * client (Pat), so that the person never has to see or configure either.
+ *
+ * Each run picks free ports, so an ardopb, rigctld or Pat that is already
+ * running is not in the way. Pat's settings are written here each time.
+ *
+ * The modem is started with --parent, which makes it unkey the radio and exit
+ * when this program goes away for any reason, including a crash. It is never
+ * killed while that has a chance to work.
+ *
+ * With Mercury or VARA in place of ARDOP, ardopb only tunes and keys the radio.
+ * Mercury is started here too unless the person runs it themselves.
+ */
+class Station : public QObject {
+	Q_OBJECT
+public:
+	static constexpr int kIdMs = 12000;    /* Mercury's ID starts at about 5 s and takes 4. */
+
+	explicit Station(QObject *parent = nullptr);
+	~Station() override;
+
+	/** Read callsign and so on from a Pat this person already uses. */
+	bool importFromPat(Settings *s) const;
+
+	/** The full path of a program that ships with the app. */
+	static QString program(const QString &name);
+	/** An installed Mercury, or empty. */
+	static QString mercury();
+
+	void start(const Settings &s);       /**< Also restarts with new settings. */
+	void stop();                         /**< Blocks until both have stopped. */
+
+	/** Tunes the radio, trying again for a few seconds if it is busy. Waits for a closing ID. */
+	void tune(quint64 hz);
+
+	/** Writes Pat's settings; the caller then asks Pat to reload. */
+	bool writePatConfig(const Settings &s);
+	/** Whether Pat answers other stations. Takes effect with writePatConfig(). */
+	void setAnswering(bool on) { m_answering = on; }
+	bool answering() const { return m_answering; }
+	void setPassword(const QString &password);
+	bool hasPassword() const;
+
+	/** The radio answers, though Mercury or VARA may be missing. */
+	bool radioUp() const { return m_radioUp && m_settings.modem != Settings::Modem::Ardop; }
+	quint16 patPort() const { return m_patPort; }
+	quint16 telemetryPort() const
+	{
+		return m_basePort && m_settings.modem == Settings::Modem::Ardop ? quint16(m_basePort + 2) : 0;
+	}
+	/**
+	 * Tunes the radio for Mercury or VARA, once it is safe to. Pat could, but
+	 * it tunes back as soon as a session ends, and these modems send the
+	 * callsign some seconds after that: it would go out on the wrong frequency.
+	 */
+	void tune(quint64 hz, std::function<void(bool)> done);
+	/** A session with somebody is over, so an ID may still follow. */
+	void sessionEnded() { if (m_settings.modem != Settings::Modem::Ardop) m_idUntil.setRemainingTime(kIdMs); }
+	/** Look again whether Mercury or VARA is there, after a call that could not start. */
+	void recheckModem();
+	QString mailboxDir() const { return m_mailbox; }
+	QString problem() const { return m_problem; }
+
+	/** Adds a line on what the app does to the log. */
+	void note(const QString &line) { log(QStringLiteral("App"), line); }
+	/** The same for any program. Passwords are taken out. */
+	void log(const QString &source, const QString &line);
+
+signals:
+	void started();
+	void frequency(quint64 hz);          /**< 0 when unknown. */
+	void modemUp();
+	void modemDown(const QString &why);
+	void patFailed(const QString &why);
+	/** What the modem, Pat or the app did, as it happens. */
+	void logged(const QString &source, const QString &line);
+
+private:
+	void tryTune();
+	void startModem();
+	void startPat();
+	void stopModem();
+	void readModem();
+	void pollRig();
+	void startMercury();
+	void lookForModem();
+	void checkUp();
+	void rigIsUp();
+	void checkSilence();
+	quint16 modemPort() const { return m_settings.startsMercury() ? quint16(m_basePort + 5) : quint16(m_settings.modemPort); }
+	bool pickPorts();
+	void keepSecret(const QString &password);
+
+	Settings m_settings;
+	QProcess m_modem, m_pat, m_mercury;
+	QTimer m_modemRetry, m_patRetry, m_rigTimer, m_mercuryRetry, m_lookTimer;
+	QTcpSocket m_look;
+	QTcpSocket m_rig;
+	QByteArray m_rigBuf;
+	QDeadlineTimer m_idUntil {0}, m_tuneUntil {0};
+	std::function<void(bool)> m_tuned;
+	quint64 m_tuneHz = 0;
+	QTimer m_tuneTimer;
+	QFile m_log, m_mercuryLog;
+	QString m_mailbox, m_problem;
+	QByteArray m_patLine;        /* Not finished yet. */
+	QStringList m_secrets;       /* Passwords, never to be logged. */
+	quint16 m_basePort = 0, m_patPort = 0;
+	bool m_answering = false;    /* Never saved: each start of the app begins without. */
+	bool m_wanted = false, m_up = false;
+	QElapsedTimer m_modemSince;  /* Since it was started. */
+	bool m_modemHeard = false;   /* It has printed something. */
+	bool m_radioUp = false, m_externalUp = false;   /* m_up is both. */
+	int m_patFailures = 0;
+	quint64 m_tuneTo = 0;
+	int m_tuneTries = 0;
+};

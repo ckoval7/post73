@@ -1,6 +1,7 @@
 #ifndef ARDOP_GUI_TELEMETRYTYPES_H_
 #define ARDOP_GUI_TELEMETRYTYPES_H_
 
+#include <QString>
 #include <QVector>
 #include <QtGlobal>
 
@@ -46,6 +47,23 @@ struct LinkStatus {
 	qint16 quality = 0;
 	qint16 bandwidth = 0;
 	quint32 bufferLen = 0;
+};
+
+/** @brief One frame sent or received here. See shell/telemetry.h. */
+struct FrameRecord {
+	enum Direction { Received, Sent, Unreadable };
+	quint8 frameType = 0;
+	Direction direction = Received;
+	qint16 sn = 0;               /**< Received ones, dB. */
+	qint16 quality = -1;         /**< Received, 0..100. */
+};
+
+/** @brief Another station, heard while idle. See shell/telemetry.h. */
+struct HeardFrame {
+	quint8 frameType = 0;
+	quint8 session = 0xFF;
+	qint16 sn = 0;
+	QString from, to;            /**< Empty inside a session. */
 };
 
 #endif /* ARDOP_GUI_TELEMETRYTYPES_H_ */

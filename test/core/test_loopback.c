@@ -406,6 +406,11 @@ static void test_loopback_connect_data_disconnect(void **state)
 	dc.kind = ARDOP_IN_HOST;
 	dc.as.host.kind = ARDOP_CMD_DISCONNECT;
 	n = ardop_link_step(&a.link, &dc, g_now, acts, 16);
+	assert_null(find_send(acts, n));   /* B may be answering A's IDLE. */
+	ardop_link_input none = {0};
+	none.kind = ARDOP_IN_NONE;
+	g_now += ARDOP_MS_TO_SAMPLES(2100);
+	n = ardop_link_step(&a.link, &none, g_now, acts, 16);
 	send = find_send(acts, n);
 	assert_non_null(send);
 	assert_int_equal(send->frame_type, ARDOP_FT_DISC);
