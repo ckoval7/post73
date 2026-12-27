@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tuning and keying over CAT, against simulated radios on pseudo-terminals.
+"""Tuning and keying over CAT and flrig, against simulated radios on
+pseudo-terminals and a simulated flrig.
 
 usage: run.py ARDOPB   (Linux: a serial port here is a pty)
 """
@@ -12,6 +13,7 @@ import sys
 import threading
 import time
 import tty
+from xmlrpc.server import SimpleXMLRPCRequestHandler, SimpleXMLRPCServer
 
 BASE = int(os.environ.get("BASE", 27410))
 failed = 0
@@ -95,6 +97,51 @@ class Yaesu(Kenwood):
     KEY, UNKEY = b"TX1", b"TX0"
 
 
+class Flrig:
+    """What flrig 2.0.04 does with the calls the modem makes."""
+
+    class Handler(SimpleXMLRPCRequestHandler):
+        rpc_paths = ("/RPC2",)
+        protocol_version = "HTTP/1.1"   # flrig keeps the connection open
+
+        def do_POST(self):
+            super().do_POST()
+            # As if flrig had been restarted: the next call must reconnect.
+            self.close_connection = self.server.flrig.drop
+
+    def __init__(self, port):
+        self.freq, self.keyed, self.mode, self.log = 14105000, False, "USB", []
+        self.online, self.drop, self.path = True, False, f"127.0.0.1:{port}"
+        server = SimpleXMLRPCServer(("127.0.0.1", port), self.Handler, False)
+        server.flrig = self
+        server._dispatch = lambda method, params: self.call(method, *params)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def call(self, method, *args):
+        self.log.append(method)
+        if method == "main.get_version":
+            return "2.0.04"
+        if method == "rig.get_xcvr":
+            return "IC-7300" if self.online else ""
+        if method == "rig.get_vfo":
+            return str(self.freq) if self.online else "14070000"
+        if method == "rig.get_modes":
+            return ["LSB", "USB", "CW", "USB-D", "LSB-D"]
+        if method == "rig.get_mode":
+            return self.mode
+        if self.online:
+            if method == "rig.set_verify_vfo":
+                assert isinstance(args[0], float)
+                self.freq = int(args[0])
+            elif method == "rig.set_mode":
+                self.mode = args[0]
+            elif method == "rig.set_ptt_fast":
+                self.keyed = args[0] == 1
+            else:
+                raise ValueError(method)
+        return ""
+
+
 def wait(f, seconds):
     end = time.time() + seconds
     while time.time() < end:
@@ -133,6 +180,12 @@ def session(ardopb, name, radio, port):
         if name == "civ":
             check(wait(lambda: radio.mode == (0, 1, 1, 1), 1), "civ: selects USB data mode")
             check(any("@b6" in x for x in out), "civ: finds the radio's address")
+        if name == "flrig":
+            check(radio.mode == "USB-D", "flrig: selects USB data mode")
+            radio.drop = True
+            ask("\\get_freq")
+            check(ask("\\get_freq") == "7103500", "flrig: reconnects")
+            radio.drop = False
 
         host = socket.create_connection(("127.0.0.1", port), 5)
         host.sendall(b"PROTOCOLMODE ARQ\rARQCALL N0BBB 3\r")
@@ -143,8 +196,13 @@ def session(ardopb, name, radio, port):
         check(busy != "RPRT 0" and radio.freq == 7103500 and time.time() - t < 0.15,
               f"{name}: will not retune while transmitting")
         check(ask("\\get_freq") == "7103500" and len(radio.log) == n,
-              f"{name}: leaves the serial port alone while transmitting")
+              f"{name}: leaves the radio alone while transmitting")
         check(wait(lambda: not radio.keyed, 5), f"{name}: unkeys")
+        if name == "flrig":
+            radio.online = False
+            check(ask("\\get_freq") != "14070000",
+                  "flrig: does not believe its frequency with no radio")
+            radio.online = True
         wait(lambda: radio.keyed, 5)
         p.send_signal(signal.SIGTERM)
         p.wait(10)
@@ -153,7 +211,16 @@ def session(ardopb, name, radio, port):
         p.kill()
 
 
-for i, (name, radio) in enumerate((("civ", Icom()), ("kenwood", Kenwood()), ("yaesu", Yaesu()))):
+for i, (name, radio) in enumerate((
+        ("civ", Icom()), ("kenwood", Kenwood()), ("yaesu", Yaesu()),
+        ("flrig", Flrig(BASE + 100)))):
     session(sys.argv[1], name, radio, BASE + 10 * i)
+
+flrig = Flrig(BASE + 101)
+flrig.online = False
+p = subprocess.run([sys.argv[1], "N0AAA", "--audio-null-device", "--ptt",
+                    f"flrig:{flrig.path}"], capture_output=True, text=True, timeout=10)
+check(p.returncode != 0 and "no radio" in p.stderr,
+      "flrig: refuses to start when flrig has no radio")
 print(f"{failed} failed")
 sys.exit(bool(failed))

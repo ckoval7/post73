@@ -26,6 +26,27 @@ mode (USB-D), because in plain USB the radio transmits its microphone.
 Use `--ptt kenwood:COM5:9600` or `--ptt yaesu:COM5:38400`. Set the radio to its
 data mode by hand.
 
+## Any other radio, through flrig
+
+flrig controls many more radios than `ardopb` does. Set the radio up there first,
+leave flrig running, and use:
+
+    ardopb MYCALL --audio CAPTURE PLAYBACK --ptt flrig --host 8515 --rigctl 4532
+
+- In flrig's transceiver setup, choose how it keys the radio (PTT via CAT, RTS or
+  DTR). If none is chosen, flrig accepts the modem's command and the radio does
+  not transmit. The modem cannot tell.
+- flrig on another computer or port is `--ptt flrig:HOST:PORT`. The default is
+  127.0.0.1:12345.
+- When Pat tunes the radio, the modem also selects its USB data mode if flrig
+  lists one under a name the modem knows, such as USB-D, DATA-U or PKT-U.
+  Otherwise, set it by hand.
+- If flrig is closed or loses the radio, the modem reports a keying fault instead
+  of transmitting into nothing.
+
+This has been tested with flrig 2.0.04 on Linux, itself driving a simulated
+IC-7300.
+
 ## Tuning
 
 While the modem is transmitting it refuses to retune, and reports the last known

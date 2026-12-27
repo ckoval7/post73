@@ -171,6 +171,7 @@ already fail against most of the ecosystem.
 | `civ:DEV[@ADDR]` | Icom CI-V, **and every Xiegu**, which emulates it. |
 | `kenwood:DEV`, `yaesu:DEV` | The radio's own CAT command. |
 | `cm108[:PATH\|auto][+N]` | C-Media GPIO over raw HID (DigiRig Lite and similar). |
+| `flrig[:HOST:PORT]` | To a running flrig, for any radio it supports. Also tunes. |
 | `rigctld:HOST:PORT` | To a running rigctld. |
 
 The right method is a property of the radio, and picking the wrong one fails

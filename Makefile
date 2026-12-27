@@ -87,7 +87,7 @@ endif
 # The miniaudio backend and everything it needs. ptt.o is here rather than in
 # SHELL_OBJS because it talks to serial ports and rigctld -- it is device code.
 MA_OBJS = shell/backend_ma.o shell/ma_impl.o shell/audio_devices.o \
-	shell/ptt.o shell/ptt_cat.o shell/ptt_cm108.o shell/usbtopo.o \
+	shell/ptt.o shell/ptt_cat.o shell/flrig.o shell/ptt_cm108.o shell/usbtopo.o \
 	shell/serialports.o \
 	shell/radios.o
 

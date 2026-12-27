@@ -1,5 +1,6 @@
 #include "shell/ptt.h"
 
+#include "shell/flrig.h"
 #include "shell/ptt_cat.h"
 #include "shell/ptt_cm108.h"
 
@@ -14,7 +15,7 @@
  * @file ptt.c
  * @brief Keying the transmitter (see ptt.h).
  *
- * Talks to serial ports, to rigctld and to raw HID, so the device half is
+ * Talks to serial ports, to rigctld, to flrig and to raw HID, so the device half is
  * exercised against hardware rather than in the in-process suite.
  *
  * What *is* covered by `test/core/test_ptt.c`, with no hardware: the whole
@@ -51,6 +52,7 @@ struct ardop_ptt {
 	uint64_t freq_hz;       /* CAT: last known frequency. */
 	unsigned freq_digits;   /* CAT: digits in the radio's own answer. */
 	ardop_socket rig;   /* rigctld, or ARDOP_SOCKET_INVALID. */
+	ardop_flrig *flrig; /* flrig, or NULL. */
 	ardop_cm108 *hid;   /* CM108, or NULL. */
 };
 
@@ -74,6 +76,42 @@ static void set_target(ardop_ptt_config *out, const char *s)
 	snprintf(out->target, sizeof(out->target), "%s", s);
 }
 
+/* Split "HOST:PORT", either half of which may be missing. */
+static bool set_address(ardop_ptt_config *out, const char *spec,
+			const char *rest, uint16_t default_port)
+{
+	out->port = default_port;
+
+	/* An IPv6 literal is full of colons, so splitting on the last one turns
+	 * "rigctld:::1" into host ":" port 1. Bracketed form first: [::1] or
+	 * [::1]:4532. */
+	const char *host = rest;
+	const char *colon;
+	size_t hlen;
+	if (*rest == '[') {
+		const char *close = strchr(rest, ']');
+		if (!close) {
+			fprintf(stderr, "ptt: unterminated '[' in '%s'\n", spec);
+			return false;
+		}
+		host = rest + 1;
+		hlen = (size_t)(close - host);
+		colon = close[1] == ':' ? close + 1 : NULL;
+	} else {
+		colon = strrchr(rest, ':');
+		hlen = colon ? (size_t)(colon - rest) : strlen(rest);
+	}
+	if (colon)
+		out->port = (uint16_t)strtoul(colon + 1, NULL, 10);
+	if (hlen >= sizeof(out->target))
+		hlen = sizeof(out->target) - 1;
+	memcpy(out->target, host, hlen);
+	out->target[hlen] = '\0';
+	if (hlen == 0)
+		snprintf(out->target, sizeof(out->target), "127.0.0.1");
+	return true;
+}
+
 bool ardop_ptt_parse(const char *spec, ardop_ptt_config *out)
 {
 	memset(out, 0, sizeof(*out));
@@ -95,47 +133,13 @@ bool ardop_ptt_parse(const char *spec, ardop_ptt_config *out)
 		return true;
 	}
 	if (strncmp(spec, "rigctld:", 8) == 0) {
-		const char *rest = spec + 8;
 		out->method = ARDOP_PTT_RIGCTLD;
-		out->port = 4532;
-
-		/* An IPv6 literal is full of colons, so splitting on the last
-		 * one turns "rigctld:::1" into host ":" port 1. Bracketed form
-		 * first: [::1] or [::1]:4532. */
-		if (*rest == '[') {
-			const char *close = strchr(rest, ']');
-			if (!close) {
-				fprintf(stderr, "ptt: unterminated '[' in "
-					"'%s'\n", spec);
-				return false;
-			}
-			size_t hlen = (size_t)(close - rest - 1);
-			if (hlen >= sizeof(out->target))
-				hlen = sizeof(out->target) - 1;
-			memcpy(out->target, rest + 1, hlen);
-			out->target[hlen] = '\0';
-			if (close[1] == ':')
-				out->port = (uint16_t)strtoul(close + 2, NULL, 10);
-			if (out->target[0] == '\0')
-				snprintf(out->target, sizeof(out->target),
-					 "127.0.0.1");
-			return true;
-		}
-
-		const char *colon = strrchr(rest, ':');
-		if (colon) {
-			size_t hlen = (size_t)(colon - rest);
-			if (hlen >= sizeof(out->target))
-				hlen = sizeof(out->target) - 1;
-			memcpy(out->target, rest, hlen);
-			out->target[hlen] = '\0';
-			out->port = (uint16_t)strtoul(colon + 1, NULL, 10);
-		} else {
-			snprintf(out->target, sizeof(out->target), "%s", rest);
-		}
-		if (out->target[0] == '\0')
-			snprintf(out->target, sizeof(out->target), "127.0.0.1");
-		return true;
+		return set_address(out, spec, spec + 8, 4532);
+	}
+	if (!strcmp(spec, "flrig") || strncmp(spec, "flrig:", 6) == 0) {
+		out->method = ARDOP_PTT_FLRIG;
+		return set_address(out, spec, spec + (spec[5] ? 6 : 5),
+				   ARDOP_FLRIG_PORT);
 	}
 
 	if (strncmp(spec, "cm108", 5) == 0 &&
@@ -243,7 +247,8 @@ bool ardop_ptt_parse(const char *spec, ardop_ptt_config *out)
 	if (strchr(spec, ':') && strncmp(spec, "\\\\", 2) != 0) {
 		fprintf(stderr, "ptt: unknown method in '%s'; expected none, "
 			"rts:DEV, dtr:DEV, civ:DEV, kenwood:DEV, yaesu:DEV, "
-			"cm108[:PATH] or rigctld:HOST:PORT\n", spec);
+			"cm108[:PATH], flrig[:HOST:PORT] or "
+			"rigctld:HOST:PORT\n", spec);
 		return false;
 	}
 
@@ -692,7 +697,8 @@ static void civ_find_address(ardop_ptt *p)
 
 bool ardop_ptt_has_freq(const ardop_ptt *p)
 {
-	return p && p->cfg.method == ARDOP_PTT_CAT;
+	return p && (p->cfg.method == ARDOP_PTT_CAT
+		     || p->cfg.method == ARDOP_PTT_FLRIG);
 }
 
 uint64_t ardop_ptt_get_freq(ardop_ptt *p)
@@ -701,6 +707,12 @@ uint64_t ardop_ptt_get_freq(ardop_ptt *p)
 		return 0;
 	if (p->keyed)
 		return p->freq_hz;
+	if (p->cfg.method == ARDOP_PTT_FLRIG) {
+		uint64_t hz = ardop_flrig_get_freq(p->flrig);
+		if (hz)
+			p->freq_hz = hz;
+		return hz;
+	}
 
 	ardop_cat_freq f;
 	if (!cat_read_freq(p, p->cfg.civ_addr, 200, &f))
@@ -715,6 +727,12 @@ bool ardop_ptt_set_freq(ardop_ptt *p, uint64_t hz)
 	/* The read first is what tells a Yaesu's digit count. */
 	if (!ardop_ptt_has_freq(p) || p->keyed || ardop_ptt_get_freq(p) == 0)
 		return false;
+	if (p->cfg.method == ARDOP_PTT_FLRIG) {
+		if (!ardop_flrig_set_freq(p->flrig, hz))
+			return false;
+		p->freq_hz = hz;
+		return true;
+	}
 
 	ardop_cat_family fam = (ardop_cat_family)p->cfg.cat_family;
 	uint8_t frame[ARDOP_CAT_FRAME_MAX];
@@ -790,6 +808,18 @@ ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg)
 			free(p);
 			return NULL;
 		}
+		return p;
+
+	case ARDOP_PTT_FLRIG:
+		p->flrig = ardop_flrig_open(cfg->target, cfg->port);
+		if (!p->flrig || !ardop_flrig_set_ptt(p->flrig, false)) {
+			ardop_flrig_close(p->flrig);
+			free(p);
+			return NULL;
+		}
+		p->freq_hz = ardop_flrig_get_freq(p->flrig);
+		snprintf(p->describe, sizeof(p->describe), "flrig (%s)",
+			 ardop_flrig_radio(p->flrig));
 		return p;
 
 	case ARDOP_PTT_CAT:
@@ -899,6 +929,13 @@ void ardop_ptt_set(ardop_ptt *p, bool key)
 	case ARDOP_PTT_RIGCTLD:
 		rig_set(p, key);
 		break;
+	case ARDOP_PTT_FLRIG:
+		if (!ardop_flrig_set_ptt(p->flrig, key)) {
+			fprintf(stderr, "ptt: flrig did not %s the radio\n",
+				key ? "key" : "unkey");
+			p->fault = ARDOP_FAULT_PTT_LOST;
+		}
+		break;
 	case ARDOP_PTT_CAT:
 		cat_set(p, key);
 		break;
@@ -949,6 +986,7 @@ void ardop_ptt_close(ardop_ptt *p)
 		close(p->serial_fd);
 #endif
 	ardop_net_close(&p->rig);
+	ardop_flrig_close(p->flrig);
 
 	/* The HID handle too. Its absence here leaked one hidraw descriptor per
 	 * device reopen -- found on a running station holding three of them --
