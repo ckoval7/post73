@@ -313,6 +313,10 @@ static int run_rig_only(enum backend_kind kind, ardop_tci_config *tci_cfg,
 
 int main(int argc, char **argv)
 {
+	/* On Windows, what the desktop app started us to say reached it only when
+	 * we stopped. stderr should not be buffered in the first place. */
+	setvbuf(stderr, NULL, _IONBF, 0);
+
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--version")) {
 			char line[160];

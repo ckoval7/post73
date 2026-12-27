@@ -336,8 +336,10 @@ bool Station::pickPorts()
 {
 	for (int tries = 0; tries < 60; tries++) {
 		/* Not ARDOP's usual 8515: other programs look for things there, and the
-		 * modem takes only one visitor at a time. */
-		const int base = QRandomGenerator::global()->bounded(20000, 32000);
+		 * modem takes only one visitor at a time. Never ending in 9 either: Pat
+		 * finds the data port by adding one to the last digit alone. */
+		const int base = 10 * QRandomGenerator::global()->bounded(2000, 3200)
+			+ QRandomGenerator::global()->bounded(9);
 		QTcpServer s[8];
 		bool ok = true;
 		for (int i = 0; ok && i < 8; i++)
