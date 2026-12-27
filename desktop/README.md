@@ -116,6 +116,12 @@ select the most promising frequency for that gateway from the filtered list.
 Location accuracy depends on the grid square. With four characters (for
 example, FN31), the location can be off by 70 miles.
 
+View > Gateway map opens the map in its own window (`mapwindow.*`), and you can keep it
+on top of other windows. It shows each call live: an orange line while Post73 is calling,
+a green line while you're connected, and then a check mark or a cross for how it went.
+The marks stay until the next time you connect. If a station that calls you isn't on the
+gateway list, the window says so, because Post73 doesn't know where it is.
+
 `map/world.bin` is made by `tools/build-map-data.py` from
 [Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
 public domain.
@@ -223,7 +229,8 @@ replace with their own build.
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
-| `gatewaymap.*`, `projection.h` | The map in Find a gateway |
+| `gatewaymap.*`, `projection.h` | The map itself |
+| `mapwindow.*` | The map in its own window, with live calls |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders Pat doesn't list |
 | `formsdialog.*` | Winlink forms |

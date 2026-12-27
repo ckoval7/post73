@@ -9,6 +9,7 @@
 #include <QTableView>
 #include <QTextBrowser>
 #include <QToolButton>
+#include <memory>
 
 #include "gateways.h"
 #include "heard.h"
@@ -23,12 +24,14 @@
 
 class ComposeWindow;
 class GatewayDialog;
+class MapWindow;
 class SettingsDialog;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
 	MainWindow();
+	~MainWindow() override;
 	/** Ask for a callsign if there is none, then bring the station up. */
 	void begin();
 
@@ -117,6 +120,8 @@ private:
 	void updateSession();
 	void updateSignals();
 	void showLog();
+	void showMap();
+	void updateMap(const QString &session);
 	/** The strip under the toolbar. Empty hides it. */
 	void showResult(const QString &text, bool done);
 	QString mailMoved() const;
@@ -160,6 +165,7 @@ private:
 	QString m_modemWhy;         /* Why not. */
 	QPointer<GatewayDialog> m_finder;
 	LiveLog m_live;
+	std::unique_ptr<MapWindow> m_map;
 	QString m_lastState, m_lastHeard;   /* In the log. */
 	int m_waiting = 0;
 

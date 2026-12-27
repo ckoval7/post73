@@ -2,8 +2,10 @@
 #include <QList>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QTimer>
 #include <QWidget>
 
+#include "gateways.h"
 #include "projection.h"
 
 class QPainter;
@@ -19,6 +21,28 @@ struct MapStation {
 	int id = 0;                /**< For picked(). */
 };
 
+/** A row of a list of gateways. */
+struct ListedGateway {
+	Gateway gateway;
+	double chance = 0;         /**< 0 if it is off the air. */
+	int id = 0;                /**< The dot gets the one of the best row. */
+};
+/** One gateway can be listed at more than one place. Each has a dot. */
+QString placeOf(const Gateway &g);
+/** The dots for @p list, each with all of its frequencies. */
+QList<MapStation> mapStations(const QList<ListedGateway> &list, const GatewayLog &log, const Settings &s,
+			      const Projection &p);
+
+/** A call that is under way, or how one went. */
+struct MapCall {
+	enum State { Next, Calling, Connected, Done, NoAnswer, Skipped };
+	QString call;
+	QPointF at;
+	State state = Next;
+	QString tip;
+	bool live() const { return state <= Connected; }
+};
+
 /**
  * Gateways around the station, on outlines that come with the app. The station is
  * in the middle, and distances and directions from there are true.
@@ -26,10 +50,13 @@ struct MapStation {
 class GatewayMap : public QWidget {
 	Q_OBJECT
 public:
-	GatewayMap(const QString &call, const QString &locator, bool miles, QWidget *parent = nullptr);
+	explicit GatewayMap(QWidget *parent = nullptr);
+	/** Whose map it is. Call it before the rest. */
+	void setHome(const QString &call, const QString &locator, bool miles);
 	/** What to show, and how far around: @p km, or 0 for as far as they reach. */
 	void setStations(const QList<MapStation> &l, double km);
 	void select(int id);       /**< -1 for none. */
+	void setCalls(const QList<MapCall> &l);
 	const Projection &projection() const { return m_projection; }
 	QSize sizeHint() const override { return {440, 440}; }
 	QSize minimumSizeHint() const override { return {260, 260}; }
@@ -59,6 +86,7 @@ private:
 	};
 	void loadOutlines(const Propagation::Place &home);
 	void fit();
+	void updateReach();
 	void zoom(double factor, const QPointF &around);
 	void moved();
 	QRectF area() const;               /**< All but the legend. */
@@ -67,16 +95,21 @@ private:
 	void drawOutlines(QPainter &p) const;
 	void drawRings(QPainter &p) const;
 	void drawStations(QPainter &p) const;
+	void drawCalls(QPainter &p) const;
 	void drawLegend(QPainter &p) const;
 
-	QString m_call;
-	bool m_miles;
+	QString m_call, m_locator;
+	bool m_miles = true;
 	Projection m_projection;
 	QList<Shape> m_land, m_lakes;
 	QList<Line> m_coast, m_seams, m_borders, m_states;
 
 	QList<MapStation> m_stations;      /* The least promising first, so the best are on top. */
 	int m_selected = -1;               /* An id. */
+	QList<MapCall> m_calls;
+	QTimer m_tick;                     /* Moves the line while calling. */
+	int m_phase = 0;
+	double m_within = 0;               /* As given to setStations(). */
 	double m_reach = 0;                /* What fit() shows, km. */
 	double m_scale = 0.1;              /* Pixels for each km. */
 	QPointF m_center;                  /* The km in the middle of the widget. */

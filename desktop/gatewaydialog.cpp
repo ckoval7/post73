@@ -233,7 +233,8 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 		h->resizeSection(i, widths[i]);
 	h->setStretchLastSection(true);
 
-	m_map = new GatewayMap(s.callsign, s.locator, s.miles);
+	m_map = new GatewayMap;
+	m_map->setHome(s.callsign, s.locator, s.miles);
 	m_map->setVisible(s.showMap);
 	auto *both = new QSplitter;
 	both->setObjectName("gateways");
@@ -366,57 +367,28 @@ void GatewayDialog::toggleFavorite()
 	updateMap();
 }
 
-/* One gateway can be listed at more than one place. */
-static QString place(const Gateway &g) { return g.call + ' ' + g.grid; }
-
 void GatewayDialog::updateMap()
 {
-	QList<MapStation> all;
-	QHash<QString, int> found;                     /* Where each is in there. */
-	QList<QStringList> channels;
-	m_dots.clear();
+	QList<ListedGateway> rows;
 	for (int r = 0; r < m_filter->rowCount(); r++) {
 		const int row = m_filter->mapToSource(m_filter->index(r, 0)).row();
-		const Gateway &g = m_model->at(row);
-		if (g.km < 0)
-			continue;
-		const double chance = std::max(0.0, m_model->chance(row));
-		const auto known = found.constFind(place(g));
-		if (known == found.constEnd()) {
-			const Propagation::Place at = Propagation::fromLocator(g.grid);
-			MapStation s;
-			s.call = g.call;
-			s.at = at.valid ? m_map->projection()(at.lat, at.lon) : Projection::at(g.bearing, g.km);
-			s.favorite = m_log->isFavorite(g);
-			s.chance = chance;
-			s.id = row;
-			s.tip = QStringLiteral("<b>%1</b>, %2, %3").arg(g.call.toHtmlEscaped(),
-				m_settings.distance(g.km), g.direction());
-			found[place(g)] = int(all.size());
-			all << s;
-			channels << QStringList();
-		} else if (chance > all[*known].chance) {
-			all[*known].chance = chance;
-			all[*known].id = row;
-		}
-		channels[found[place(g)]] << tr("%1, %2").arg(g.frequency(),
-			g.openAt(QDateTime::currentDateTime()) ? Propagation::words(chance) : tr("off the air now"));
+		rows << ListedGateway {m_model->at(row), std::max(0.0, m_model->chance(row)), row};
 	}
-	for (int i = 0; i < all.size(); i++) {
-		all[i].tip += "<br>" + channels[i].join("<br>");
-		m_dots[place(m_model->at(all[i].id))] = all[i].id;
-	}
+	const QList<MapStation> all = mapStations(rows, *m_log, m_settings, m_map->projection());
+	m_dots.clear();
+	for (const MapStation &s : all)
+		m_dots[placeOf(m_model->at(s.id))] = s.id;
 	/* Someone who types a callsign searches everywhere. */
 	m_map->setStations(all, m_search->text().trimmed().isEmpty() ? m_within->currentData().toDouble() : 0);
 	Gateway g;
-	m_map->select(chosen(&g) ? m_dots.value(place(g), -1) : -1);
+	m_map->select(chosen(&g) ? m_dots.value(placeOf(g), -1) : -1);
 }
 
 void GatewayDialog::selectionChanged()
 {
 	Gateway g;
 	const bool on = chosen(&g);
-	m_map->select(on ? m_dots.value(place(g), -1) : -1);
+	m_map->select(on ? m_dots.value(placeOf(g), -1) : -1);
 	m_favorite->setEnabled(on);
 	m_favorite->setText(on && m_log->isFavorite(g) ? tr("Remove from favorites") : tr("Add to favorites"));
 	m_ok->setEnabled(on && m_canConnect);
