@@ -5,12 +5,12 @@
 #   QT_WIN=/opt/qt-win PAT_EXE=path/to/pat.exe \
 #   PAT_LICENSE=path/to/pat/LICENSE tools/build-desktop-windows.sh OUTDIR
 #
-# QT_WIN is a shared build of qtbase and qtsvg for x86_64-w64-mingw32 (posix
-# threads). On Ubuntu it can be built from `apt source qt6-base qt6-svg` with
-# the same version of qt6-base-dev as the host tools; Debian leaves out the
-# wintab headers, so configure it with -DFEATURE_tabletevent=OFF.
+# QT_WIN is what tools/build-qt-windows.sh makes.
 # PAT_EXE comes from a Pat release, or `GOOS=windows CGO_ENABLED=0 go build`.
 # PAT_LICENSE is the LICENSE file from Pat's source; its licence asks for it.
+#
+# With FOR_SIGNING=DIR it also saves what .github/workflows/release.yml needs to
+# pack the installer again around signed programs.
 #
 # The modem is built in its own copy of the tree, so the Linux objects in this
 # one are left alone.
@@ -71,7 +71,9 @@ cat > "$OUT/licenses/README.txt" <<'T'
 better-ardop.exe, ardopb.exe   better-ardop.txt (https://github.com/ckoval7/better-ardop)
 pat.exe                        pat.txt (https://github.com/la5nta/pat)
 Qt6*.dll, qwindows, qsvg*      Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
-                               Unchanged source: https://download.qt.io/archive/qt/6.4/6.4.2/
+                               Source, with Ubuntu's patches:
+                               https://launchpad.net/ubuntu/noble/+source/qt6-base
+                               https://launchpad.net/ubuntu/noble/+source/qt6-svg
                                You may replace these files with your own build of Qt.
 libgcc, libstdc++              GCC runtime, under the GPL version 3 with the GCC Runtime
                                Library Exception: gpl-3.txt (https://gcc.gnu.org)
@@ -90,6 +92,12 @@ if command -v makensis >/dev/null; then
 	) > "$WORK/uninstall.nsh"
 	(cd "$ROOT/desktop/windows"
 	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
-		-DUNINSTALL_LIST="$WORK/uninstall.nsh" installer.nsi)
+		-DUNINSTALL_LIST="$WORK/uninstall.nsh" \
+		-DKEEP_UNINSTALLER="$WORK/uninstall.exe" installer.nsi)
+	# The release workflow signs the uninstaller and packs the installer again.
+	if [ -n "${FOR_SIGNING:-}" ]; then
+		mkdir -p "$FOR_SIGNING"
+		cp "$WORK/uninstall.exe" "$WORK/uninstall.nsh" "$FOR_SIGNING/"
+	fi
 	echo "Installer: $SETUP"
 fi

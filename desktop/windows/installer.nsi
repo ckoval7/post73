@@ -1,6 +1,10 @@
 ; The Windows installer. tools/build-desktop-windows.sh runs it:
 ;   makensis -DVERSION=0.1.0 -DFILES=folder -DOUTFILE=setup.exe installer.nsi
 ;
+; For a signed release it runs twice (.github/workflows/release.yml). The first
+; run adds -DKEEP_UNINSTALLER=file, which saves the uninstaller so it can be
+; signed. The second adds -DSIGNED_UNINSTALLER=file and packs that one.
+;
 ; It installs for the current user only, so it needs no administrator. Mail,
 ; settings and logs live elsewhere and are left alone, also when uninstalling.
 
@@ -63,11 +67,20 @@ FunctionEnd
 !insertmacro CHECK_CLOSED ""
 !insertmacro CHECK_CLOSED "un."
 
+!ifdef KEEP_UNINSTALLER
+	!uninstfinalize 'cp "%1" "${KEEP_UNINSTALLER}"'
+!endif
+
 Section
 	Call CheckClosed
 	SetOutPath "$INSTDIR"
 	File /r "${FILES}\*"
+!ifdef SIGNED_UNINSTALLER
+	!pragma warning disable 6020   ; "WriteUninstaller never used"
+	File "/oname=uninstall.exe" "${SIGNED_UNINSTALLER}"
+!else
 	WriteUninstaller "$INSTDIR\uninstall.exe"
+!endif
 	CreateShortcut "$SMPROGRAMS\Better ARDOP.lnk" "$INSTDIR\better-ardop.exe"
 	WriteRegStr HKCU "${KEY}" "DisplayName" "Better ARDOP"
 	WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"

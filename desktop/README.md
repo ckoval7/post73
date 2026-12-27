@@ -24,9 +24,11 @@ Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu).
 
 ## Installers
 
-- Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux and,
+- Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux with the
+  Qt from `tools/build-qt-windows.sh` and,
   with `nsis` installed, makes a setup program. It installs for the current user
-  without an administrator. It is not signed, so Windows warns about it.
+  without an administrator. It is not signed, so Windows warns about it. Releases
+  are signed: a `v*` tag builds, signs and publishes one (`docs/signing.md`).
 - Debian and Ubuntu: `tools/package-desktop-deb.sh` makes a package for the
   release it is built on and later ones.
 
