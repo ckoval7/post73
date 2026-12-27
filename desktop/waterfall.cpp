@@ -1,0 +1,126 @@
+#include "waterfall.h"
+
+#include <QPainter>
+#include <QPainterPath>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace {
+constexpr int kAxis = 18;           /* Height of the frequency labels. */
+constexpr float kSpanHz = 3000.0f;
+constexpr float kRangeDb = 45.0f;
+constexpr int kHistory = 600;
+const QColor kGround(0x0d, 0x24, 0x36);
+
+/* Navy to pale yellow. Brightness rises all the way, so stronger always reads
+ * as brighter, also without colour vision. */
+QRgb colour(float t)
+{
+	static const float stops[][4] = {{0.00f, 13, 36, 54},   {0.30f, 28, 74, 104},
+					 {0.55f, 46, 139, 168}, {0.78f, 143, 214, 196},
+					 {1.00f, 255, 245, 200}};
+	t = std::clamp(t, 0.0f, 1.0f);
+	int i = 0;
+	while (i < 3 && t > stops[i + 1][0])
+		i++;
+	const float u = (t - stops[i][0]) / (stops[i + 1][0] - stops[i][0]);
+	auto mix = [&](int c) { return int(stops[i][c] + u * (stops[i + 1][c] - stops[i][c])); };
+	return qRgb(mix(1), mix(2), mix(3));
+}
+}
+
+Waterfall::Waterfall(QWidget *parent) : QWidget(parent)
+{
+	setFixedSize(sizeHint());
+	setAccessibleName(tr("Waterfall"));
+}
+
+void Waterfall::setGeometryOf(int bins, int firstBin, float binHz)
+{
+	m_bins = std::max(1, bins);
+	m_firstBin = firstBin;
+	m_binHz = binHz;
+	m_img = QImage(m_bins, kHistory, QImage::Format_RGB32);
+	m_img.fill(kGround);
+	m_rows = 0;
+	m_haveFloor = false;
+	update();
+}
+
+void Waterfall::setMessage(const QString &text)
+{
+	m_message = text;
+	m_rows = 0;
+	m_haveFloor = false;
+	if (!m_img.isNull())
+		m_img.fill(kGround);
+	update();
+}
+
+void Waterfall::addRow(const SpectrumRow &row)
+{
+	const int n = std::min(int(row.mag.size()), m_img.width());
+	if (n < 4)
+		return;
+	QVector<float> db(n);
+	for (int i = 0; i < n; i++)
+		db[i] = 10.0f * std::log10(row.mag[i] + 1.0f);
+
+	/* Levels follow a slowly tracked noise floor, because what counts as
+	 * loud depends on each radio's audio level. It rises slowly, so a long
+	 * transmission does not fade into the background. */
+	QVector<float> sorted = db;
+	std::nth_element(sorted.begin(), sorted.begin() + n / 4, sorted.end());
+	const float quiet = sorted[n / 4];
+	if (!m_haveFloor)
+		m_floor = quiet;
+	else
+		m_floor += (quiet > m_floor ? 0.02f : 0.25f) * (quiet - m_floor);
+	m_haveFloor = true;
+
+	uchar *bits = m_img.bits();
+	const qsizetype stride = m_img.bytesPerLine();
+	memmove(bits + stride, bits, size_t(stride) * size_t(kHistory - 1));
+	auto *top = reinterpret_cast<QRgb *>(bits);
+	for (int i = 0; i < n; i++)
+		top[i] = colour((db[i] - m_floor) / kRangeDb);
+	m_rows++;
+	update();
+}
+
+void Waterfall::paintEvent(QPaintEvent *)
+{
+	QPainter p(this);
+	const QRectF canvas(0, 0, width(), height() - kAxis);
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	QPainterPath round;
+	round.addRoundedRect(canvas, 3, 3);
+	p.setClipPath(round);
+	p.fillRect(canvas, kGround);
+	if (m_rows > 0) {
+		/* Rows map one to one onto device pixels; scaling them would
+		 * make the picture shimmer as it scrolls. */
+		const qreal dpr = devicePixelRatioF();
+		const int rows = std::min(int(std::ceil(canvas.height() * dpr)), kHistory);
+		const qreal perHz = width() / kSpanHz;
+		p.drawImage(QRectF(m_firstBin * m_binHz * perHz, 0, m_bins * m_binHz * perHz, rows / dpr),
+			    m_img, QRectF(0, 0, m_bins, rows));
+	} else {
+		p.setPen(QColor(0xc3, 0xcc, 0xd4));
+		p.drawText(canvas.adjusted(12, 8, -12, -8),
+			   Qt::AlignCenter | Qt::TextWordWrap, m_message);
+	}
+	p.restore();
+
+	QFont f = font();
+	f.setPixelSize(12);
+	p.setFont(f);
+	p.setPen(QColor(0x4a, 0x55, 0x60));
+	const QRectF axis(0, height() - kAxis, width(), kAxis);
+	p.drawText(axis, Qt::AlignLeft | Qt::AlignBottom, tr("0 Hz"));
+	p.drawText(axis, Qt::AlignHCenter | Qt::AlignBottom, tr("1500 Hz"));
+	p.drawText(axis, Qt::AlignRight | Qt::AlignBottom, tr("3000 Hz"));
+}

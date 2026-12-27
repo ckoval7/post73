@@ -1,0 +1,27 @@
+#pragma once
+#include <QImage>
+#include <QWidget>
+
+#include "telemetrytypes.h"
+
+/** What the receiver hears, 0 to 3000 Hz, newest at the top. */
+class Waterfall : public QWidget {
+	Q_OBJECT
+public:
+	explicit Waterfall(QWidget *parent = nullptr);
+	void setGeometryOf(int bins, int firstBin, float binHz);
+	void addRow(const SpectrumRow &row);
+	void setMessage(const QString &text);   /**< Shown until audio arrives. */
+	QSize sizeHint() const override { return {380, 114}; }
+
+protected:
+	void paintEvent(QPaintEvent *) override;
+
+private:
+	QImage m_img;       /* One pixel per bin across, one per device pixel down. */
+	QString m_message;
+	int m_bins = 0, m_firstBin = 0;
+	float m_binHz = 1, m_floor = 0;
+	bool m_haveFloor = false;
+	int m_rows = 0;
+};

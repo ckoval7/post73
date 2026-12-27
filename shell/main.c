@@ -212,6 +212,8 @@ static void usage(const char *me)
 		"                   so they can never end up out of step with\n"
 		"                   each other. DIR is created if missing.\n"
 		"                   Mutually exclusive with --capture/--record.\n"
+		"  --parent         stop, and unkey, when standard input closes.\n"
+		"                   For a program that runs the modem itself.\n"
 		"  --list-devices   print the audio devices and exit.\n"
 		"  --version        print the build identifier and exit.\n",
 		me);
@@ -273,6 +275,7 @@ int main(int argc, char **argv)
 	uint8_t drive = 100;
 	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
 	bool want_tlm = false;
+	bool parent = false;
 	bool ma_null_device = false;
 	const char *audio_backend = NULL;
 
@@ -348,6 +351,8 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			rigctl_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+		} else if (!strcmp(argv[i], "--parent")) {
+			parent = true;
 		} else if (!strcmp(argv[i], "--telemetry")) {
 			want_tlm = true;
 			if (i + 1 < argc && argv[i + 1][0] != '-')
@@ -424,6 +429,10 @@ int main(int argc, char **argv)
 	 * learns the controller is gone -- so leaving on Ctrl-C would leave a
 	 * transmitter keyed. */
 	ardop_install_signal_handlers();
+	if (parent && !ardop_stop_when_stdin_closes()) {
+		fprintf(stderr, "--parent: cannot watch standard input\n");
+		return 1;
+	}
 
 	static ardop_runtime rt;
 	if (!ardop_runtime_init(&rt, kRSLens, NUM_RSLENS)) {

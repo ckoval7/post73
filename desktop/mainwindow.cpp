@@ -1,0 +1,1151 @@
+#include "mainwindow.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QHeaderView>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QStyledItemDelegate>
+#include <QPainter>
+#include <QToolBar>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "addressbook.h"
+#include "composewindow.h"
+#include "gatewaydialog.h"
+#include "settingsdialog.h"
+
+namespace {
+constexpr int CountRole = Qt::UserRole + 1;
+
+/* A folder row: icon, name, and the number waiting at the right. */
+class FolderDelegate : public QStyledItemDelegate {
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+	QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return {180, 36}; }
+	void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
+	{
+		p->save();
+		p->setRenderHint(QPainter::Antialiasing);
+		const QRect r = o.rect.adjusted(0, 1, 0, -1);
+		const bool on = o.state & QStyle::State_Selected;
+		if (on || (o.state & QStyle::State_MouseOver)) {
+			p->setPen(Qt::NoPen);
+			p->setBrush(on ? QColor(0xd9, 0xe6, 0xf4) : QColor(0xe9, 0xee, 0xf3));
+			p->drawRoundedRect(r, 4, 4);
+		}
+		if (on && (o.state & QStyle::State_HasFocus)) {
+			p->setPen(QColor(0x1b, 0x5a, 0x9e));
+			p->setBrush(Qt::NoBrush);
+			p->drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4);
+		}
+		i.data(Qt::DecorationRole).value<QIcon>().paint(p, QRect(r.x() + 10, r.y() + 7, 20, 20));
+		QFont f = o.font;
+		f.setWeight(on ? QFont::DemiBold : QFont::Normal);
+		p->setFont(f);
+		p->setPen(QColor(0x1d, 0x23, 0x29));
+		p->drawText(r.adjusted(40, 0, -40, 0), Qt::AlignVCenter, i.data().toString());
+		if (const int n = i.data(CountRole).toInt()) {
+			f.setWeight(QFont::DemiBold);
+			f.setPixelSize(13);
+			p->setFont(f);
+			p->setPen(QColor(0x1b, 0x5a, 0x9e));
+			p->drawText(r.adjusted(0, 0, -10, 0), Qt::AlignVCenter | Qt::AlignRight, QString::number(n));
+		}
+		p->restore();
+	}
+};
+
+/* Whole rows, without the dotted box around one cell. */
+class RowDelegate : public QStyledItemDelegate {
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+	void initStyleOption(QStyleOptionViewItem *o, const QModelIndex &i) const override
+	{
+		QStyledItemDelegate::initStyleOption(o, i);
+		o->state &= ~QStyle::State_HasFocus;
+	}
+};
+
+QString quoted(const MailMessage &m)
+{
+	QString out = QCoreApplication::translate("MainWindow", "\n\nOn %1, %2 wrote:\n")
+			      .arg(QLocale().toString(m.date, "MMM d yyyy HH:mm"), m.from);
+	for (const QString &line : m.body.trimmed().split('\n'))
+		out += "> " + line + '\n';
+	return out;
+}
+
+QString prefixed(const QString &prefix, const QString &subject)
+{
+	return subject.startsWith(prefix, Qt::CaseInsensitive) ? subject : prefix + ' ' + subject;
+}
+}
+
+MainWindow::MainWindow() : m_settings(Settings::load())
+{
+	m_station = new Station(this);
+	m_pat = new PatClient(this);
+	m_telemetry = new TelemetryClient(this);
+
+	setWindowTitle(tr("Better ARDOP"));
+	resize(1280, 820);
+	setMinimumSize(980, 620);
+	buildMenus();
+	buildCentre();
+	connectStation();
+
+	m_panel->setHeadersFirst(m_settings.headersFirst);
+	m_panel->setGateways(m_log.recent());
+	setModem(false, tr("Starting the modem"));
+	m_folders->setCurrentRow(Inbox);
+	updateActions();
+	updateSession();
+
+	const QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
+	restoreGeometry(geometry.value("geometry").toByteArray());
+}
+
+void MainWindow::buildMenus()
+{
+	auto icon = [](const char *n) { return QIcon(QStringLiteral(":/icons/%1.svg").arg(QLatin1String(n))); };
+	auto add = [this](QMenu *m, const QString &text, auto slot, const QKeySequence &key = {}) {
+		QAction *a = m->addAction(text);
+		a->setShortcut(key);
+		connect(a, &QAction::triggered, this, slot);
+		return a;
+	};
+
+	QMenu *file = menuBar()->addMenu(tr("&File"));
+	QAction *write = add(file, tr("&New message"), [this] { compose({}); }, QKeySequence::New);
+	write->setIcon(icon("new"));
+	file->addSeparator();
+	m_settingsAct = add(file, tr("&Settings\u2026"), [this] { editSettings(false); }, QKeySequence("Ctrl+,"));
+	file->addSeparator();
+	add(file, tr("E&xit"), [this] { close(); }, QKeySequence::Quit);
+
+	QMenu *edit = menuBar()->addMenu(tr("&Edit"));
+	add(edit, tr("&Copy"), [this] { m_text->copy(); }, QKeySequence::Copy);
+	add(edit, tr("Select &all"), [this] { m_text->setFocus(); m_text->selectAll(); }, QKeySequence::SelectAll);
+	edit->addSeparator();
+	add(edit, tr("&Search messages"), [this] { m_search->setFocus(); m_search->selectAll(); }, QKeySequence::Find);
+
+	QMenu *view = menuBar()->addMenu(tr("&View"));
+	const QString names[] = {tr("&Inbox"), tr("&Outbox"), tr("&Sent"), tr("&Drafts"), tr("&Archive")};
+	for (int i = 0; i < Folders; i++)
+		add(view, names[i], [this, i] { m_folders->setCurrentRow(i); }, QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)));
+	view->addSeparator();
+	add(view, tr("&Refresh"), [this] { refresh(); }, QKeySequence::Refresh);
+
+	QMenu *message = menuBar()->addMenu(tr("&Message"));
+	m_reply = add(message, tr("&Reply"), [this] { reply(false); }, QKeySequence("Ctrl+R"));
+	m_reply->setIcon(icon("reply"));
+	m_replyAll = add(message, tr("Reply to &all"), [this] { reply(true); }, QKeySequence("Ctrl+Shift+R"));
+	m_forward = add(message, tr("&Forward"), [this] { forward(); }, QKeySequence("Ctrl+Shift+F"));
+	m_forward->setIcon(icon("forward"));
+	message->addSeparator();
+	m_archive = add(message, tr("Move to Ar&chive"), [this] { archiveSelected(); }, QKeySequence("Ctrl+E"));
+	m_unread = add(message, tr("Mark as &unread"), [this] { markUnread(); }, QKeySequence("Ctrl+U"));
+	m_delete = add(message, tr("&Delete"), [this] { removeSelected(); }, QKeySequence::Delete);
+	m_delete->setIcon(icon("delete"));
+
+	QMenu *radio = menuBar()->addMenu(tr("&Radio"));
+	m_connectAct = add(radio, tr("&Connect"), [this] { connectNow(); }, QKeySequence("F9"));
+	m_stopAct = add(radio, tr("&Stop"), [this] { stopSession(); }, QKeySequence("Ctrl+."));
+	radio->addSeparator();
+	m_findAct = add(radio, tr("&Find a gateway\u2026"), [this] { findGateway(); }, QKeySequence("Ctrl+G"));
+	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
+
+	QMenu *tools = menuBar()->addMenu(tr("&Tools"));
+	QAction *book = add(tools, tr("&Address book"), [this] { openAddressBook(); }, QKeySequence("Ctrl+B"));
+	book->setIcon(icon("contacts"));
+	add(tools, tr("Open the &log folder"),
+	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
+
+	QMenu *help = menuBar()->addMenu(tr("&Help"));
+	add(help, tr("&About Better ARDOP"), [this] {
+		QMessageBox::about(this, tr("About Better ARDOP"),
+			tr("<h3>Better ARDOP</h3><p>Winlink mail over HF radio.</p>"
+			   "<p>The modem is based on <a href='https://github.com/rfb/ardopb'>ardopb</a>. "
+			   "Winlink messaging is by <a href='https://getpat.io'>Pat</a>, "
+			   "\u00a9 Martin Hebnes Pedersen LA5NTA. Both use the MIT License. "
+			   "The window uses Qt %1, under the LGPL.</p>").arg(QLatin1String(qVersion())));
+	});
+
+	auto *bar = new QToolBar(tr("Toolbar"));
+	bar->setMovable(false);
+	bar->setContextMenuPolicy(Qt::PreventContextMenu);
+	bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	bar->setIconSize({20, 20});
+	bar->addAction(write);
+	bar->addSeparator();
+	bar->addAction(m_reply);
+	bar->addAction(m_forward);
+	bar->addAction(m_delete);
+	bar->addSeparator();
+	bar->addAction(book);
+	auto *gap = new QWidget;
+	gap->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+	bar->addWidget(gap);
+	m_search = new QLineEdit;
+	m_search->setPlaceholderText(tr("Search messages"));
+	m_search->setAccessibleName(tr("Search messages"));
+	m_search->setClearButtonEnabled(true);
+	m_search->setFixedWidth(220);
+	bar->addWidget(m_search);
+	addToolBar(bar);
+	setContextMenuPolicy(Qt::NoContextMenu);
+	/* Mnemonics are for the menus only. */
+	for (QAction *a : {write, m_reply, m_forward, m_delete, book})
+		a->setIconText(a->text().remove('&'));
+}
+
+void MainWindow::buildCentre()
+{
+	m_folders = new QListWidget;
+	m_folders->setObjectName("folders");
+	m_folders->setAccessibleName(tr("Folders"));
+	m_folders->setFixedWidth(200);
+	m_folders->setItemDelegate(new FolderDelegate(this));
+	m_folders->setMouseTracking(true);
+	const struct { const char *icon; QString name; } folders[] = {
+		{"inbox", tr("Inbox")}, {"outbox", tr("Outbox")}, {"sent", tr("Sent")},
+		{"drafts", tr("Drafts")}, {"archive", tr("Archive")}};
+	for (const auto &f : folders)
+		m_folders->addItem(new QListWidgetItem(
+			QIcon(QStringLiteral(":/icons/%1.svg").arg(QLatin1String(f.icon))), f.name));
+
+	m_model = new MailModel(this);
+	m_filter = new QSortFilterProxyModel(this);
+	m_filter->setSourceModel(m_model);
+	m_filter->setSortRole(MailModel::SortRole);
+	m_filter->setFilterRole(MailModel::SearchRole);
+	m_filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
+	m_table = new QTableView;
+	m_table->setModel(m_filter);
+	m_table->setAccessibleName(tr("Messages"));
+	m_table->setItemDelegate(new RowDelegate(this));
+	m_table->setShowGrid(false);
+	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	m_table->setTabKeyNavigation(false);
+	m_table->setSortingEnabled(true);
+	m_table->sortByColumn(MailModel::When, Qt::DescendingOrder);
+	m_table->verticalHeader()->hide();
+	m_table->verticalHeader()->setDefaultSectionSize(34);
+	QHeaderView *h = m_table->horizontalHeader();
+	h->setHighlightSections(false);
+	h->setSectionResizeMode(MailModel::Who, QHeaderView::Interactive);
+	h->setSectionResizeMode(MailModel::Subject, QHeaderView::Stretch);
+	h->setSectionResizeMode(MailModel::When, QHeaderView::Interactive);
+	h->setSectionResizeMode(MailModel::Size, QHeaderView::Fixed);
+	h->resizeSection(MailModel::Who, 215);
+	h->resizeSection(MailModel::When, 190);
+	h->resizeSection(MailModel::Size, 110);
+
+	m_subject = new QLabel;
+	m_subject->setObjectName("readerSubject");
+	m_subject->setWordWrap(true);
+	m_subject->setTextFormat(Qt::PlainText);
+	m_subject->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_meta = new QLabel;
+	m_meta->setProperty("role", "caption");
+	m_meta->setWordWrap(true);
+	m_meta->setTextFormat(Qt::PlainText);
+	m_meta->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_text = new QTextBrowser;
+	m_text->setAccessibleName(tr("Message text"));
+	m_text->document()->setDocumentMargin(0);
+	m_files = new QWidget;
+	new QHBoxLayout(m_files);
+	m_files->layout()->setContentsMargins(0, 0, 0, 0);
+	m_empty = new QLabel;
+	m_empty->setProperty("role", "caption");
+	m_empty->setAlignment(Qt::AlignCenter);
+	m_empty->setWordWrap(true);
+	m_reader = new QWidget;
+	m_reader->setObjectName("reader");
+	auto *r = new QVBoxLayout(m_reader);
+	r->setContentsMargins(24, 18, 24, 12);
+	r->setSpacing(10);
+	r->addWidget(m_subject);
+	r->addWidget(m_meta);
+	r->addWidget(m_files);
+	r->addWidget(m_text, 1);
+	r->addWidget(m_empty, 1);
+
+	auto *split = new QSplitter(Qt::Vertical);
+	split->setChildrenCollapsible(false);
+	split->addWidget(m_table);
+	split->addWidget(m_reader);
+	split->setSizes({200, 260});
+	split->setStretchFactor(0, 2);
+	split->setStretchFactor(1, 3);
+
+	auto *mail = new QHBoxLayout;
+	mail->setSpacing(0);
+	mail->addWidget(m_folders);
+	mail->addWidget(split, 1);
+	m_panel = new RadioPanel;
+	auto *centre = new QWidget;
+	auto *all = new QVBoxLayout(centre);
+	all->setContentsMargins(0, 0, 0, 0);
+	all->setSpacing(0);
+	all->addLayout(mail, 1);
+	all->addWidget(m_panel);
+	setCentralWidget(centre);
+
+	m_dot = new QLabel;
+	m_dot->setObjectName("stationDot");
+	m_dot->setFixedWidth(26);
+	m_stRadio = new QLabel;
+	m_stChannel = new QLabel;
+	m_stSession = new QLabel;
+	m_stLast = new QLabel;
+	statusBar()->setSizeGripEnabled(false);
+	statusBar()->addWidget(m_dot);
+	statusBar()->addWidget(m_stRadio);
+	statusBar()->addWidget(m_stChannel);
+	statusBar()->addWidget(m_stSession, 1);
+	statusBar()->addPermanentWidget(m_stLast);
+
+	connect(m_folders, &QListWidget::currentRowChanged, this, [this] {
+		m_keep.clear();
+		clearReader();
+		loadFolder();
+	});
+	connect(m_search, &QLineEdit::textChanged, this, [this](const QString &t) {
+		m_filter->setFilterFixedString(t.trimmed());
+		selectionChanged();
+	});
+	connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+		[this] { selectionChanged(); });
+	connect(m_table, &QTableView::doubleClicked, this, [this] {
+		MailMessage m;
+		if (folder() == Drafts && selected(&m))
+			compose(m);
+	});
+	connect(m_panel, &RadioPanel::connectPressed, this, &MainWindow::connectNow);
+	connect(m_panel, &RadioPanel::stopPressed, this, &MainWindow::stopSession);
+	connect(m_panel, &RadioPanel::findPressed, this, &MainWindow::findGateway);
+	connect(m_panel, &RadioPanel::headersFirstChanged, this, [this](bool on) {
+		m_settings.headersFirst = on;
+		m_settings.save();
+		reloadPat({});
+	});
+}
+
+void MainWindow::connectStation()
+{
+	connect(m_station, &Station::started, this, [this] {
+		m_pat->start(m_station->patPort());
+		m_telemetry->start("127.0.0.1", m_station->telemetryPort());
+	});
+	connect(m_station, &Station::modemUp, this, [this] {
+		setModem(true, {});
+		/* Pat looks for the radio's frequency control only when it
+		 * starts, so it has to look again now. */
+		reloadPat({});
+	});
+	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
+	connect(m_station, &Station::frequency, this, [this](quint64 hz) {
+		m_hz = hz;
+		m_panel->setFrequency(hz);
+	});
+	connect(m_station, &Station::patFailed, this, [this](const QString &why) {
+		m_empty->setText(why);
+		if (isVisible())
+			QMessageBox::warning(this, windowTitle(), why);
+	});
+
+	connect(m_telemetry, &PanelSource::connectionChanged, this, [this](bool up) {
+		if (up)
+			m_panel->waterfall()->setGeometryOf(m_telemetry->bins(), m_telemetry->firstBin(),
+							    m_telemetry->binHz());
+	});
+	connect(m_telemetry, &PanelSource::spectrum, this, [this](const SpectrumRow &r) {
+		m_panel->waterfall()->addRow(r);
+	});
+	connect(m_telemetry, &PanelSource::audioLevel, this,
+		[this](float rms, float peak) { m_panel->setLevel(rms, peak); });
+	connect(m_telemetry, &PanelSource::status, this, &MainWindow::onLink);
+
+	connect(m_pat, &PatClient::readyChanged, this, [this](bool ready) {
+		if (ready)
+			refresh();
+		updateSession();
+	});
+	connect(m_pat, &PatClient::mailboxChanged, this, &MainWindow::refresh);
+	connect(m_pat, &PatClient::status, this,
+		[this](bool dialing, bool connected) { onStatus(dialing, connected); });
+	connect(m_pat, &PatClient::progress, this, [this](const QJsonObject &p) {
+		const int total = p["bytes_total"].toInt();
+		if (p["done"].toBool() || total <= 0) {
+			m_progress.clear();
+		} else {
+			QString subject = p["subject"].toString();
+			if (subject.isEmpty())
+				subject = p["mid"].toString();
+			const int percent = qBound(0, int(100.0 * p["bytes_transferred"].toInt() / total), 100);
+			m_progress = (p["receiving"].toBool() ? tr("Receiving \u201c%1\u201d, %2%")
+							     : tr("Sending \u201c%1\u201d, %2%"))
+					     .arg(subject).arg(percent);
+		}
+		updateSession();
+	});
+	connect(m_pat, &PatClient::prompt, this, &MainWindow::onPrompt);
+	connect(m_pat, &PatClient::promptGone, this, [this](const QString &id) {
+		if (id != m_promptId)
+			return;
+		m_promptId.clear();
+		if (m_prompt)
+			m_prompt->reject();
+		updateSession();
+	});
+	connect(m_pat, &PatClient::logLine, this, [this](const QString &l) {
+		/* " QSX " is Pat putting the radio back, never the reason a call ended. */
+		if (m_session != RadioPanel::Session::None && !l.contains(" QSX "))
+			m_lastLog = l;
+	});
+}
+
+/* --- starting up and settings ---------------------------------------------- */
+
+void MainWindow::begin()
+{
+	if (!m_settings.complete()) {
+		m_station->importFromPat(&m_settings);
+		editSettings(true);
+		if (!m_settings.complete()) {
+			setModem(false, tr("Not set up"));
+			m_empty->setText(tr("Choose File > Settings to enter your callsign and start."));
+			return;
+		}
+	} else {
+		applySettings();
+	}
+}
+
+void MainWindow::editSettings(bool firstRun)
+{
+	SettingsDialog d(m_settings, m_station->hasPassword(), firstRun, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	/* A session may have been started from the keyboard meanwhile. */
+	if (m_session != RadioPanel::Session::None)
+		return;
+	m_settings = d.settings();
+	m_settings.save();
+	applySettings();
+	if (!d.newPassword().isEmpty()) {
+		m_station->setPassword(d.newPassword());
+		reloadPat({});
+	}
+}
+
+void MainWindow::applySettings()
+{
+	setWindowTitle(tr("Better ARDOP: %1").arg(m_settings.callsign));
+	m_panel->setRadio(tr("Thetis over TCI"));
+	setModem(false, tr("Starting the modem"));
+	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+	m_station->start(m_settings);
+	QGuiApplication::restoreOverrideCursor();
+	refresh();
+}
+
+/* Pat reads its settings only when told to. It cannot be told while a session
+ * is running, because that ends the session. */
+void MainWindow::reloadPat(std::function<void(bool)> then)
+{
+	if (m_session != RadioPanel::Session::None || !m_settings.complete()) {
+		if (then)
+			then(false);
+		return;
+	}
+	m_station->writePatConfig(m_settings);
+	m_pat->reload([then](bool ok, const QByteArray &) {
+		if (then)
+			then(ok);
+	});
+}
+
+void MainWindow::closeEvent(QCloseEvent *e)
+{
+	if (m_session != RadioPanel::Session::None
+	    && QMessageBox::question(this, windowTitle(),
+				     tr("A session with %1 is in progress. End it and exit?").arg(m_gateway.call))
+		       != QMessageBox::Yes) {
+		e->ignore();
+		return;
+	}
+	for (QWidget *w : QApplication::topLevelWidgets())
+		if (auto *c = qobject_cast<ComposeWindow *>(w); c && !c->close()) {
+			e->ignore();
+			return;
+		}
+	QSettings geometry(Files::path("window.ini"), QSettings::IniFormat);
+	geometry.setValue("geometry", saveGeometry());
+	hide();
+	m_pat->stop();
+	m_station->stop();
+	e->accept();
+	QCoreApplication::quit();
+}
+
+/* --- mail ------------------------------------------------------------------ */
+
+MainWindow::Folder MainWindow::folder() const { return Folder(std::max(0, m_folders->currentRow())); }
+
+QString MainWindow::box(Folder f)
+{
+	switch (f) {
+	case Inbox: return "in";
+	case Outbox: return "out";
+	case Sent: return "sent";
+	case Archive: return "archive";
+	default: return {};
+	}
+}
+
+void MainWindow::refresh()
+{
+	loadFolder();
+	updateCounts();
+}
+
+void MainWindow::loadFolder()
+{
+	const Folder f = folder();
+	if (f == Drafts) {
+		showList(drafts());
+		return;
+	}
+	if (!m_pat->ready()) {
+		showList({});
+		return;
+	}
+	m_pat->list(box(f), [this, f](bool ok, QList<MailMessage> list) {
+		if (f != folder() || !ok)
+			return;
+		/* Pat's list leaves out the size, but its file on disk is the
+		 * message as it goes over the air, before compression. */
+		for (MailMessage &m : list) {
+			const QFileInfo i(QStringLiteral("%1/%2/%3/%4.b2f")
+						  .arg(m_station->mailboxDir(), m_settings.callsign, box(f), m.mid));
+			if (i.exists())
+				m.size = i.size();
+		}
+		showList(list);
+	});
+}
+
+void MainWindow::showList(const QList<MailMessage> &list)
+{
+	const QString keep = m_keep;
+	{
+		const QSignalBlocker quiet(m_table->selectionModel());
+		m_model->set(list, folder() == Outbox || folder() == Sent || folder() == Drafts);
+	}
+	const int row = m_model->find(keep);
+	if (row >= 0) {
+		const QSignalBlocker quiet(m_table->selectionModel());
+		m_table->selectRow(m_filter->mapFromSource(m_model->index(row, 0)).row());
+	}
+	selectionChanged();
+}
+
+bool MainWindow::selected(MailMessage *m) const
+{
+	const QModelIndexList rows = m_table->selectionModel()->selectedRows();
+	if (rows.isEmpty())
+		return false;
+	*m = m_model->at(m_filter->mapToSource(rows.first()).row());
+	return true;
+}
+
+void MainWindow::selectionChanged()
+{
+	MailMessage m;
+	if (!selected(&m)) {
+		m_keep.clear();
+		clearReader();
+		updateActions();
+		return;
+	}
+	const bool already = m_open.mid == m.mid && m_keep == m.mid;
+	m_keep = m.mid;
+	updateActions();
+	if (already)
+		return;
+	const Folder f = folder();
+	if (f == Drafts) {
+		showMessage(m);
+		return;
+	}
+	m_pat->fetch(box(f), m.mid, [this, f, m](bool ok, const MailMessage &full) {
+		if (f != folder() || m_keep != m.mid)
+			return;
+		if (!ok) {
+			clearReader();
+			return;
+		}
+		showMessage(full);
+		updateActions();
+		if (m.unread) {
+			m_pat->setRead(box(f), m.mid, true, [this](bool, const QByteArray &) { updateCounts(); });
+			const int row = m_model->find(m.mid);
+			if (row >= 0)
+				m_model->markRead(row, true);
+		}
+	});
+}
+
+void MainWindow::showMessage(const MailMessage &m)
+{
+	m_open = m;
+	m_subject->setText(m.subject.isEmpty() ? tr("(no subject)") : m.subject);
+	const QString day = whenText(m.date, false), at = m.date.toString("HH:mm");
+	QString meta = folder() == Drafts
+		? tr("Draft to %1. Double-click it in the list to go on writing.")
+			  .arg(m.to.isEmpty() ? tr("nobody yet") : m.to.join(", "))
+		: tr("From %1 to %2, %3 at %4").arg(m.from, m.to.join(", "), day, at);
+	if (!m.cc.isEmpty())
+		meta += tr("\nCopy to %1").arg(m.cc.join(", "));
+	m_meta->setText(meta);
+	/* Plain text only: this came over the air from a stranger. */
+	m_text->setPlainText(m.body);
+
+	auto *row = static_cast<QHBoxLayout *>(m_files->layout());
+	while (QLayoutItem *i = row->takeAt(0)) {
+		if (i->widget())
+			i->widget()->deleteLater();
+		delete i;
+	}
+	for (const Attachment &a : m.files) {
+		auto *b = new QPushButton(QIcon(":/icons/attach.svg"),
+					  QStringLiteral("%1 (%2)").arg(a.name, sizeText(a.size)));
+		b->setToolTip(tr("Save this attachment"));
+		b->setEnabled(folder() != Drafts);
+		connect(b, &QPushButton::clicked, this, [this, name = a.name] { saveAttachment(name); });
+		row->addWidget(b);
+	}
+	row->addStretch();
+	m_files->setVisible(!m.files.isEmpty());
+	m_subject->show();
+	m_meta->show();
+	m_text->show();
+	m_empty->hide();
+}
+
+void MainWindow::clearReader()
+{
+	m_open = {};
+	m_subject->hide();
+	m_meta->hide();
+	m_text->clear();
+	m_text->hide();
+	m_files->hide();
+	m_empty->show();
+	if (!m_settings.complete())
+		return;
+	if (m_filter->rowCount() > 0)
+		m_empty->setText(tr("Choose a message to read it here."));
+	else if (!m_search->text().trimmed().isEmpty())
+		m_empty->setText(tr("No messages in this folder match the search."));
+	else if (folder() == Outbox)
+		m_empty->setText(tr("Nothing is waiting to be sent."));
+	else
+		m_empty->setText(tr("This folder is empty."));
+}
+
+void MainWindow::updateActions()
+{
+	const Folder f = folder();
+	MailMessage m;
+	const bool any = selected(&m), loaded = any && m_open.mid == m.mid;
+	m_reply->setEnabled(loaded && (f == Inbox || f == Archive));
+	m_replyAll->setEnabled(m_reply->isEnabled());
+	m_forward->setEnabled(loaded && f != Drafts);
+	m_delete->setEnabled(any);
+	m_archive->setEnabled(any && (f == Inbox || f == Sent));
+	m_unread->setEnabled(any && f == Inbox);
+}
+
+void MainWindow::updateCounts()
+{
+	auto set = [this](int f, int n) {
+		m_folders->item(f)->setData(CountRole, n);
+		m_folders->item(f)->setData(Qt::AccessibleTextRole,
+			n ? tr("%1, %2").arg(m_folders->item(f)->text()).arg(n) : m_folders->item(f)->text());
+	};
+	set(Drafts, int(drafts().size()));
+	if (!m_pat->ready())
+		return;
+	m_pat->list("in", [set](bool ok, const QList<MailMessage> &l) {
+		if (ok)
+			set(Inbox, int(std::count_if(l.begin(), l.end(), [](const MailMessage &m) { return m.unread; })));
+	});
+	m_pat->list("out", [this, set](bool ok, const QList<MailMessage> &l) {
+		if (!ok)
+			return;
+		m_waiting = int(l.size());
+		set(Outbox, m_waiting);
+		updateSession();
+	});
+}
+
+QList<MailMessage> MainWindow::drafts() const
+{
+	QList<MailMessage> l;
+	for (const QJsonValue &v : Files::read(Files::path("drafts.json")).array())
+		l << MailMessage::fromJson(v.toObject());
+	return l;
+}
+
+void MainWindow::storeDrafts(const QList<MailMessage> &l)
+{
+	QJsonArray a;
+	for (const MailMessage &m : l)
+		a << m.toJson();
+	if (!Files::write(Files::path("drafts.json"), QJsonDocument(a)))
+		failed(tr("The draft could not be saved."), {});
+	refresh();
+}
+
+void MainWindow::compose(const MailMessage &m)
+{
+	if (!m_settings.complete())
+		return;
+	/* A draft that is already open comes to the front instead. */
+	if (!m.mid.isEmpty())
+		for (QWidget *w : QApplication::topLevelWidgets())
+			if (auto *c = qobject_cast<ComposeWindow *>(w); c && c->draftId() == m.mid) {
+				c->raise();
+				c->activateWindow();
+				return;
+			}
+	auto without = [this](const QString &id) {
+		QList<MailMessage> l = drafts();
+		l.erase(std::remove_if(l.begin(), l.end(), [&](const MailMessage &d) { return d.mid == id; }), l.end());
+		return l;
+	};
+	auto *w = new ComposeWindow(m_pat, m);
+	connect(w, &ComposeWindow::draftSaved, this, [this, without](MailMessage d) {
+		d.from = m_settings.callsign;
+		storeDrafts(without(d.mid) << d);
+	});
+	connect(w, &ComposeWindow::queued, this, [this, without](const QString &id) {
+		if (id.isEmpty())
+			refresh();
+		else
+			storeDrafts(without(id));
+	});
+	w->show();
+}
+
+void MainWindow::reply(bool all)
+{
+	MailMessage m;
+	m.to = {m_open.from};
+	if (all) {
+		for (const QString &a : m_open.to + m_open.cc)
+			if (a.compare(m_settings.callsign, Qt::CaseInsensitive) != 0 && !m.to.contains(a))
+				m.cc << a;
+	}
+	m.subject = prefixed("Re:", m_open.subject);
+	m.body = quoted(m_open);
+	m.peerToPeer = m_open.peerToPeer;
+	compose(m);
+}
+
+void MainWindow::forward()
+{
+	MailMessage m;
+	m.subject = prefixed("Fw:", m_open.subject);
+	m.body = quoted(m_open);
+	if (m_open.files.isEmpty()) {
+		compose(m);
+		return;
+	}
+	/* Collect the attachments, then open the window once with all of them. */
+	auto building = std::make_shared<MailMessage>(m);
+	auto left = std::make_shared<int>(int(m_open.files.size()));
+	for (const Attachment &a : m_open.files)
+		m_pat->fetchAttachment(box(folder()), m_open.mid, a.name,
+			[this, building, left, a](bool ok, const QByteArray &data) {
+				if (ok)
+					building->files << Attachment {a.name, data.size(), data};
+				else
+					failed(tr("The attachment %1 could not be read.").arg(a.name), data);
+				if (--*left == 0)
+					compose(*building);
+			});
+}
+
+void MainWindow::removeSelected()
+{
+	MailMessage m;
+	if (!selected(&m))
+		return;
+	const Folder f = folder();
+	const QString what = f == Outbox ? tr("Delete \u201c%1\u201d? It has not been sent.")
+					 : tr("Delete \u201c%1\u201d? This can't be undone.");
+	QMessageBox ask(QMessageBox::Question, tr("Delete message"), what.arg(m.subject),
+			QMessageBox::Cancel, this);
+	ask.setTextFormat(Qt::PlainText);
+	QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+	ask.setDefaultButton(QMessageBox::Cancel);
+	ask.exec();
+	if (ask.clickedButton() != yes)
+		return;
+	m_keep.clear();
+	if (f == Drafts) {
+		QList<MailMessage> l = drafts();
+		l.erase(std::remove_if(l.begin(), l.end(), [&](const MailMessage &d) { return d.mid == m.mid; }), l.end());
+		storeDrafts(l);
+		return;
+	}
+	m_pat->remove(box(f), m.mid, [this](bool ok, const QByteArray &why) {
+		if (!ok)
+			failed(tr("The message could not be deleted."), why);
+		refresh();
+	});
+}
+
+void MainWindow::archiveSelected()
+{
+	MailMessage m;
+	if (!selected(&m))
+		return;
+	m_keep.clear();
+	m_pat->move(box(folder()), m.mid, "archive", [this](bool ok, const QByteArray &why) {
+		if (!ok)
+			failed(tr("The message could not be archived."), why);
+		refresh();
+	});
+}
+
+void MainWindow::markUnread()
+{
+	MailMessage m;
+	if (!selected(&m))
+		return;
+	m_keep.clear();
+	m_table->clearSelection();
+	m_pat->setRead(box(folder()), m.mid, false, [this](bool, const QByteArray &) { refresh(); });
+}
+
+void MainWindow::saveAttachment(const QString &name)
+{
+	/* The name came with the message, so only its last part is offered. */
+	const QString suggested = QFileInfo(QString(name).replace('\\', '/')).fileName();
+	const QString path = QFileDialog::getSaveFileName(
+		this, tr("Save attachment"),
+		QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + '/' + suggested);
+	if (path.isEmpty())
+		return;
+	m_pat->fetchAttachment(box(folder()), m_open.mid, name, [this, path](bool ok, const QByteArray &data) {
+		QFile f(path);
+		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
+			failed(tr("The attachment could not be saved."), ok ? f.errorString().toUtf8() : data);
+	});
+}
+
+void MainWindow::openAddressBook()
+{
+	AddressBook d(this);
+	connect(&d, &AddressBook::writeTo, this, [this](const QString &a) {
+		MailMessage m;
+		if (!a.isEmpty())
+			m.to = {a};
+		compose(m);
+	});
+	d.exec();
+}
+
+void MainWindow::failed(const QString &what, const QByteArray &why)
+{
+	QMessageBox b(QMessageBox::Warning, windowTitle(), what, QMessageBox::Ok, this);
+	b.setInformativeText(QString::fromUtf8(why));
+	b.exec();
+}
+
+/* --- radio ----------------------------------------------------------------- */
+
+bool MainWindow::canConnect() const { return m_modemUp && m_pat->ready(); }
+
+void MainWindow::setModem(bool up, const QString &why)
+{
+	m_modemUp = up;
+	m_dot->setPixmap([up] {
+		QPixmap p(26, 18);
+		p.fill(Qt::transparent);
+		QPainter q(&p);
+		q.setRenderHint(QPainter::Antialiasing);
+		q.setPen(QPen(QColor(up ? "#2f8a57" : "#7d8a96"), 1.5));
+		q.setBrush(up ? QBrush(QColor("#2f8a57")) : QBrush(Qt::NoBrush));
+		q.drawEllipse(QRectF(12, 4.5, 9, 9));
+		return p;
+	}());
+	m_stRadio->setText(up ? tr("Radio connected") : tr("Radio not connected"));
+	m_stChannel->clear();
+	m_panel->waterfall()->setMessage(up ? tr("Waiting for receive audio") : why);
+	m_panel->clearLevel();
+	updateSession();
+}
+
+void MainWindow::onLink(const LinkStatus &s)
+{
+	m_stChannel->setText(s.ptt ? tr("Transmitting") : s.busy ? tr("Channel busy") : tr("Channel clear"));
+}
+
+void MainWindow::updateSession()
+{
+	using S = RadioPanel::Session;
+	m_panel->setSession(m_session, canConnect());
+	const bool idle = m_session == S::None;
+	m_connectAct->setEnabled(idle && canConnect());
+	m_stopAct->setEnabled(!idle);
+	m_findAct->setEnabled(idle && m_pat->ready());
+	m_enterAct->setEnabled(idle);
+	m_settingsAct->setEnabled(idle);
+
+	QString session = tr("Not in a session"), note;
+	switch (m_session) {
+	case S::None:
+		if (m_waiting == 1)
+			note = tr("1 message waiting to send");
+		else if (m_waiting > 1)
+			note = tr("%1 messages waiting to send").arg(m_waiting);
+		break;
+	case S::Calling:
+		session = tr("Calling %1").arg(m_gateway.call);
+		note = m_promptId.isEmpty() ? tr("Calling %1\u2026").arg(m_gateway.call)
+					    : tr("Waiting for a clear channel\u2026");
+		break;
+	case S::Connected:
+		session = tr("Connected to %1").arg(m_gateway.call);
+		note = m_progress.isEmpty() ? tr("Connected to %1").arg(m_gateway.call) : m_progress;
+		break;
+	case S::Ending:
+		session = m_answered ? tr("Ending the session") : tr("Stopping the call");
+		note = session + tr("\u2026");
+		break;
+	}
+	m_stSession->setText(session);
+	m_panel->setNote(note);
+	const QDateTime last = m_log.lastConnected();
+	m_stLast->setText(last.isValid()
+		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
+		: QString());
+}
+
+void MainWindow::findGateway()
+{
+	GatewayDialog d(m_pat, &m_log, m_settings, canConnect(), this);
+	Gateway g;
+	if (d.exec() != QDialog::Accepted || !d.chosen(&g))
+		return;
+	m_log.use(g);
+	m_panel->setGateways(m_log.recent());
+	connectNow();
+}
+
+void MainWindow::enterGateway()
+{
+	EnterGatewayDialog d(m_hz, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	m_log.use(d.gateway());
+	m_panel->setGateways(m_log.recent());
+}
+
+void MainWindow::connectNow()
+{
+	if (m_session != RadioPanel::Session::None || !canConnect())
+		return;
+	if (!m_panel->currentGateway(&m_gateway)) {
+		findGateway();
+		return;
+	}
+	m_log.use(m_gateway);
+	m_panel->setGateways(m_log.recent());
+	m_session = RadioPanel::Session::Calling;
+	m_answered = m_stopped = false;
+	m_progress.clear();
+	m_lastLog.clear();
+	updateSession();
+	const quint64 run = ++m_run;
+	m_pat->connectTo(m_gateway.url(), [this, run](bool ok, const QByteArray &why) {
+		if (run == m_run)
+			sessionOver(ok, why);
+	});
+}
+
+void MainWindow::stopSession()
+{
+	if (m_session == RadioPanel::Session::None)
+		return;
+	const bool again = m_session == RadioPanel::Session::Ending;
+	m_stopped = true;
+	if (!m_promptId.isEmpty())
+		m_pat->answerPrompt(m_promptId, "abort");
+	else
+		m_pat->disconnectNow(again || !m_answered);   /* Nobody to say goodbye to before an answer. */
+	m_session = RadioPanel::Session::Ending;
+	updateSession();
+}
+
+void MainWindow::onStatus(bool dialing, bool connected)
+{
+	Q_UNUSED(dialing);
+	if (!connected || m_answered || m_session == RadioPanel::Session::None)
+		return;
+	m_answered = true;
+	m_log.record(m_gateway, true);
+	if (m_session == RadioPanel::Session::Calling)
+		m_session = RadioPanel::Session::Connected;
+	updateSession();
+}
+
+void MainWindow::sessionOver(bool ok, const QByteArray &why)
+{
+	const bool stopped = m_stopped, answered = m_answered;
+	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection");
+	m_session = RadioPanel::Session::None;
+	m_progress.clear();
+	if (noAnswer && !stopped)
+		m_log.record(m_gateway, false);
+	refresh();
+	updateSession();
+	if (ok || stopped)
+		return;
+
+	/* Pat's reason, without the time in front of it. */
+	QString reason = m_lastLog;
+	reason.remove(QRegularExpression("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d "));
+	if (reason.isEmpty())
+		reason = QString::fromUtf8(why);
+	auto *b = new QMessageBox(QMessageBox::Information, windowTitle(), QString(), QMessageBox::Ok, this);
+	b->setAttribute(Qt::WA_DeleteOnClose);
+	if (noAnswer) {
+		b->setText(tr("%1 did not answer.").arg(m_gateway.call));
+		b->setInformativeText(tr("It may be off the air, busy, or out of range on this band."));
+	} else if (answered) {
+		b->setText(tr("The session with %1 ended early.").arg(m_gateway.call));
+		b->setInformativeText(tr("Messages that were not finished stay in the outbox.\n\n%1").arg(reason));
+	} else {
+		b->setText(tr("The call to %1 could not start.").arg(m_gateway.call));
+		b->setInformativeText(reason);
+	}
+	b->open();
+}
+
+/* Questions Pat asks in the middle of a session. Each stops waiting by itself,
+ * and promptGone then closes the window. */
+void MainWindow::onPrompt(const QJsonObject &p)
+{
+	const QString id = p["id"].toString(), kind = p["kind"].toString();
+	m_promptId = id;
+	if (kind == "busy-channel") {
+		updateSession();      /* Shown in the panel; Stop answers it. */
+		return;
+	}
+
+	auto *d = new QDialog(this);
+	d->setAttribute(Qt::WA_DeleteOnClose);
+	d->setWindowTitle(windowTitle());
+	d->setMinimumWidth(480);
+	auto *l = new QVBoxLayout(d);
+	l->setContentsMargins(22, 18, 22, 18);
+	l->setSpacing(12);
+	auto *text = new QLabel;
+	text->setWordWrap(true);
+	text->setTextFormat(Qt::PlainText);
+	l->addWidget(text);
+	auto *buttons = new QDialogButtonBox;
+	auto button = [&](const QString &t, QDialogButtonBox::ButtonRole r) { return buttons->addButton(t, r); };
+	std::function<QString()> value = [] { return QString(); };
+
+	if (kind == "password") {
+		text->setText(tr("Winlink password for %1").arg(m_settings.callsign));
+		auto *e = new QLineEdit;
+		e->setEchoMode(QLineEdit::Password);
+		l->addWidget(e);
+		button(tr("Continue"), QDialogButtonBox::AcceptRole);
+		button(tr("Cancel"), QDialogButtonBox::RejectRole);
+		value = [e] { return e->text(); };
+	} else if (kind == "multi-select") {
+		text->setText(tr("These messages are waiting. Choose the ones to download now. "
+				 "The others stay at the gateway."));
+		QList<QCheckBox *> boxes;
+		for (const QJsonValue &v : p["options"].toArray()) {
+			QString label = v.toObject()["desc"].toString();
+			/* A gateway names each message. A station called directly may not. */
+			label.replace("Unkown sender", tr("Sender not given"));
+			label.replace("Unknown subject", tr("subject not given"));
+			auto *c = new QCheckBox(label.replace('&', "&&"));
+			c->setProperty("mid", v.toObject()["value"].toString());
+			c->setChecked(v.toObject()["checked"].toBool());
+			boxes << c;
+			l->addWidget(c);
+		}
+		button(tr("Download"), QDialogButtonBox::AcceptRole);
+		button(tr("Not now"), QDialogButtonBox::RejectRole);
+		value = [boxes] {
+			QStringList on;
+			for (QCheckBox *c : boxes)
+				if (c->isChecked())
+					on << c->property("mid").toString();
+			return on.join(',');
+		};
+	} else if (kind == "pre-account-activation") {
+		text->setText(tr("Is %1 already registered with Winlink?\n\nThis could not be checked. If it is "
+				 "new, the first session creates the account and sends you a message with its "
+				 "password. Keep that message: without the password you can't get back in.")
+				      .arg(m_settings.callsign));
+		button(tr("Continue"), QDialogButtonBox::AcceptRole);
+		button(tr("Cancel"), QDialogButtonBox::RejectRole);
+		value = [] { return QStringLiteral("confirmed"); };
+	} else if (kind == "account-activation") {
+		text->setText(tr("Winlink is about to send the password for your new account. It is sent only "
+				 "once, so write it down. Download it now?"));
+		button(tr("Download"), QDialogButtonBox::AcceptRole);
+		button(tr("Not now"), QDialogButtonBox::RejectRole);
+		value = [] { return QStringLiteral("accept"); };
+	} else {
+		text->setText(p["message"].toString());
+		button(tr("OK"), QDialogButtonBox::AcceptRole);
+	}
+	l->addWidget(buttons);
+	connect(buttons, &QDialogButtonBox::accepted, d, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+	connect(d, &QDialog::finished, this, [this, id, value](int r) {
+		if (id != m_promptId)
+			return;        /* It stopped waiting first. */
+		m_promptId.clear();
+		if (r != QDialog::Accepted && !m_answered)
+			m_stopped = true;        /* Cancelled by choice, not a failure to report. */
+		m_pat->answerPrompt(id, r == QDialog::Accepted ? value() : QString());
+	});
+	m_prompt = d;
+	d->open();
+}

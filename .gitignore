@@ -115,3 +115,6 @@ __pycache__/
 /app/ui/build/
 /libardop.a
 shell/build_id.stamp
+
+# Desktop app build tree (cmake -S desktop -B desktop/build)
+/desktop/build/

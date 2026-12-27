@@ -69,6 +69,20 @@ void ardop_install_signal_handlers(void);
 /** @brief True once an interrupt has been received. */
 bool ardop_stop_requested(void);
 
+/**
+ * @brief Make ::ardop_stop_requested true once standard input closes.
+ *
+ * For a program that runs the modem as a child: the pipe it holds closes when
+ * it asks the modem to stop, and also when it crashes, so the modem always gets
+ * to unkey the radio. Windows has no other gentle way to stop a child that has
+ * no console.
+ *
+ * Anything read from standard input is discarded.
+ *
+ * @return false if the watcher could not be started.
+ */
+bool ardop_stop_when_stdin_closes(void);
+
 /* --- where things are kept ------------------------------------------------- */
 
 /**
