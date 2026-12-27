@@ -16,6 +16,8 @@ environment directly.
 1. Set the version in the `project(...)` line of `desktop/CMakeLists.txt` and commit it.
 2. Tag that commit with the same version and push the tag:
    `git tag v0.2.0 && git push origin v0.2.0`
+   Or make a release on GitHub's website and let it create the tag. The setup program is
+   added to it about half an hour later.
 
 To try the process without making a finished release, add a suffix, such as `v0.2.0-rc.1`.
 It is signed and scanned the same way, and published as a prerelease.

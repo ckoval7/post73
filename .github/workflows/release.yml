@@ -273,6 +273,13 @@ jobs:
             echo
             echo "SHA-256: \`$hash\`"
           } > notes.md
-          case $TAG in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
-          gh release create "$TAG" "dist/$setup" $prerelease --verify-tag --title "Post73 ${TAG#v}" \
-            --notes-file notes.md --generate-notes
+          case $TAG in *-*) kind=(--prerelease) ;; *) kind=() ;; esac
+          title="Post73 ${TAG#v}"
+          # Making the release on GitHub's website makes the tag too. Then it is there already.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "dist/$setup" --clobber
+            gh release edit "$TAG" --title "$title" --notes-file notes.md "${kind[@]}"
+          else
+            gh release create "$TAG" "dist/$setup" "${kind[@]}" --verify-tag --title "$title" \
+              --notes-file notes.md --generate-notes
+          fi
