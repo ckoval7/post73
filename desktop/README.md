@@ -1,4 +1,4 @@
-# Better ARDOP, the desktop app
+# Post73, the desktop app
 
 Winlink mail over ARDOP in one window: folders, messages and a reading pane, with
 the radio along the bottom. It runs on Windows and Linux.
@@ -9,7 +9,7 @@ sets it up. There is nothing to install, configure or learn in Pat itself.
 
 The app needs two programs beside its own executable:
 
-- `ardopb`, the modem, from this repository
+- `ardopb`, the modem, from this repository ([MODEM.md](../MODEM.md))
 - `pat`, from <https://github.com/la5nta/pat>. Built and tested with 1.1.0; the
   app uses its HTTP interface.
 
@@ -21,7 +21,7 @@ It picks free network ports each time and writes Pat's settings itself.
     cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build desktop/build
     cp "$(which pat)" desktop/build/
-    ./desktop/build/better-ardop
+    ./desktop/build/post73
 
 Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu). File >
 Print is left out if Qt was built without its PrintSupport module.
@@ -36,7 +36,8 @@ Print is left out if Qt was built without its PrintSupport module.
 - Debian and Ubuntu: `tools/package-desktop-deb.sh` makes a package for the
   release it is built on and later ones.
 
-Both take their version from `desktop/CMakeLists.txt`.
+Both take their version from `desktop/CMakeLists.txt`, and both replace an installed
+Better ARDOP, the app's name up to version 0.4.
 
 ## Radios
 
@@ -149,7 +150,7 @@ schedule, and spelling.
 ## Files
 
 Settings, drafts, the address book, gateway history and logs are in
-`%LOCALAPPDATA%\better-ardop` on Windows and `~/.local/share/better-ardop` on
+`%LOCALAPPDATA%\post73` on Windows and `~/.local/share/post73` on
 Linux. `modem.log` and `pat.log` there are the first places to look when
 something goes wrong.
 
@@ -157,6 +158,9 @@ Mail is in Pat's own mailbox folder, so messages from a Pat you already use show
 up here. The first run also copies its callsign, grid square and password. Its
 settings file is never changed. Its schedule and listeners are not copied: the
 app transmits only after someone presses Connect.
+
+The app was called Better ARDOP up to version 0.4. On the first start, Post73 gives
+that folder its new name, with everything in it.
 
 `--data-dir FOLDER` keeps everything, mail included, in one folder of its own.
 

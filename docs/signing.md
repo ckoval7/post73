@@ -38,12 +38,12 @@ set -e
 APP=$(az ad app list --display-name "wsjtx-remote signing" --query "[0].appId" -o tsv)
 [ -n "$APP" ] || { echo "There is no app called wsjtx-remote signing. See its docs/signing.md"; exit 1; }
 az ad app federated-credential create --id "$APP" --parameters '{
-  "name": "better-ardop-signing",
+  "name": "post73-signing",
   "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:ckoval7@7625615/better-ardop@1513335117:environment:signing",
+  "subject": "repo:ckoval7@7625615/post73@1513335117:environment:signing",
   "audiences": ["api://AzureADTokenExchange"]
 }' -o none
-echo "Azure now trusts better-ardop."
+echo "Azure now trusts post73."
 )
 ```
 
@@ -51,7 +51,7 @@ The numbers in `subject` are GitHub's permanent ids for the owner and this repos
 
 ### 2. GitHub
 
-In [Settings > Environments](https://github.com/ckoval7/better-ardop/settings/environments):
+In [Settings > Environments](https://github.com/ckoval7/post73/settings/environments):
 
 1. Make an environment called `signing`.
 2. Under **Deployment branches and tags**, choose **Selected branches and tags** and add only
@@ -65,7 +65,7 @@ In [Settings > Environments](https://github.com/ckoval7/better-ardop/settings/en
 
 GitHub offers environment settings for a private repository only on a paid plan, such as Pro.
 On the free plan, either make the repository public first, or add the same names under
-[Settings > Secrets and variables > Actions](https://github.com/ckoval7/better-ardop/settings/secrets/actions).
+[Settings > Secrets and variables > Actions](https://github.com/ckoval7/post73/settings/secrets/actions).
 In the second case only the workflow file limits signing to tags.
 
 ## If it fails

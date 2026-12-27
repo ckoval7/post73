@@ -43,7 +43,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' desktop/CMakeLists.txt)
+          version=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' desktop/CMakeLists.txt)
           if [ "$TAG" != "v$version" ]; then
             echo "::error::The tag is $TAG, but desktop/CMakeLists.txt says $version. Change one to match."
             exit 1
@@ -75,7 +75,7 @@ jobs:
         run: |
           gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease \
             --target "$GITHUB_SHA" --title "Qt for the Windows build" \
-            --notes "Used by the release workflow. This is not a version of Better ARDOP. Made by tools/build-qt-windows.sh."
+            --notes "Used by the release workflow. This is not a version of Post73. Made by tools/build-qt-windows.sh."
           gh release upload "$TAG" qt-windows.tar.xz --clobber
 
   build:
@@ -132,12 +132,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The "signing" environment refuses everything but v* tags too. Actions are
+  # The number is this repository, whatever its name, so that no copy of it tries to
+  # sign. The "signing" environment refuses everything but v* tags too. Actions are
   # pinned because they run beside the right to sign.
   sign:
     needs: build
     if: >-
-      github.repository == 'ckoval7/better-ardop' &&
+      github.repository_id == 1513335117 &&
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-2025
     timeout-minutes: 30
@@ -179,8 +180,8 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-          description: Better ARDOP
-          description-url: https://github.com/ckoval7/better-ardop
+          description: Post73
+          description-url: https://github.com/ckoval7/post73
           # Use the Azure login above, and nothing else that may be on the machine.
           exclude-environment-credential: true
           exclude-workload-identity-credential: true
@@ -197,7 +198,7 @@ jobs:
           $root = $env:GITHUB_WORKSPACE
           New-Item -ItemType Directory dist | Out-Null
           & C:\msys64\ucrt64\bin\makensis.exe -V2 "-DVERSION=$version" "-DFILES=$root\unsigned\app" `
-            "-DOUTFILE=$root\dist\better-ardop-$version-setup.exe" `
+            "-DOUTFILE=$root\dist\post73-$version-setup.exe" `
             "-DUNINSTALL_LIST=$root\unsigned\uninstall.nsh" `
             "-DSIGNED_UNINSTALLER=$root\unsigned\uninstall.exe" desktop\windows\installer.nsi
           if ($LASTEXITCODE) { exit 1 }
@@ -213,8 +214,8 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-          description: Better ARDOP
-          description-url: https://github.com/ckoval7/better-ardop
+          description: Post73
+          description-url: https://github.com/ckoval7/post73
           # Use the Azure login above, and nothing else that may be on the machine.
           exclude-environment-credential: true
           exclude-workload-identity-credential: true
@@ -271,5 +272,5 @@ jobs:
             echo
             echo "SHA-256: \`$hash\`"
           } > notes.md
-          gh release create "$TAG" "dist/$setup" --verify-tag --title "Better ARDOP ${TAG#v}" \
+          gh release create "$TAG" "dist/$setup" --verify-tag --title "Post73 ${TAG#v}" \
             --notes-file notes.md --generate-notes

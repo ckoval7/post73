@@ -2,11 +2,11 @@
 # With -Signed it also checks every signature. For a CI machine: it installs for
 # the current user, over any copy that is already there.
 #
-#   tools/check-windows-setup.ps1 better-ardop-0.1.0-setup.exe -Signed
+#   tools/check-windows-setup.ps1 post73-0.1.0-setup.exe -Signed
 param([Parameter(Mandatory)] [string] $Setup, [switch] $Signed)
 $ErrorActionPreference = "Stop"
-$app = Join-Path $env:LOCALAPPDATA "Programs\Better ARDOP"
-$data = Join-Path ([IO.Path]::GetTempPath()) "better-ardop-check"
+$app = Join-Path $env:LOCALAPPDATA "Programs\Post73"
+$data = Join-Path ([IO.Path]::GetTempPath()) "post73-check"
 
 function Check-Signature($file) {
     $signature = Get-AuthenticodeSignature $file
@@ -29,15 +29,15 @@ if ($LASTEXITCODE -ne 0) { throw "pat.exe does not run" }
 if ($LASTEXITCODE -ne 0) { throw "ardopb.exe does not run" }
 
 # A missing library ends the app at once. Otherwise its window comes up and stays.
-$running = Start-Process "$app\better-ardop.exe" "--data-dir `"$data`"" -PassThru
+$running = Start-Process "$app\post73.exe" "--data-dir `"$data`"" -PassThru
 try {
     foreach ($attempt in 1..30) {
         Start-Sleep 1
         $running.Refresh()
-        if ($running.HasExited) { throw "better-ardop.exe ended with exit code $($running.ExitCode)" }
+        if ($running.HasExited) { throw "post73.exe ended with exit code $($running.ExitCode)" }
         if ($running.MainWindowHandle -ne 0) { break }
     }
-    if ($running.MainWindowHandle -eq 0) { throw "better-ardop.exe showed no window" }
+    if ($running.MainWindowHandle -eq 0) { throw "post73.exe showed no window" }
     Write-Output "Window: $($running.MainWindowTitle)"
 } finally {
     if (-not $running.HasExited) { taskkill /PID $running.Id /T /F | Out-Null }

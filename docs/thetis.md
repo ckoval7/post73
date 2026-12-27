@@ -4,8 +4,9 @@
 from Thetis over one TCI connection. It needs no virtual audio cable, no CAT
 port and no Hamlib.
 
-It was written against the TCI server in Thetis v2.10.3.13 and tested against a
-simulation of it (`make test-tci`). It has not yet been run with a real radio.
+It was written against the TCI server in Thetis v2.10.3.13. Sound, keying and tuning
+have been used with a real radio on Windows, and `make test-tci` tests it against a
+simulation.
 
 ## In Thetis
 

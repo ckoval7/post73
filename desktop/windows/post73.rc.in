@@ -1,5 +1,5 @@
 #include <winver.h>
-1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/windows/better-ardop.ico"
+1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/windows/post73.ico"
 1 VERSIONINFO
 FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
 PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -10,8 +10,8 @@ FILETYPE 0x1
 	{
 		BLOCK "040904B0"
 		{
-			VALUE "FileDescription", "Better ARDOP"
-			VALUE "ProductName", "Better ARDOP"
+			VALUE "FileDescription", "Post73"
+			VALUE "ProductName", "Post73"
 			VALUE "FileVersion", "@PROJECT_VERSION@"
 			VALUE "ProductVersion", "@PROJECT_VERSION@"
 		}

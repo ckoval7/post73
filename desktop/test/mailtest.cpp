@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
+#include <QLockFile>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -74,6 +75,24 @@ int main(int argc, char **argv)
 	CHECK(RequestDialog::gribRequest(47.6, -122.3, 5, "1", 2, {"WIND", "PRMSL"})
 	      == "send gfs:53N,43N,129W,115W|1,1|0,6..48|WIND,PRMSL");
 	CHECK(RequestDialog::gribRequest(-1, 179, 3, "0.5", 1, {"WIND"}) == "send gfs:2N,4S,176E,178W|0.5,0.5|0,6..24|WIND");
+
+	/* The folder of the app's earlier name. */
+	const QString older = tmp.path() + "/older", newer = tmp.path() + "/newer";
+	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && !QFile::exists(newer));
+	write(older + "/settings.json", "old");
+	write(older + "/recordings/a.wav", "a");
+	{
+		QLockFile running(older + "/running.lock");
+		CHECK(running.tryLock());
+		CHECK(Files::adopt(older, newer) == Files::Adopt::Busy && QFile::exists(older + "/settings.json"));
+	}
+	write(newer + "/other", "x");
+	CHECK(Files::adopt(older, newer) == Files::Adopt::Failed && QFile::exists(older + "/settings.json"));
+	QFile::remove(newer + "/other");
+	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && !QFile::exists(older));
+	CHECK(QFile::exists(newer + "/settings.json") && QFile::exists(newer + "/recordings/a.wav"));
+	write(older + "/settings.json", "older still");   /* Settings here are never replaced. */
+	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && QFile::exists(older + "/settings.json"));
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;
