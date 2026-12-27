@@ -102,6 +102,24 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Without a tag nothing gets signed, so the unsigned setup program is tried here.
+  # With one, the sign job does this with the signed one.
+  try-windows:
+    needs: build
+    if: github.event_name != 'push'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+
+      - name: Check that it installs and runs
+        run: ./tools/check-windows-setup.ps1 (Get-Item unsigned/*-setup.exe)
+
   # A .deb and an AppImage, for PCs and for Raspberry Pi and other arm64 computers.
   # The same files are then run on clean systems, the oldest and the newest.
   linux:

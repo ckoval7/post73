@@ -1,11 +1,13 @@
-# Installs a setup program, checks that the programs start, and uninstalls it.
-# With -Signed it also checks every signature. For a CI machine: it installs for
-# the current user, over any copy that is already there.
+# Installs a setup program for one user and for everyone, checks that the programs
+# start and that only one copy stays, and uninstalls it. With -Signed it also checks
+# every signature. For a CI machine: it needs an administrator, and replaces any copy
+# that is already there.
 #
 #   tools/check-windows-setup.ps1 post73-0.1.0-setup.exe -Signed
 param([Parameter(Mandatory)] [string] $Setup, [switch] $Signed)
 $ErrorActionPreference = "Stop"
-$app = Join-Path $env:LOCALAPPDATA "Programs\Post73"
+$mine = Join-Path $env:LOCALAPPDATA "Programs\Post73"
+$shared = Join-Path $env:ProgramFiles "Post73"
 $data = Join-Path ([IO.Path]::GetTempPath()) "post73-check"
 
 function Check-Signature($file) {
@@ -17,8 +19,33 @@ function Check-Signature($file) {
 
 if ($Signed) { Check-Signature $Setup }
 
-$run = Start-Process $Setup "/S" -PassThru -Wait
-if ($run.ExitCode -ne 0) { throw "The setup program failed with exit code $($run.ExitCode)" }
+function Install($choice, $app, $other) {
+    $run = Start-Process $Setup (@("/S") + $choice) -PassThru -Wait
+    if ($run.ExitCode -ne 0) { throw "Setup $choice failed with exit code $($run.ExitCode)" }
+    if (-not (Test-Path "$app\post73.exe")) { throw "Setup $choice did not install to $app" }
+    if (Test-Path $other) { throw "Setup $choice left a copy in $other" }
+}
+
+function Uninstall($app) {
+    # The uninstaller starts a copy of itself and returns, so wait for the result.
+    Start-Process "$app\uninstall.exe" "/S" -Wait
+    foreach ($attempt in 1..30) {
+        if (-not (Test-Path $app)) { return }
+        Start-Sleep 1
+    }
+    throw "The uninstaller left files in $app"
+}
+
+# Without a choice, setup keeps to the one made before.
+Install "/CurrentUser" $mine $shared
+Install "/AllUsers" $shared $mine
+Install @() $shared $mine
+Uninstall $shared
+Write-Output "Installs for everyone, and uninstalls."
+Install "/AllUsers" $shared $mine
+Install "/CurrentUser" $mine $shared
+Install @() $mine $shared
+$app = $mine
 if ($Signed) {
     Get-ChildItem $app -Recurse -Include *.exe, *.dll | ForEach-Object { Check-Signature $_.FullName }
 }
@@ -45,11 +72,5 @@ try {
 }
 Start-Sleep 2   # For Windows to let go of the files.
 
-# The uninstaller starts a copy of itself and returns, so wait for the result.
-Start-Process "$app\uninstall.exe" "/S" -Wait
-foreach ($attempt in 1..30) {
-    if (-not (Test-Path $app)) { break }
-    Start-Sleep 1
-}
-if (Test-Path $app) { throw "The uninstaller left files in $app" }
-Write-Output "Installs, runs and uninstalls."
+Uninstall $app
+Write-Output "Installs for one user, runs and uninstalls."
