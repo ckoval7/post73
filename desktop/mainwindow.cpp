@@ -22,6 +22,7 @@
 #include <QStatusBar>
 #include <QStyledItemDelegate>
 #include <QPainter>
+#include <QTimer>
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -1076,8 +1077,13 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 		m_log.record(m_gateway, false);
 	refresh();
 	updateSession();
-	if (!ok && !stopped && !answered && !noAnswer)
-		m_station->recheckModem();
+	/* The modem itself may be gone. After a session, leave it alone until it has
+	 * sent its closing station ID. */
+	if (!ok && !stopped && !noAnswer)
+		QTimer::singleShot(answered ? Station::kIdMs : 0, this, [this] {
+			if (m_session == RadioPanel::Session::None)
+				m_station->recheckModem();
+		});
 	if (ok || stopped)
 		return;
 

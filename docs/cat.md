@@ -47,6 +47,17 @@ leave flrig running, and use:
 This has been tested with flrig 2.0.04 on Linux, itself driving a simulated
 IC-7300.
 
+## Tuning and keying for another modem
+
+With `--rig-only`, ardopb opens no sound device and runs no modem. It only tunes
+and keys the radio for another program, which connects to the `--rigctl` port as
+it would to Hamlib's `rigctld`:
+
+    ardopb MYCALL --rig-only --ptt civ:COM5:115200 --rigctl 4532
+
+It works with every `--ptt` type above that can tune, and with `--tci`. It unkeys
+the radio when that program disconnects, when ardopb stops, and after 60 seconds.
+
 ## Tuning
 
 While the modem is transmitting it refuses to retune, and reports the last known

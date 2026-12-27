@@ -28,6 +28,8 @@
 class Station : public QObject {
 	Q_OBJECT
 public:
+	static constexpr int kIdMs = 12000;    /* Mercury's ID starts at about 5 s and takes 4. */
+
 	explicit Station(QObject *parent = nullptr);
 	~Station() override;
 
@@ -73,7 +75,6 @@ signals:
 	void patFailed(const QString &why);
 
 private:
-	static constexpr int kIdMs = 12000;    /* Mercury's ID starts at about 5 s and takes 4. */
 	void tryTune();
 	void startModem();
 	void startPat();
