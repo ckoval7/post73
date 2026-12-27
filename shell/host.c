@@ -426,6 +426,10 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 		do_bool("LISTEN", params, &l->listening, reply, cap);
 		return;
 	}
+	if (strcmp(kw, "FASTSTART") == 0) {
+		do_bool("FASTSTART", params, &l->fast_start, reply, cap);
+		return;
+	}
 	if (strcmp(kw, "AUTOBREAK") == 0) {
 		do_bool("AUTOBREAK", params, &l->auto_break, reply, cap);
 		return;

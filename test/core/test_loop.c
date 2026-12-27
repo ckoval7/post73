@@ -228,6 +228,9 @@ static void test_loop_session(void **state)
 
 	/* A disconnects; B tears down. */
 	a.q[a.qn++].kind = ARDOP_CMD_DISCONNECT;
+	/* A hears nothing more, so DISC goes once its IDLE goes unanswered. */
+	for (int i = 0; i < 100 && !ardop_runtime_tx_active(&a.rt); i++)
+		ardop_loop_step(&a.loop);
 	run(&a, &b);
 
 	assert_string_equal(b.host, "DISCONNECTED");

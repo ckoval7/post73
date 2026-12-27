@@ -75,6 +75,8 @@ static void test_host_config_queries_and_sets(void **state)
 	assert_string_equal(cmd("LISTEN MAYBE"),
 			    "FAULT Syntax Err: LISTEN MAYBE");
 	assert_string_equal(cmd("AUTOBREAK TRUE"), "AUTOBREAK now TRUE");
+	assert_string_equal(cmd("FASTSTART"), "FASTSTART TRUE");
+	assert_string_equal(cmd("FASTSTART FALSE"), "FASTSTART now FALSE");
 	assert_true(g_rt.link.auto_break);
 
 	/* PROTOCOLMODE. */

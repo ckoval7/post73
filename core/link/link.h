@@ -165,6 +165,8 @@ typedef struct {
 	bool fsk_only;              /**< Restrict data modes to 4FSK (FSKONLY). */
 	bool use_600_modes;         /**< 600-baud FM data modes in play (Use600Modes). */
 	int tuning_range;           /**< Tuning range, Hz; 0 selects the 2000 FM modes. */
+	bool fast_start;            /**< Start sending in a mid-ladder mode, not the
+	                             *   slowest (FASTSTART). */
 	bool auto_break;            /**< Break automatically when the ISS idles (AutoBreak). */
 	int arq_timeout;            /**< Seconds of silence before giving up, 30..240
 	                             *   (ARQTimeout). Reset on every decoded frame
@@ -235,7 +237,9 @@ typedef struct {
 	size_t repeat_frame_len;    /**< Length of the frame in out_frame to resend. */
 	int connect_attempts;       /**< Tries allowed per handshake frame of this call. */
 	int connect_tries;          /**< Tries made so far with the current one. */
-	int disc_repeat_count;      /**< DISC resends so far while disconnecting (0 = not). */
+	bool disc_pending;          /**< Host asked to disconnect; DISC goes at our next turn. */
+	uint64_t disc_deadline;     /**< Send the pending DISC by now even if no turn came. */
+	int disc_repeat_count;      /**< DISC sends so far while disconnecting (0 = not). */
 
 	/* --- scratch the emitted actions point into (valid until next step) --- */
 	uint8_t out_frame[ARDOP_LINK_OUT_FRAME_MAX];  /**< SEND_FRAME bytes. */
