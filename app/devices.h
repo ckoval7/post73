@@ -80,8 +80,8 @@ typedef struct {
 	app_device_selection in_use;      /**< What was actually opened. */
 	ardop_audio_match capture_match;  /**< How the capture selection resolved. */
 	ardop_audio_match playback_match;
-	unsigned device_rate;             /**< 0 when not running. */
-	unsigned ratio;                   /**< device_rate / 12000. */
+	unsigned capture_rate;            /**< Hz. 0 when not running. */
+	unsigned playback_rate;           /**< Hz. 0 when not running. */
 	size_t block;                     /**< Modem samples per loop iteration. */
 	char ptt_describe[64];
 	char detail[APP_TEXT_MAX];        /**< The last failure or substitution. */

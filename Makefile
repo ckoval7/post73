@@ -620,17 +620,20 @@ test/golden/resample_decode_wav$(EXE): test/golden/resample_decode_wav.c \
 
 .PHONY: golden-resample golden-resample-alias
 golden-resample: test/golden/resample_decode_wav$(EXE)
-	@for m in 2 4 8; do \
-		echo "decimation m=$$m:"; \
+	@for r in 8000 22050 24000 44100 48000 96000 192000; do \
+		echo "device at $$r Hz:"; \
 		( cd test/golden && \
-		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -m $$m" \
+		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -r $$r" \
 			./test_golden_core.py ) || exit 1; \
 	done
 
 golden-resample-alias: test/golden/resample_decode_wav$(EXE)
-	cd test/golden && \
-		GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -m 4 -alias" \
-		./test_golden_core.py
+	@for r in 44100 48000; do \
+		echo "device at $$r Hz, with an interferer:"; \
+		( cd test/golden && \
+		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -r $$r -alias" \
+			./test_golden_core.py ) || exit 1; \
+	done
 
 golden-shell: test/golden/shell_decode_wav$(EXE)
 	cd test/golden && GOLDEN_DECODE_BIN=./shell_decode_wav$(EXE) ./test_golden_core.py

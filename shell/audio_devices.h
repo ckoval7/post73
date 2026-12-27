@@ -58,27 +58,11 @@ typedef struct {
 	/**
 	 * @brief A native rate this device reports, or 0 when it will not say.
 	 *
-	 * Preferring one that ::rate_ok accepts, so a settings screen can show
-	 * the rate that would actually be used.
-	 *
-	 * analysis/15 §4 specified a `native_12k` boolean here. It was a flag
-	 * about the wrong thing: 24000, 48000 and 96000 are all equally usable
-	 * and it would have read `false` for every one of them. Worse, it would
-	 * be wrong on the two backends that matter most -- PulseAudio and
-	 * shared-mode WASAPI report the mix format rather than what the hardware
-	 * can do.
+	 * For display. Every rate can be used (resample.h), so there is no flag
+	 * here for one that cannot. Of several, the nearest to 48000, which is
+	 * what opening the device asks for.
 	 */
 	unsigned native_rate;
-
-	/**
-	 * @brief Some native format is a whole multiple of 12000 Hz.
-	 *
-	 * False with a non-zero ::native_rate means "44100 Hz, and this device
-	 * cannot be used". False with a zero ::native_rate means "not known
-	 * until it is opened". Three honest answers where one boolean had two
-	 * dishonest ones.
-	 */
-	bool rate_ok;
 } ardop_audio_device;
 
 /** @brief How a saved selection resolved against what is present. */

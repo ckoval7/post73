@@ -36,7 +36,7 @@ QString Devices::typedPort(const QString &text)
 	return t;
 }
 
-/* A device is its name at two spaces, then "id:" and "rate:" further in. */
+/* A device is its name at two spaces, then "id:" and other facts further in. */
 Devices::Audio Devices::parseAudio(const QString &listing)
 {
 	Audio all;
@@ -54,10 +54,9 @@ Devices::Audio Devices::parseAudio(const QString &listing)
 			continue;
 		else if (line.startsWith("      id:"))
 			list->append({line.mid(9).trimmed(), name});
-		else if (line.startsWith("      rate:")) {
-			if (!list->isEmpty())
-				list->last().usable = !line.contains("cannot be used");
-		} else if (line.startsWith("  ")) {
+		else if (line.startsWith("      "))
+			continue;
+		else if (line.startsWith("  ")) {
 			name = line.mid(2);
 			if (name.endsWith("  [default]"))
 				name.chop(11);

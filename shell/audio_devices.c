@@ -5,8 +5,6 @@
 #include <string.h>
 
 #include "shell/ma_common.h"
-#include "shell/resample.h"
-#include "modem/modulate.h"
 
 /**
  * @file audio_devices.c
@@ -225,6 +223,11 @@ static bool context_init(ma_context *ctx, const char *backend_name)
 	return ma_context_init(NULL, 0, NULL, ctx) == MA_SUCCESS;
 }
 
+static unsigned from_48k(unsigned rate)
+{
+	return rate > 48000u ? rate - 48000u : 48000u - rate;
+}
+
 size_t ardop_audio_enumerate(ardop_audio_dir dir, ardop_audio_device *out,
 			     size_t max, const char *backend_name)
 {
@@ -261,14 +264,9 @@ size_t ardop_audio_enumerate(ardop_audio_dir dir, ardop_audio_device *out,
 		snprintf(out[i].name, sizeof(out[i].name), "%s", list[i].name);
 		out[i].is_default = list[i].isDefault ? true : false;
 
-		/* The rate, so a settings screen can say "44100 Hz -- cannot be
-		 * used" before the operator picks it and gets a refusal from the
-		 * open. One extra call per device, which is most of why this
-		 * function is documented as slow and off the modem thread.
-		 *
-		 * A device reports a *list* of native formats, not one rate, so
-		 * prefer any entry we could actually run at and fall back to the
-		 * first for display. */
+		/* The rate, for display. One extra call per device, which is
+		 * most of why this function is documented as slow and off the
+		 * modem thread. */
 		ma_device_info info;
 		if (ma_context_get_device_info(&ctx, type, &list[i].id, &info)
 		    != MA_SUCCESS)
@@ -276,17 +274,10 @@ size_t ardop_audio_enumerate(ardop_audio_dir dir, ardop_audio_device *out,
 
 		for (ma_uint32 k = 0; k < info.nativeDataFormatCount; k++) {
 			unsigned rate = info.nativeDataFormats[k].sampleRate;
-			if (rate == 0)
-				continue;
-			bool ok = rate % ARDOP_MOD_SAMPLE_RATE == 0 &&
-				  rate / ARDOP_MOD_SAMPLE_RATE
-					  <= ARDOP_RESAMPLE_MAX_M;
-			if (ok && !out[i].rate_ok) {
+			if (rate && (!out[i].native_rate
+				     || from_48k(rate)
+						< from_48k(out[i].native_rate)))
 				out[i].native_rate = rate;
-				out[i].rate_ok = true;
-			} else if (!out[i].native_rate) {
-				out[i].native_rate = rate;
-			}
 		}
 	}
 
@@ -316,7 +307,7 @@ ardop_audio_match ardop_audio_resolve(ardop_audio_dir dir, const char *want_id,
 bool ardop_audio_print_devices(const char *backend_name)
 {
 	static ardop_audio_device devs[64];
-	size_t found = 0, usable = 0;
+	size_t found = 0;
 
 	for (int d = 0; d < 2; d++) {
 		ardop_audio_dir dir = d ? ARDOP_AUDIO_PLAYBACK
@@ -331,15 +322,9 @@ bool ardop_audio_print_devices(const char *backend_name)
 		}
 		found += n;
 		for (size_t i = 0; i < n; i++) {
-			if (devs[i].rate_ok)
-				usable++;
 			char rate[48];
-			if (devs[i].rate_ok)
+			if (devs[i].native_rate)
 				snprintf(rate, sizeof rate, "%u Hz",
-					 devs[i].native_rate);
-			else if (devs[i].native_rate)
-				snprintf(rate, sizeof rate,
-					 "%u Hz -- cannot be used",
 					 devs[i].native_rate);
 			else
 				snprintf(rate, sizeof rate,
@@ -354,36 +339,6 @@ bool ardop_audio_print_devices(const char *backend_name)
 	printf("\nPass an id or a name to --audio CAPTURE PLAYBACK. Both are\n"
 	       "matched, id first, so a saved selection survives a device\n"
 	       "being renumbered by a replug.\n");
-
-	/*
-	 * Saying it once, at the end, rather than leaving an operator to notice
-	 * that every line said "cannot be used". A machine where nothing is
-	 * usable is usually a sound server defaulting to 44100 rather than a
-	 * machine with no suitable hardware, and that is fixable in one setting.
-	 */
-	if (found > 0 && usable == 0) {
-		printf("\nNone of these can be used: the modem needs a whole "
-		       "multiple of 12000 Hz\n"
-		       "(12000, 24000, 48000 or 96000), and every device above "
-		       "reports something\n"
-		       "else. That is usually the sound server's default rate "
-		       "rather than the\n"
-		       "hardware -- setting it to 48000 fixes every device at "
-		       "once:\n"
-		       "\n"
-#ifdef _WIN32
-		       "  Sound Control Panel -> the device -> Properties -> "
-		       "Advanced -> 48000 Hz\n");
-#else
-		       "  PipeWire:   ~/.config/pipewire/pipewire.conf.d/"
-		       "10-rate.conf\n"
-		       "              context.properties = "
-		       "{ default.clock.rate = 48000 }\n"
-		       "  PulseAudio: /etc/pulse/daemon.conf, "
-		       "default-sample-rate = 48000, then pulseaudio -k\n"
-		       "  Or bypass the sound server: --audio-backend alsa\n");
-#endif
-	}
 
 	return found > 0;
 }

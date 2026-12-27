@@ -291,27 +291,13 @@ void DevicesPage::fillDevices()
 
 		box->addItem(tr("System default"), QString());
 		for (size_t i = 0; i < n; i++) {
-			/* Say the rate here, so an operator learns a device
-			 * cannot be used before they pick it and get a refusal
-			 * from the open. */
 			QString label = QString::fromUtf8(devs[i].name);
-			if (devs[i].rate_ok)
+			if (devs[i].native_rate)
 				label += tr("  (%1 Hz)").arg(devs[i].native_rate);
-			else if (devs[i].native_rate)
-				label += tr("  (%1 Hz -- cannot be used)")
-						 .arg(devs[i].native_rate);
 			if (devs[i].is_default)
 				label += tr("  [default]");
 
 			box->addItem(label, QString::fromUtf8(devs[i].id));
-			if (!devs[i].rate_ok && devs[i].native_rate) {
-				/* Still offered, because refusing to list it
-				 * would leave the operator wondering where their
-				 * device went. */
-				box->setItemData(box->count() - 1,
-						 QColor(Qt::darkRed),
-						 Qt::ForegroundRole);
-			}
 		}
 
 		const int at = box->findData(keep);
@@ -521,8 +507,8 @@ void DevicesPage::updateStatus()
 
 	QString text = tr("State: %1").arg(describeState(st.state));
 	if (st.state == APP_DEV_RUNNING) {
-		text += tr("   •   %1 Hz, %2x decimation, %3-sample block")
-				.arg(st.device_rate).arg(st.ratio).arg(st.block);
+		text += tr("   •   %1 Hz in, %2 Hz out, %3-sample block")
+				.arg(st.capture_rate).arg(st.playback_rate).arg(st.block);
 		if (st.ptt_describe[0])
 			text += tr("   •   keying %1")
 					.arg(QString::fromUtf8(st.ptt_describe));

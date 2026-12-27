@@ -183,13 +183,8 @@ behind your back, take it out of the path:
 Sound card rates
 ----------------
 
-The modem runs at 12000 Hz, and the sound card's rate must be a whole
-multiple of that: 12000, 24000, 48000 or 96000.
-
-A rate like 44100 is refused with a message rather than resampled. That is
-deliberate: in this modem the sample clock *is* the protocol clock, so an
-approximate conversion would break the link's timing rather than just the
-audio.
+Any rate the sound card runs at will do, 44100 Hz included. The modem runs at
+12000 Hz and converts. There is nothing to set.
 
 Bug reports
 -----------

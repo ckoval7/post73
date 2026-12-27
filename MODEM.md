@@ -199,10 +199,9 @@ pins it and bypasses the sound server.
 `rigctld:HOST:PORT` — the last keying through a running `rigctld` over TCP
 rather than by linking hamlib.
 
-**Sound-card rates must be a whole multiple of 12000 Hz** (12000, 24000, 48000,
-96000). A rate like 44100 is refused with a message rather than resampled: the
-sample clock *is* the protocol clock here, so an approximate conversion would
-break the link's timing rather than merely its audio. See
+**Any sound-card rate works**, 44100 Hz included, and the input and output may run at
+different ones. The modem runs at 12000 Hz and converts at a ratio fixed when the device
+opens, so its timing follows the sound card exactly. See
 [`shell/resample.h`](shell/resample.h).
 
 Under WSL (WSLg) the Windows audio devices appear through WSLg's PulseAudio

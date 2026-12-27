@@ -87,8 +87,8 @@ static void test_open_binds_the_backends_block(void **state)
 	app_devices_status(dv, &st);
 	assert_true(st.block > 0);
 	assert_true(st.block <= ARDOP_LOOP_BLOCK);
-	assert_true(st.ratio >= 1);
-	assert_int_equal(st.device_rate, st.ratio * 12000u);
+	assert_true(st.capture_rate > 0);
+	assert_true(st.playback_rate > 0);
 
 	app_close(sp);
 	app_devices_free(dv);

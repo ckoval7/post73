@@ -7,7 +7,6 @@ namespace Devices {
 struct Item {
 	QString id;      /**< What the modem takes. */
 	QString name;    /**< What the person recognises. */
-	bool usable = true;
 };
 struct Audio {
 	QList<Item> inputs, outputs;

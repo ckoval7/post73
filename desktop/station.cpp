@@ -471,10 +471,10 @@ void Station::readModem()
 			m_problem = tr("The radio is not answering. Check that it is on, and its port and speed");
 		else if (line.startsWith("audio: no device called"))
 			m_problem = tr("The radio's sound device is not plugged in");
-		else if (line.startsWith("audio: this device runs at"))
-			m_problem = tr("Set the radio's sound devices to 48000 Hz in the system's sound settings");
+		else if (line.startsWith("audio: cannot") && line.contains("in use by another program"))
+			m_problem = tr("Another program is using the radio's sound device. Close it, and Post73 will try again");
 		else if (line.startsWith("audio: cannot"))
-			m_problem = tr("The radio's sound device could not be opened");
+			m_problem = tr("The radio's sound device could not be opened. Another program may be using it");
 		else if (line.startsWith("fault:"))
 			m_problem = tr("The connection to the radio was lost");
 

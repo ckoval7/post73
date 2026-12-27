@@ -113,18 +113,13 @@ using the ids or names `--list-devices` printed. The first line it prints is the
 one that matters:
 
 ```
-backend: miniaudio PulseAudio, 48000 Hz (4x 12000 Hz), 300-sample block, ptt none
+backend: miniaudio PulseAudio, 48000 Hz in, 48000 Hz out (modem 12000 Hz), 300-sample block, ptt none
 ```
 
-**Send that line.** It says what rate the device gave and what decimation ratio
-the modem is running at.
+**Send that line.** It says what rate each device runs at.
 
-If instead you get a refusal naming the rate, send that too — it means the
-device offered something that is not a whole multiple of 12000 Hz, and the modem
-refuses to approximate it because the sample clock *is* the protocol clock
-([15](15-platform-audio-and-ptt.md) §5). The fix is usually to set the device's
-format to 48000 Hz in the operating system's sound settings, and knowing which
-devices need that is useful.
+If instead a line starts with `audio: cannot open`, send that too. It names the device
+and the reason. No sample rate is refused.
 
 ---
 
