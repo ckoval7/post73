@@ -1,35 +1,21 @@
 #include "composewindow.h"
 
 #include <QCloseEvent>
-#include <QCompleter>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QJsonDocument>
 #include <QMessageBox>
 #include <QPointer>
-#include <QRegularExpression>
 #include <QUuid>
 #include <QVBoxLayout>
 
 #include "addressbook.h"
 #include "mailmodel.h"
+#include "photodialog.h"
 
 namespace {
 constexpr qint64 kWinlinkLimit = 120 * 1024;   /* The Winlink system's own limit. */
-
-QStringList splitAddresses(const QString &s)
-{
-	static const QRegularExpression inside("<([^>]*)>");
-	QStringList out;
-	for (QString a : s.split(QRegularExpression("[,;]"), Qt::SkipEmptyParts)) {
-		const auto m = inside.match(a);
-		a = (m.hasMatch() ? m.captured(1) : a).trimmed();
-		if (!a.isEmpty())
-			out << a;
-	}
-	return out;
-}
 
 QByteArray fingerprint(const MailMessage &m)
 {
@@ -51,11 +37,9 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 
 	m_to = new QLineEdit(start.to.join(", "));
 	m_to->setPlaceholderText(tr("Callsigns or email addresses, separated by commas"));
-	auto *completer = new QCompleter(AddressBook::entries(), this);
-	completer->setCaseSensitivity(Qt::CaseInsensitive);
-	completer->setFilterMode(Qt::MatchContains);
-	m_to->setCompleter(completer);
+	m_to->setCompleter(new AddressCompleter(this));
 	m_cc = new QLineEdit(start.cc.join(", "));
+	m_cc->setCompleter(new AddressCompleter(this));
 	m_subject = new QLineEdit(start.subject);
 	m_body = new QPlainTextEdit(start.body);
 	m_body->setAccessibleName(tr("Message"));
@@ -80,6 +64,10 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 	m_send->setProperty("kind", "primary");
 	auto *draft = new QPushButton(tr("Save draft"));
 	draft->setProperty("big", true);
+	if (!start.formKey.isEmpty()) {
+		draft->setEnabled(false);
+		draft->setToolTip(tr("A filled-in form can't be kept as a draft. Put it in the outbox instead."));
+	}
 	auto *file = new QPushButton(QIcon(":/icons/attach.svg"), tr("Attach a file"));
 	file->setProperty("big", true);
 	m_size = new QLabel;
@@ -107,7 +95,8 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 	connect(m_body, &QPlainTextEdit::textChanged, this, &ComposeWindow::showFiles);
 
 	showFiles();
-	m_saved = fingerprint(collect());
+	if (start.formKey.isEmpty())             /* A form is always worth asking about. */
+		m_saved = fingerprint(collect());
 	if (start.to.isEmpty())
 		m_to->setFocus();
 	else {
@@ -119,8 +108,8 @@ ComposeWindow::ComposeWindow(PatClient *pat, const MailMessage &start)
 MailMessage ComposeWindow::collect() const
 {
 	MailMessage m = m_msg;
-	m.to = splitAddresses(m_to->text());
-	m.cc = splitAddresses(m_cc->text());
+	m.to = AddressBook::addresses(m_to->text());
+	m.cc = AddressBook::addresses(m_cc->text());
 	m.subject = m_subject->text().trimmed();
 	m.body = m_body->toPlainText();
 	m.peerToPeer = m_p2p->isChecked();
@@ -148,6 +137,11 @@ void ComposeWindow::showFiles()
 		});
 		m_files->addWidget(b);
 	}
+	if (!m_msg.formKey.isEmpty()) {
+		auto *l = new QLabel(tr("The form is attached."));
+		l->setProperty("role", "caption");
+		m_files->addWidget(l);
+	}
 	m_files->addStretch();
 	m_size->setText(total > kWinlinkLimit
 				? tr("%1. Winlink's limit is 120 KB.").arg(sizeText(total))
@@ -157,6 +151,16 @@ void ComposeWindow::showFiles()
 void ComposeWindow::attach()
 {
 	for (const QString &path : QFileDialog::getOpenFileNames(this, tr("Attach a file"))) {
+		Attachment photo;
+		switch (PhotoDialog::shrink(path, &photo, this)) {
+		case PhotoDialog::Shrunk:
+			m_msg.files << photo;
+			continue;
+		case PhotoDialog::Cancelled:
+			continue;
+		case PhotoDialog::AsIs:
+			break;
+		}
 		QFile f(path);
 		if (!f.open(QIODevice::ReadOnly)) {
 			QMessageBox::warning(this, tr("Attach a file"),
@@ -209,8 +213,11 @@ void ComposeWindow::queue()
 		}
 		self->m_send->setEnabled(true);
 		QMessageBox::warning(self, tr("New message"),
-				     tr("The message could not be put in the outbox.\n\n%1")
-					     .arg(QString::fromUtf8(why)));
+				     why.contains("form instance key")
+				     ? tr("The filled-in form is gone, because Pat was restarted meanwhile. Copy "
+					  "the text if you need it, and fill in the form again.")
+				     : tr("The message could not be put in the outbox.\n\n%1")
+					       .arg(QString::fromUtf8(why)));
 	});
 }
 
@@ -227,6 +234,12 @@ void ComposeWindow::closeEvent(QCloseEvent *e)
 {
 	if (m_done || fingerprint(collect()) == m_saved) {
 		e->accept();
+		return;
+	}
+	if (!m_msg.formKey.isEmpty()) {
+		e->setAccepted(QMessageBox::question(this, tr("New message"),
+				tr("Discard this form? It has not been put in the outbox."),
+				QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard);
 		return;
 	}
 	const auto answer = QMessageBox::question(

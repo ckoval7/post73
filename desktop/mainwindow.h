@@ -3,6 +3,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenu>
 #include <QPointer>
 #include <QTimer>
 #include <QTableView>
@@ -30,7 +31,8 @@ protected:
 	void closeEvent(QCloseEvent *e) override;
 
 private:
-	enum Folder { Inbox, Outbox, Sent, Drafts, Archive, Folders };
+	/* The person's own folders come after these, and all count as Own. */
+	enum Folder { Inbox, Outbox, Sent, Drafts, Archive, Deleted, Own };
 
 	void buildMenus();
 	void buildCentre();
@@ -40,21 +42,46 @@ private:
 	/* Mail. */
 	Folder folder() const;
 	static QString box(Folder f);
+	QString box() const;                    /* What Pat calls the folder shown. */
+	QString boxDir(const QString &box) const;
+	void loadFolders();
+	void folderMenu(const QPoint &at);
+	QString newFolder();
+	void renameFolder();
+	void removeFolder();
+	void emptyDeleted();
 	void refresh();
 	void loadFolder();
 	void showList(const QList<MailMessage> &list);
 	void selectionChanged();
 	void showMessage(const MailMessage &m);
 	void clearReader();
-	bool selected(MailMessage *m) const;
+	bool selected(MailMessage *m) const;    /* Only if it is just one. */
+	QList<MailMessage> selection() const;
 	void updateActions();
 	void updateCounts();
 	void compose(const MailMessage &m);
 	void reply(bool all);
 	void forward();
+	void editAsNew();
+	void composeWith(const MailMessage &m);
 	void removeSelected();
-	void archiveSelected();
+	/** One after another, then shows what is left. */
+	void forEach(const QList<MailMessage> &l, const QString &problem,
+		     std::function<void(const MailMessage &, PatClient::Reply)> what);
+	void moveSelected(const QString &to);
+	void fillMoveMenu();
 	void markUnread();
+	void saveMessage();
+	void printMessage();
+	void addSender();
+	void newForm();
+	void waitForForm(const QUrl &url, const QString &key, const MailMessage &answered);
+	void viewForm(const QString &file);
+	void request();
+	void sendPosition();
+	void messageLog();
+	void queued();
 	void saveAttachment(const QString &name);
 	void openAddressBook();
 	void failed(const QString &what, const QByteArray &why);
@@ -97,8 +124,11 @@ private:
 	QWidget *m_files;
 	RadioPanel *m_panel;
 	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
-	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_connectAct,
+	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
+		*m_printAct = nullptr, *m_addSender, *m_connectAct,
 		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct;
+
+	QMenu *m_messageMenu, *m_moveMenu;
 
 	QString m_keep;             /* Message to stay on across a refresh. */
 	MailMessage m_open;         /* The one in the reading pane, with its text. */

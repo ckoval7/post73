@@ -11,7 +11,9 @@ public:
 	enum { SortRole = Qt::UserRole, SearchRole };
 
 	using QAbstractTableModel::QAbstractTableModel;
-	void set(const QList<MailMessage> &m, bool outgoing);
+	/** @p me is whose mail it is. Where sent and received are mixed, what they
+	 *  sent shows whom it went to. */
+	void set(const QList<MailMessage> &m, bool outgoing, const QString &me);
 	const MailMessage &at(int row) const { return m_list[row]; }
 	int find(const QString &mid) const;
 	void markRead(int row, bool read);
@@ -24,6 +26,7 @@ public:
 private:
 	QList<MailMessage> m_list;
 	bool m_outgoing = false;
+	QString m_me;
 };
 
 QString sizeText(qint64 bytes);

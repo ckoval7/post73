@@ -56,7 +56,11 @@ cp "$PAT_EXE" "$OUT/pat.exe"
 cp "$QT_WIN"/bin/Qt6{Core,Gui,Widgets,Network,Svg}.dll "$OUT/"
 cp "$QT_WIN/plugins/platforms/qwindows.dll" "$OUT/platforms/"
 cp "$QT_WIN/plugins/iconengines/qsvgicon.dll" "$OUT/iconengines/"
-cp "$QT_WIN/plugins/imageformats/qsvg.dll" "$OUT/imageformats/"
+cp "$QT_WIN"/plugins/imageformats/{qsvg,qjpeg}.dll "$OUT/imageformats/"
+# Only if this Qt has printing. The app leaves File > Print out otherwise.
+if [ -e "$QT_WIN/bin/Qt6PrintSupport.dll" ]; then
+	cp "$QT_WIN/bin/Qt6PrintSupport.dll" "$OUT/"
+fi
 for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
 	cp "$($HOST-g++-posix -print-file-name=$dll)" "$OUT/"
 done
@@ -75,7 +79,7 @@ cp /usr/share/doc/mingw-w64-common/copyright "$OUT/licenses/mingw-w64.txt"
 cat > "$OUT/licenses/README.txt" <<'T'
 better-ardop.exe, ardopb.exe,  licenses.txt, which also credits everyone whose work
 pat.exe                        is inside them.
-Qt6*.dll, qwindows, qsvg*      Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
+Qt6*.dll, qwindows, qsvg*, qjpeg  Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
                                Work by others inside Qt is listed in licenses.txt.
                                Built from Ubuntu's source packages, unchanged:
                                https://launchpad.net/ubuntu/+source/qt6-base/6.4.2+dfsg-21.1build5

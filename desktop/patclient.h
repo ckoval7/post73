@@ -5,6 +5,7 @@
 #include <QNetworkAccessManager>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <functional>
 
 #include "websocket.h"
@@ -25,6 +26,7 @@ struct MailMessage {
 	qint64 size = -1;          /**< -1 if unknown. */
 	bool unread = false;
 	bool peerToPeer = false;
+	QString formKey;           /**< Pat holds a filled-in form under this key. */
 
 	QJsonObject toJson() const;                    /**< For drafts. */
 	static MailMessage fromJson(const QJsonObject &o);
@@ -54,6 +56,18 @@ public:
 	void gateways(const QString &modem, bool download, Reply done);
 	void reload(Reply done);
 
+	/* Winlink forms. The browser shows them, as Pat serves them, and Pat keeps
+	 * what was filled in under a key chosen here. */
+	void forms(Reply done);                          /**< The tree of installed forms. */
+	void updateForms(Reply done);                    /**< Downloads the standard ones. */
+	void filledForm(const QString &key, Reply done); /**< Fails until it is submitted. */
+	QUrl formUrl(const QString &form, const QString &key) const;
+	QUrl formReplyUrl(const QString &box, const QString &mid, const QString &file, const QString &key) const;
+	QUrl formViewUrl(const QString &box, const QString &mid, const QString &file) const;
+	void check(const QUrl &url, Reply done);         /**< Whether Pat can show it. */
+
+	void sendPosition(double lat, double lon, const QString &comment, Reply done);
+
 	void connectTo(const QString &url, Reply done);  /**< Answers when the session is over. */
 	void disconnectNow(bool hard);
 	void answerPrompt(const QString &id, const QString &value);
@@ -69,6 +83,7 @@ signals:
 	void logLine(const QString &line);
 
 private:
+	static QString inBox(const QString &box, const QString &mid = {}, const QString &file = {});
 	QNetworkRequest request(const QString &path) const;
 	void finish(QNetworkReply *r, Reply done);
 	void onMessage(const QJsonObject &o);

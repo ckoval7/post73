@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QSplitter>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyledItemDelegate>
@@ -28,12 +29,22 @@
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QXmlStreamReader>
 #include <cmath>
 #include <utility>
+#ifdef HAVE_PRINTING
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QTextDocument>
+#endif
 
 #include "addressbook.h"
 #include "composewindow.h"
+#include "formsdialog.h"
 #include "gatewaydialog.h"
+#include "logdialog.h"
+#include "mailfolders.h"
+#include "requestdialog.h"
 #include "settingsdialog.h"
 
 namespace {
@@ -65,7 +76,8 @@ public:
 		f.setWeight(on ? QFont::DemiBold : QFont::Normal);
 		p->setFont(f);
 		p->setPen(QColor(0x1d, 0x23, 0x29));
-		p->drawText(r.adjusted(40, 0, -40, 0), Qt::AlignVCenter, i.data().toString());
+		const QRect name = r.adjusted(40, 0, i.data(CountRole).toInt() ? -40 : -8, 0);
+		p->drawText(name, Qt::AlignVCenter, QFontMetrics(f).elidedText(i.data().toString(), Qt::ElideRight, name.width()));
 		if (const int n = i.data(CountRole).toInt()) {
 			f.setWeight(QFont::DemiBold);
 			f.setPixelSize(13);
@@ -140,6 +152,16 @@ void MainWindow::buildMenus()
 	QMenu *file = menuBar()->addMenu(tr("&File"));
 	QAction *write = add(file, tr("&New message"), [this] { compose({}); }, QKeySequence::New);
 	write->setIcon(icon("new"));
+	QAction *form = add(file, tr("New &form\u2026"), [this] { newForm(); }, QKeySequence("Ctrl+Shift+N"));
+	form->setIcon(icon("form"));
+	form->setToolTip(tr("Fill in a Winlink form, such as ICS-213 or a check-in"));
+	file->addSeparator();
+	add(file, tr("New f&older\u2026"), [this] { newFolder(); });
+	file->addSeparator();
+	m_saveAct = add(file, tr("Save message &as\u2026"), [this] { saveMessage(); }, QKeySequence::Save);
+#ifdef HAVE_PRINTING
+	m_printAct = add(file, tr("&Print\u2026"), [this] { printMessage(); }, QKeySequence::Print);
+#endif
 	file->addSeparator();
 	m_settingsAct = add(file, tr("&Settings\u2026"), [this] { editSettings(false); }, QKeySequence("Ctrl+,"));
 	file->addSeparator();
@@ -147,25 +169,36 @@ void MainWindow::buildMenus()
 
 	QMenu *edit = menuBar()->addMenu(tr("&Edit"));
 	add(edit, tr("&Copy"), [this] { m_text->copy(); }, QKeySequence::Copy);
-	add(edit, tr("Select &all"), [this] { m_text->setFocus(); m_text->selectAll(); }, QKeySequence::SelectAll);
+	add(edit, tr("Select &all"), [this] {
+		if (m_table->hasFocus()) {
+			m_table->selectAll();
+			return;
+		}
+		m_text->setFocus();
+		m_text->selectAll();
+	}, QKeySequence::SelectAll);
 	edit->addSeparator();
 	add(edit, tr("&Search messages"), [this] { m_search->setFocus(); m_search->selectAll(); }, QKeySequence::Find);
 
 	QMenu *view = menuBar()->addMenu(tr("&View"));
-	const QString names[] = {tr("&Inbox"), tr("&Outbox"), tr("&Sent"), tr("&Drafts"), tr("&Archive")};
-	for (int i = 0; i < Folders; i++)
+	const QString names[] = {tr("&Inbox"), tr("&Outbox"), tr("&Sent"), tr("&Drafts"), tr("&Archive"), tr("D&eleted")};
+	for (int i = 0; i < Own; i++)
 		add(view, names[i], [this, i] { m_folders->setCurrentRow(i); }, QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_1 + i)));
 	view->addSeparator();
 	add(view, tr("&Refresh"), [this] { refresh(); }, QKeySequence::Refresh);
 
-	QMenu *message = menuBar()->addMenu(tr("&Message"));
+	QMenu *message = m_messageMenu = menuBar()->addMenu(tr("&Message"));
 	m_reply = add(message, tr("&Reply"), [this] { reply(false); }, QKeySequence("Ctrl+R"));
 	m_reply->setIcon(icon("reply"));
 	m_replyAll = add(message, tr("Reply to &all"), [this] { reply(true); }, QKeySequence("Ctrl+Shift+R"));
 	m_forward = add(message, tr("&Forward"), [this] { forward(); }, QKeySequence("Ctrl+Shift+F"));
 	m_forward->setIcon(icon("forward"));
+	m_asNew = add(message, tr("Use as &new message"), [this] { editAsNew(); });
+	m_addSender = add(message, tr("Add &sender to the address book\u2026"), [this] { addSender(); });
 	message->addSeparator();
-	m_archive = add(message, tr("Move to Ar&chive"), [this] { archiveSelected(); }, QKeySequence("Ctrl+E"));
+	m_archive = add(message, tr("Move to Ar&chive"), [this] { moveSelected("archive"); }, QKeySequence("Ctrl+E"));
+	m_moveMenu = message->addMenu(tr("&Move to"));
+	connect(m_moveMenu, &QMenu::aboutToShow, this, &MainWindow::fillMoveMenu);
 	m_unread = add(message, tr("Mark as &unread"), [this] { markUnread(); }, QKeySequence("Ctrl+U"));
 	m_delete = add(message, tr("&Delete"), [this] { removeSelected(); }, QKeySequence::Delete);
 	m_delete->setIcon(icon("delete"));
@@ -187,6 +220,11 @@ void MainWindow::buildMenus()
 	m_guideAct = add(tools, tr("&Guided setup\u2026"), [this] { editSettings(true); });
 	QAction *book = add(tools, tr("&Address book"), [this] { openAddressBook(); }, QKeySequence("Ctrl+B"));
 	book->setIcon(icon("contacts"));
+	tools->addSeparator();
+	add(tools, tr("&Request weather and bulletins\u2026"), [this] { request(); });
+	add(tools, tr("Send &position report\u2026"), [this] { sendPosition(); });
+	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { messageLog(); });
+	tools->addSeparator();
 	add(tools, tr("Open the &log folder"),
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
@@ -199,6 +237,7 @@ void MainWindow::buildMenus()
 	bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 	bar->setIconSize({20, 20});
 	bar->addAction(write);
+	bar->addAction(form);
 	bar->addSeparator();
 	bar->addAction(m_reply);
 	bar->addAction(m_forward);
@@ -220,6 +259,7 @@ void MainWindow::buildMenus()
 	/* Mnemonics are for the menus only. */
 	for (QAction *a : {write, m_reply, m_forward, m_delete, book})
 		a->setIconText(a->text().remove('&'));
+	form->setIconText(tr("New form"));
 }
 
 void MainWindow::about()
@@ -281,10 +321,13 @@ void MainWindow::buildCentre()
 	m_folders->setMouseTracking(true);
 	const struct { const char *icon; QString name; } folders[] = {
 		{"inbox", tr("Inbox")}, {"outbox", tr("Outbox")}, {"sent", tr("Sent")},
-		{"drafts", tr("Drafts")}, {"archive", tr("Archive")}};
+		{"drafts", tr("Drafts")}, {"archive", tr("Archive")}, {"delete", tr("Deleted")}};
 	for (const auto &f : folders)
 		m_folders->addItem(new QListWidgetItem(
 			QIcon(QStringLiteral(":/icons/%1.svg").arg(QLatin1String(f.icon))), f.name));
+
+	m_folders->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_folders, &QListWidget::customContextMenuRequested, this, &MainWindow::folderMenu);
 
 	m_model = new MailModel(this);
 	m_filter = new QSortFilterProxyModel(this);
@@ -298,7 +341,12 @@ void MainWindow::buildCentre()
 	m_table->setItemDelegate(new RowDelegate(this));
 	m_table->setShowGrid(false);
 	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-	m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+	m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_table, &QTableView::customContextMenuRequested, this, [this](const QPoint &p) {
+		if (m_table->indexAt(p).isValid())
+			m_messageMenu->popup(m_table->viewport()->mapToGlobal(p));
+	});
 	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_table->setTabKeyNavigation(false);
 	m_table->setSortingEnabled(true);
@@ -554,6 +602,7 @@ void MainWindow::applySettings()
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
 	QGuiApplication::restoreOverrideCursor();
+	loadFolders();              /* Another callsign has other mail. */
 	refresh();
 }
 
@@ -599,7 +648,14 @@ void MainWindow::closeEvent(QCloseEvent *e)
 
 /* --- mail ------------------------------------------------------------------ */
 
-MainWindow::Folder MainWindow::folder() const { return Folder(std::max(0, m_folders->currentRow())); }
+MainWindow::Folder MainWindow::folder() const { return Folder(qBound(0, m_folders->currentRow(), int(Own))); }
+
+QString MainWindow::box() const { return folder() == Own ? m_folders->currentItem()->text() : box(folder()); }
+
+QString MainWindow::boxDir(const QString &box) const
+{
+	return QStringLiteral("%1/%2/%3").arg(m_station->mailboxDir(), m_settings.callsign, box);
+}
 
 QString MainWindow::box(Folder f)
 {
@@ -608,6 +664,7 @@ QString MainWindow::box(Folder f)
 	case Outbox: return "out";
 	case Sent: return "sent";
 	case Archive: return "archive";
+	case Deleted: return "deleted";
 	default: return {};
 	}
 }
@@ -629,14 +686,18 @@ void MainWindow::loadFolder()
 		showList({});
 		return;
 	}
-	m_pat->list(box(f), [this, f](bool ok, QList<MailMessage> list) {
-		if (f != folder() || !ok)
+	const QString b = box();
+	if (f == Deleted || f == Own) {           /* Pat does not list these. */
+		showList(MailFolders::read(boxDir(b)));
+		return;
+	}
+	m_pat->list(b, [this, b](bool ok, QList<MailMessage> list) {
+		if (b != box() || !ok)
 			return;
 		/* Pat's list leaves out the size, but its file on disk is the
 		 * message as it goes over the air, before compression. */
 		for (MailMessage &m : list) {
-			const QFileInfo i(QStringLiteral("%1/%2/%3/%4.b2f")
-						  .arg(m_station->mailboxDir(), m_settings.callsign, box(f), m.mid));
+			const QFileInfo i(boxDir(b) + '/' + m.mid + ".b2f");
 			if (i.exists())
 				m.size = i.size();
 		}
@@ -649,7 +710,8 @@ void MainWindow::showList(const QList<MailMessage> &list)
 	const QString keep = m_keep;
 	{
 		const QSignalBlocker quiet(m_table->selectionModel());
-		m_model->set(list, folder() == Outbox || folder() == Sent || folder() == Drafts);
+		m_model->set(list, folder() == Outbox || folder() == Sent || folder() == Drafts,
+			     m_settings.callsign);
 	}
 	const int row = m_model->find(keep);
 	if (row >= 0) {
@@ -661,11 +723,19 @@ void MainWindow::showList(const QList<MailMessage> &list)
 
 bool MainWindow::selected(MailMessage *m) const
 {
-	const QModelIndexList rows = m_table->selectionModel()->selectedRows();
-	if (rows.isEmpty())
+	const QList<MailMessage> l = selection();
+	if (l.size() != 1)
 		return false;
-	*m = m_model->at(m_filter->mapToSource(rows.first()).row());
+	*m = l.first();
 	return true;
+}
+
+QList<MailMessage> MainWindow::selection() const
+{
+	QList<MailMessage> l;
+	for (const QModelIndex &i : m_table->selectionModel()->selectedRows())
+		l << m_model->at(m_filter->mapToSource(i).row());
+	return l;
 }
 
 void MainWindow::selectionChanged()
@@ -674,6 +744,8 @@ void MainWindow::selectionChanged()
 	if (!selected(&m)) {
 		m_keep.clear();
 		clearReader();
+		if (const auto n = selection().size(); n > 1)
+			m_empty->setText(tr("%1 messages chosen.").arg(n));
 		updateActions();
 		return;
 	}
@@ -687,8 +759,9 @@ void MainWindow::selectionChanged()
 		showMessage(m);
 		return;
 	}
-	m_pat->fetch(box(f), m.mid, [this, f, m](bool ok, const MailMessage &full) {
-		if (f != folder() || m_keep != m.mid)
+	const QString b = box();
+	m_pat->fetch(b, m.mid, [this, b, m](bool ok, const MailMessage &full) {
+		if (b != box() || m_keep != m.mid)
 			return;
 		if (!ok) {
 			clearReader();
@@ -697,7 +770,7 @@ void MainWindow::selectionChanged()
 		showMessage(full);
 		updateActions();
 		if (m.unread) {
-			m_pat->setRead(box(f), m.mid, true, [this](bool, const QByteArray &) { updateCounts(); });
+			m_pat->setRead(b, m.mid, true, [this](bool, const QByteArray &) { updateCounts(); });
 			const int row = m_model->find(m.mid);
 			if (row >= 0)
 				m_model->markRead(row, true);
@@ -727,11 +800,19 @@ void MainWindow::showMessage(const MailMessage &m)
 		delete i;
 	}
 	for (const Attachment &a : m.files) {
-		auto *b = new QPushButton(QIcon(":/icons/attach.svg"),
-					  QStringLiteral("%1 (%2)").arg(a.name, sizeText(a.size)));
-		b->setToolTip(tr("Save this attachment"));
+		const bool form = isFormData(a.name);
+		auto *b = new QPushButton(QIcon(form ? ":/icons/form.svg" : ":/icons/attach.svg"),
+					  form ? tr("Show the form")
+					       : QStringLiteral("%1 (%2)").arg(a.name, sizeText(a.size)));
+		b->setToolTip(form ? tr("Show this form, as it was filled in, in your web browser")
+				   : tr("Save this attachment"));
 		b->setEnabled(folder() != Drafts);
-		connect(b, &QPushButton::clicked, this, [this, name = a.name] { saveAttachment(name); });
+		connect(b, &QPushButton::clicked, this, [this, form, name = a.name] {
+			if (form)
+				viewForm(name);
+			else
+				saveAttachment(name);
+		});
 		row->addWidget(b);
 	}
 	row->addStretch();
@@ -767,13 +848,22 @@ void MainWindow::updateActions()
 {
 	const Folder f = folder();
 	MailMessage m;
-	const bool any = selected(&m), loaded = any && m_open.mid == m.mid;
-	m_reply->setEnabled(loaded && (f == Inbox || f == Archive));
+	const bool one = selected(&m), loaded = one && m_open.mid == m.mid;
+	const bool any = !selection().isEmpty(), kept = f != Outbox && f != Drafts;
+	const bool mine = m_open.from.compare(m_settings.callsign, Qt::CaseInsensitive) == 0;
+	m_reply->setEnabled(loaded && kept && f != Sent && !mine);
 	m_replyAll->setEnabled(m_reply->isEnabled());
 	m_forward->setEnabled(loaded && f != Drafts);
+	m_asNew->setEnabled(m_forward->isEnabled());
+	m_addSender->setEnabled(m_reply->isEnabled());
+	m_saveAct->setEnabled(loaded);
+	if (m_printAct)
+		m_printAct->setEnabled(loaded);
 	m_delete->setEnabled(any);
-	m_archive->setEnabled(any && (f == Inbox || f == Sent));
-	m_unread->setEnabled(any && f == Inbox);
+	/* Out of the outbox it would never be sent, without a word. */
+	m_archive->setEnabled(any && kept && f != Archive);
+	m_moveMenu->setEnabled(any && kept);
+	m_unread->setEnabled(any && kept && f != Sent);
 }
 
 void MainWindow::updateCounts()
@@ -860,7 +950,44 @@ void MainWindow::reply(bool all)
 	m.subject = prefixed("Re:", m_open.subject);
 	m.body = quoted(m_open);
 	m.peerToPeer = m_open.peerToPeer;
-	compose(m);
+
+	const auto form = std::find_if(m_open.files.cbegin(), m_open.files.cend(),
+				       [](const Attachment &a) { return isFormData(a.name); });
+	if (form == m_open.files.cend()) {
+		compose(m);
+		return;
+	}
+	/* Some forms come with another for the answer, as ICS-213 does. */
+	const QString b = box(), mid = m_open.mid, file = form->name;
+	m_pat->fetchAttachment(b, mid, file, [this, m, b, mid, file](bool ok, const QByteArray &data) {
+		QString answer;
+		for (QXmlStreamReader x(ok ? data : QByteArray()); answer.isEmpty() && !x.atEnd();)
+			if (x.readNext() == QXmlStreamReader::StartElement && x.name() == u"reply_template")
+				answer = x.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
+		const QString key = FormWait::newKey();
+		const QUrl url = m_pat->formReplyUrl(b, mid, file, key);
+		if (answer.isEmpty()) {
+			compose(m);
+			return;
+		}
+		QMessageBox ask(QMessageBox::Question, tr("Reply"),
+				tr("This message is a form that has a form for the reply."), QMessageBox::Cancel, this);
+		auto *fill = ask.addButton(tr("Fill in the reply form"), QMessageBox::AcceptRole);
+		auto *plain = ask.addButton(tr("Write a plain reply"), QMessageBox::ActionRole);
+		ask.setDefaultButton(fill);
+		ask.exec();
+		if (ask.clickedButton() == plain)
+			compose(m);
+		if (ask.clickedButton() != fill)
+			return;
+		m_pat->check(url, [this, url, key, m](bool ok, const QByteArray &why) {
+			if (ok)
+				waitForForm(url, key, m);
+			else
+				failed(tr("The reply form could not be opened. File > New form can download the "
+					  "latest forms."), why);
+		});
+	});
 }
 
 void MainWindow::forward()
@@ -868,15 +995,32 @@ void MainWindow::forward()
 	MailMessage m;
 	m.subject = prefixed("Fw:", m_open.subject);
 	m.body = quoted(m_open);
+	composeWith(m);
+}
+
+/* To send it again, or as a pattern for the next one. */
+void MainWindow::editAsNew()
+{
+	MailMessage m;
+	m.to = m_open.to;
+	m.cc = m_open.cc;
+	m.subject = m_open.subject;
+	m.body = m_open.body;
+	m.peerToPeer = m_open.peerToPeer;
+	composeWith(m);
+}
+
+/* Collects the open message's attachments, then opens the window once with all of them. */
+void MainWindow::composeWith(const MailMessage &m)
+{
 	if (m_open.files.isEmpty()) {
 		compose(m);
 		return;
 	}
-	/* Collect the attachments, then open the window once with all of them. */
 	auto building = std::make_shared<MailMessage>(m);
 	auto left = std::make_shared<int>(int(m_open.files.size()));
 	for (const Attachment &a : m_open.files)
-		m_pat->fetchAttachment(box(folder()), m_open.mid, a.name,
+		m_pat->fetchAttachment(box(), m_open.mid, a.name,
 			[this, building, left, a](bool ok, const QByteArray &data) {
 				if (ok)
 					building->files << Attachment {a.name, data.size(), data};
@@ -887,57 +1031,342 @@ void MainWindow::forward()
 			});
 }
 
+void MainWindow::forEach(const QList<MailMessage> &l, const QString &problem,
+			 std::function<void(const MailMessage &, PatClient::Reply)> what)
+{
+	m_keep.clear();
+	auto left = std::make_shared<int>(int(l.size()));
+	auto error = std::make_shared<QByteArray>();
+	for (const MailMessage &m : l)
+		what(m, [this, left, error, problem](bool ok, const QByteArray &why) {
+			if (!ok)
+				*error = why.isEmpty() ? QByteArray("?") : why;
+			if (--*left > 0)
+				return;
+			refresh();
+			if (!error->isEmpty())
+				failed(problem, *error);
+		});
+}
+
 void MainWindow::removeSelected()
 {
-	MailMessage m;
-	if (!selected(&m))
+	const QList<MailMessage> l = selection();
+	if (l.isEmpty())
 		return;
 	const Folder f = folder();
-	const QString what = f == Outbox ? tr("Delete \u201c%1\u201d? It has not been sent.")
-					 : tr("Delete \u201c%1\u201d? This can't be undone.");
-	QMessageBox ask(QMessageBox::Question, tr("Delete message"), what.arg(m.subject),
-			QMessageBox::Cancel, this);
+	if (f != Drafts && f != Deleted) {
+		moveSelected("deleted");
+		return;
+	}
+	const QString what = l.size() == 1 ? tr("Delete \u201c%1\u201d? This can't be undone.").arg(l.first().subject)
+					   : tr("Delete %1 messages? This can't be undone.").arg(l.size());
+	QMessageBox ask(QMessageBox::Question, tr("Delete message"), what, QMessageBox::Cancel, this);
 	ask.setTextFormat(Qt::PlainText);
 	QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
 	ask.setDefaultButton(QMessageBox::Cancel);
 	ask.exec();
 	if (ask.clickedButton() != yes)
 		return;
-	m_keep.clear();
 	if (f == Drafts) {
-		QList<MailMessage> l = drafts();
-		l.erase(std::remove_if(l.begin(), l.end(), [&](const MailMessage &d) { return d.mid == m.mid; }), l.end());
-		storeDrafts(l);
+		m_keep.clear();
+		QList<MailMessage> d = drafts();
+		for (const MailMessage &m : l)
+			d.erase(std::remove_if(d.begin(), d.end(), [&](const MailMessage &x) { return x.mid == m.mid; }), d.end());
+		storeDrafts(d);
 		return;
 	}
-	m_pat->remove(box(f), m.mid, [this](bool ok, const QByteArray &why) {
-		if (!ok)
-			failed(tr("The message could not be deleted."), why);
-		refresh();
+	forEach(l, tr("Not everything could be deleted."), [this](const MailMessage &m, PatClient::Reply done) {
+		m_pat->remove(box(Deleted), m.mid, done);
 	});
 }
 
-void MainWindow::archiveSelected()
+void MainWindow::moveSelected(const QString &to)
 {
-	MailMessage m;
-	if (!selected(&m))
+	const QString from = box();
+	if (from.isEmpty() || from == to)
 		return;
-	m_keep.clear();
-	m_pat->move(box(folder()), m.mid, "archive", [this](bool ok, const QByteArray &why) {
-		if (!ok)
-			failed(tr("The message could not be archived."), why);
-		refresh();
+	QDir().mkpath(boxDir(to));               /* Pat makes only its own four. */
+	forEach(selection(), tr("Not everything could be moved."),
+		[this, from, to](const MailMessage &m, PatClient::Reply done) { m_pat->move(from, m.mid, to, done); });
+}
+
+void MainWindow::fillMoveMenu()
+{
+	m_moveMenu->clear();
+	auto add = [this](const QString &name, const QString &to) {
+		if (to == box())
+			return;
+		connect(m_moveMenu->addAction(QString(name).replace('&', "&&")), &QAction::triggered, this,
+			[this, to] { moveSelected(to); });
+	};
+	add(tr("Inbox"), "in");
+	add(tr("Archive"), "archive");
+	for (const QString &name : MailFolders::own(boxDir({})))
+		add(name, name);
+	m_moveMenu->addSeparator();
+	connect(m_moveMenu->addAction(tr("New folder\u2026")), &QAction::triggered, this, [this] {
+		if (const QString name = newFolder(); !name.isEmpty())
+			moveSelected(name);
 	});
 }
 
 void MainWindow::markUnread()
 {
-	MailMessage m;
-	if (!selected(&m))
+	const QList<MailMessage> l = selection();
+	const QString b = box();
+	m_table->clearSelection();
+	forEach(l, tr("Not everything could be marked as unread."),
+		[this, b](const MailMessage &m, PatClient::Reply done) { m_pat->setRead(b, m.mid, false, done); });
+}
+
+/* --- folders --------------------------------------------------------------- */
+
+void MainWindow::loadFolders()
+{
+	const QString now = folder() == Own ? box() : QString();
+	const int row = m_folders->currentRow();
+	{
+		const QSignalBlocker quiet(m_folders);
+		while (m_folders->count() > Own)
+			delete m_folders->takeItem(Own);
+		for (const QString &name : MailFolders::own(boxDir({}))) {
+			m_folders->addItem(new QListWidgetItem(QIcon(":/icons/folder.svg"), name));
+			m_folders->item(m_folders->count() - 1)->setToolTip(name);
+			if (name == now)
+				m_folders->setCurrentRow(m_folders->count() - 1);
+		}
+		if (now.isEmpty())
+			m_folders->setCurrentRow(row);
+	}
+	if (!now.isEmpty() && box() != now)
+		m_folders->setCurrentRow(Inbox);
+}
+
+void MainWindow::folderMenu(const QPoint &at)
+{
+	const int row = m_folders->row(m_folders->itemAt(at));
+	if (row >= 0)
+		m_folders->setCurrentRow(row);
+	QMenu menu(this);
+	connect(menu.addAction(tr("New folder\u2026")), &QAction::triggered, this, [this] { newFolder(); });
+	if (row >= Own) {
+		connect(menu.addAction(tr("Rename\u2026")), &QAction::triggered, this, &MainWindow::renameFolder);
+		connect(menu.addAction(tr("Remove\u2026")), &QAction::triggered, this, &MainWindow::removeFolder);
+	} else if (row == Deleted) {
+		QAction *a = menu.addAction(tr("Empty this folder\u2026"));
+		a->setEnabled(m_model->rowCount() > 0);
+		connect(a, &QAction::triggered, this, &MainWindow::emptyDeleted);
+	}
+	menu.exec(m_folders->viewport()->mapToGlobal(at));
+}
+
+/* The name of the folder made, or nothing. */
+QString MainWindow::newFolder()
+{
+	if (!m_settings.complete())
+		return {};
+	QString name;
+	for (;;) {
+		bool ok = false;
+		name = QInputDialog::getText(this, tr("New folder"), tr("Name"), QLineEdit::Normal, name, &ok).trimmed();
+		if (!ok)
+			return {};
+		const QString problem = MailFolders::problem(boxDir({}), name);
+		if (problem.isEmpty())
+			break;
+		QMessageBox::information(this, tr("New folder"), problem);
+	}
+	if (!QDir().mkpath(boxDir(name))) {
+		failed(tr("The folder could not be made."), {});
+		return {};
+	}
+	loadFolders();
+	return name;
+}
+
+void MainWindow::renameFolder()
+{
+	const QString old = box();
+	bool ok = false;
+	const QString name = QInputDialog::getText(this, tr("Rename folder"), tr("Name"), QLineEdit::Normal, old, &ok).trimmed();
+	if (!ok || name == old)
+		return;
+	const QString problem = MailFolders::problem(boxDir({}), name);
+	if (!problem.isEmpty() || !QDir().rename(boxDir(old), boxDir(name))) {
+		failed(problem.isEmpty() ? tr("The folder could not be renamed.") : problem, {});
+		return;
+	}
+	m_folders->currentItem()->setText(name);
+	loadFolders();
+	refresh();
+}
+
+void MainWindow::removeFolder()
+{
+	const QString name = box();
+	const int n = m_model->rowCount();
+	const QString what = n == 0 ? tr("Remove the folder %1?").arg(name)
+		: tr("Remove the folder %1? Its messages (%2) go to Deleted.").arg(name).arg(n);
+	if (QMessageBox::question(this, tr("Remove folder"), what, QMessageBox::Yes | QMessageBox::Cancel,
+				  QMessageBox::Cancel) != QMessageBox::Yes)
 		return;
 	m_keep.clear();
-	m_table->clearSelection();
-	m_pat->setRead(box(folder()), m.mid, false, [this](bool, const QByteArray &) { refresh(); });
+	if (!MailFolders::dissolve(boxDir(name), boxDir(box(Deleted))))
+		failed(tr("The folder could not be removed completely."), {});
+	loadFolders();
+	refresh();
+}
+
+void MainWindow::emptyDeleted()
+{
+	QMessageBox ask(QMessageBox::Question, tr("Empty Deleted"),
+			tr("Delete everything in this folder? This can't be undone."), QMessageBox::Cancel, this);
+	QPushButton *yes = ask.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+	ask.setDefaultButton(QMessageBox::Cancel);
+	ask.exec();
+	if (ask.clickedButton() != yes)
+		return;
+	forEach(MailFolders::read(boxDir(box(Deleted))), tr("Not everything could be deleted."),
+		[this](const MailMessage &m, PatClient::Reply done) { m_pat->remove(box(Deleted), m.mid, done); });
+}
+
+/* --- forms, requests and reports ------------------------------------------- */
+
+void MainWindow::newForm()
+{
+	if (!m_pat->ready())
+		return;
+	FormsDialog d(m_pat, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	const QString key = FormWait::newKey();
+	waitForForm(m_pat->formUrl(d.chosen(), key), key, {});
+}
+
+/* @p answered fills in what the form leaves open: whom a reply goes to. */
+void MainWindow::waitForForm(const QUrl &url, const QString &key, const MailMessage &answered)
+{
+	auto *w = new FormWait(m_pat, url, key, this);
+	connect(w, &FormWait::filled, this, [this, answered](MailMessage m) {
+		if (m.to.isEmpty()) {
+			m.to = answered.to;
+			m.cc = answered.cc;
+		}
+		if (m.subject.isEmpty())
+			m.subject = answered.subject;
+		m.peerToPeer = answered.peerToPeer;
+		compose(m);
+	});
+	w->show();
+}
+
+void MainWindow::viewForm(const QString &file)
+{
+	const QUrl url = m_pat->formViewUrl(box(), m_open.mid, file);
+	/* A look first, because the browser would only show Pat's error. */
+	m_pat->check(url, [this, url](bool ok, const QByteArray &why) {
+		if (ok)
+			QDesktopServices::openUrl(url);
+		else
+			failed(tr("This form could not be shown. File > New form can download the latest forms. "
+				  "The text of the message has what was filled in."), why);
+	});
+}
+
+void MainWindow::queued()
+{
+	refresh();
+	statusBar()->showMessage(tr("In the outbox. It goes out the next time you connect."), 6000);
+}
+
+void MainWindow::request()
+{
+	if (!m_pat->ready())
+		return;
+	RequestDialog d(m_settings, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	m_pat->post(d.message(), [this](bool ok, const QByteArray &why) {
+		if (ok)
+			queued();
+		else
+			failed(tr("The request could not be put in the outbox."), why);
+	});
+}
+
+void MainWindow::sendPosition()
+{
+	if (!m_pat->ready())
+		return;
+	PositionDialog d(m_settings, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	m_pat->sendPosition(d.lat(), d.lon(), d.comment(), [this](bool ok, const QByteArray &why) {
+		if (ok)
+			queued();
+		else
+			failed(tr("The position report could not be put in the outbox."), why);
+	});
+}
+
+void MainWindow::messageLog()
+{
+	if (!m_settings.complete())
+		return;
+	QList<MailMessage> l;
+	for (const QString &b : QStringList {"in", "sent", "archive"} + MailFolders::own(boxDir({})))
+		l += MailFolders::read(boxDir(b));
+	LogDialog(m_settings, l, this).exec();
+}
+
+void MainWindow::addSender()
+{
+	const QString a = m_open.from;
+	if (AddressBook::knows(a)) {
+		QMessageBox::information(this, tr("Address book"), tr("%1 is in the address book already.").arg(a));
+		return;
+	}
+	bool ok = false;
+	const QString name = QInputDialog::getText(this, tr("Address book"), tr("Name for %1").arg(a),
+						   QLineEdit::Normal, {}, &ok).trimmed();
+	if (ok)
+		AddressBook::add(name, a);
+}
+
+void MainWindow::saveMessage()
+{
+	QString name = m_open.subject;
+	static const QRegularExpression odd(R"([\\/:*?"<>|\x00-\x1f]+)");
+	name = name.replace(odd, " ").simplified().left(60);
+	const QString path = QFileDialog::getSaveFileName(
+		this, tr("Save message"),
+		QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + '/'
+			+ (name.isEmpty() ? tr("Message") : name) + ".txt", tr("Text (*.txt)"));
+	if (path.isEmpty())
+		return;
+	QString text = m_meta->text() + '\n' + tr("Subject: %1").arg(m_open.subject) + '\n';
+	for (const Attachment &a : m_open.files)
+		text += tr("Attachment: %1 (%2)").arg(a.name, sizeText(a.size)) + '\n';
+	text += '\n' + m_open.body + '\n';
+	QSaveFile f(path);
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Text) || f.write(text.toUtf8()) < 0 || !f.commit())
+		failed(tr("The message could not be saved."), f.errorString().toUtf8());
+}
+
+void MainWindow::printMessage()
+{
+#ifdef HAVE_PRINTING
+	QPrinter printer(QPrinter::HighResolution);
+	QPrintDialog d(&printer, this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	QTextDocument doc;
+	doc.setHtml(QStringLiteral("<h3>%1</h3><p>%2</p><pre style='white-space:pre-wrap'>%3</pre>")
+			    .arg(m_open.subject.toHtmlEscaped(),
+				 m_meta->text().toHtmlEscaped().replace('\n', "<br>"), m_open.body.toHtmlEscaped()));
+	doc.print(&printer);
+#endif
 }
 
 void MainWindow::saveAttachment(const QString &name)
@@ -949,7 +1378,7 @@ void MainWindow::saveAttachment(const QString &name)
 		QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + '/' + suggested);
 	if (path.isEmpty())
 		return;
-	m_pat->fetchAttachment(box(folder()), m_open.mid, name, [this, path](bool ok, const QByteArray &data) {
+	m_pat->fetchAttachment(box(), m_open.mid, name, [this, path](bool ok, const QByteArray &data) {
 		QFile f(path);
 		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
 			failed(tr("The attachment could not be saved."), ok ? f.errorString().toUtf8() : data);

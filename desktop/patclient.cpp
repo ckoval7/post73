@@ -130,6 +130,17 @@ QNetworkRequest PatClient::request(const QString &path) const
 		QStringLiteral("http://127.0.0.1:%1/api/%2").arg(m_port).arg(path).toLatin1()));
 }
 
+/* A folder made by the person can have any name. */
+QString PatClient::inBox(const QString &box, const QString &mid, const QString &file)
+{
+	QString p = "mailbox/" + part(box);
+	if (!mid.isEmpty())
+		p += '/' + part(mid);
+	if (!file.isEmpty())
+		p += '/' + part(file);
+	return p;
+}
+
 void PatClient::finish(QNetworkReply *r, Reply done)
 {
 	connect(r, &QNetworkReply::finished, this, [r, done] {
@@ -147,7 +158,7 @@ void PatClient::finish(QNetworkReply *r, Reply done)
 
 void PatClient::list(const QString &box, std::function<void(bool, QList<MailMessage>)> done)
 {
-	finish(m_net.get(request("mailbox/" + box)), [done](bool ok, const QByteArray &b) {
+	finish(m_net.get(request(inBox(box))), [done](bool ok, const QByteArray &b) {
 		QList<MailMessage> out;
 		for (const QJsonValue &v : QJsonDocument::fromJson(b).array())
 			out << fromPat(v.toObject());
@@ -158,7 +169,7 @@ void PatClient::list(const QString &box, std::function<void(bool, QList<MailMess
 void PatClient::fetch(const QString &box, const QString &mid,
 		      std::function<void(bool, MailMessage)> done)
 {
-	finish(m_net.get(request("mailbox/" + box + '/' + part(mid))),
+	finish(m_net.get(request(inBox(box, mid))),
 	       [done](bool ok, const QByteArray &b) {
 		       done(ok, fromPat(QJsonDocument::fromJson(b).object()));
 	       });
@@ -167,25 +178,25 @@ void PatClient::fetch(const QString &box, const QString &mid,
 void PatClient::fetchAttachment(const QString &box, const QString &mid,
 				const QString &name, Reply done)
 {
-	finish(m_net.get(request("mailbox/" + box + '/' + part(mid) + '/' + part(name))), done);
+	finish(m_net.get(request(inBox(box, mid, name))), done);
 }
 
 void PatClient::remove(const QString &box, const QString &mid, Reply done)
 {
-	finish(m_net.deleteResource(request("mailbox/" + box + '/' + part(mid))), done);
+	finish(m_net.deleteResource(request(inBox(box, mid))), done);
 }
 
 void PatClient::move(const QString &from, const QString &mid, const QString &to, Reply done)
 {
-	QNetworkRequest q = request("mailbox/" + to);
-	q.setRawHeader("X-Pat-SourcePath", ("/api/mailbox/" + from + '/' + part(mid)).toLatin1());
+	QNetworkRequest q = request(inBox(to));
+	q.setRawHeader("X-Pat-SourcePath", ("/api/" + inBox(from, mid)).toLatin1());
 	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
 	finish(m_net.post(q, QByteArray()), done);
 }
 
 void PatClient::setRead(const QString &box, const QString &mid, bool read, Reply done)
 {
-	QNetworkRequest q = request("mailbox/" + box + '/' + part(mid) + "/read");
+	QNetworkRequest q = request(inBox(box, mid) + "/read");
 	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
 	finish(m_net.post(q, read ? QByteArray("{\"Read\":true}") : QByteArray("{\"Read\":false}")),
 	       done);
@@ -209,6 +220,8 @@ void PatClient::post(const MailMessage &m, Reply done)
 	field("date", QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
 	if (m.peerToPeer)
 		field("p2ponly", "true");
+	if (!m.formKey.isEmpty())
+		field("forminstance", m.formKey);
 	for (const Attachment &a : m.files) {
 		QHttpPart p;
 		QString name = a.name;
@@ -233,6 +246,45 @@ void PatClient::gateways(const QString &modem, bool download, Reply done)
 void PatClient::reload(Reply done)
 {
 	finish(m_net.post(request("reload"), QByteArray()), done);
+}
+
+void PatClient::forms(Reply done) { finish(m_net.get(request("formcatalog")), done); }
+
+void PatClient::updateForms(Reply done)
+{
+	finish(m_net.post(request("formsUpdate"), QByteArray()), done);
+}
+
+void PatClient::filledForm(const QString &key, Reply done)
+{
+	finish(m_net.get(request("form?forminstance=" + part(key))), done);
+}
+
+QUrl PatClient::formUrl(const QString &form, const QString &key) const
+{
+	return request("forms?template=" + part(form) + "&forminstance=" + part(key)).url();
+}
+
+QUrl PatClient::formReplyUrl(const QString &box, const QString &mid, const QString &file,
+			     const QString &key) const
+{
+	return request(inBox(box, mid, file) + "?rendertohtml=true&in-reply-to=" + part(box + '/' + mid)
+		       + "&forminstance=" + part(key)).url();
+}
+
+QUrl PatClient::formViewUrl(const QString &box, const QString &mid, const QString &file) const
+{
+	return request(inBox(box, mid, file) + "?rendertohtml=true").url();
+}
+
+void PatClient::check(const QUrl &url, Reply done) { finish(m_net.get(QNetworkRequest(url)), done); }
+
+void PatClient::sendPosition(double lat, double lon, const QString &comment, Reply done)
+{
+	QNetworkRequest q = request("posreport");
+	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+	finish(m_net.post(q, QJsonDocument(QJsonObject {{"lat", lat}, {"lon", lon}, {"comment", comment}})
+				     .toJson(QJsonDocument::Compact)), done);
 }
 
 void PatClient::connectTo(const QString &url, Reply done)

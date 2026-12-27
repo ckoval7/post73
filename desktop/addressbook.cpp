@@ -3,7 +3,9 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QVBoxLayout>
 
 #include "settings.h"
@@ -11,10 +13,10 @@
 AddressBook::AddressBook(QWidget *parent) : QDialog(parent)
 {
 	setWindowTitle(tr("Address book"));
-	resize(520, 400);
+	resize(600, 440);
 
 	m_table = new QTableWidget(0, 2);
-	m_table->setHorizontalHeaderLabels({tr("Name"), tr("Callsign or email address")});
+	m_table->setHorizontalHeaderLabels({tr("Name"), tr("Callsigns or email addresses")});
 	m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
 	m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 	m_table->verticalHeader()->hide();
@@ -43,6 +45,11 @@ AddressBook::AddressBook(QWidget *parent) : QDialog(parent)
 	all->setContentsMargins(20, 16, 20, 16);
 	all->setSpacing(12);
 	all->addWidget(m_table);
+	auto *hint = new QLabel(tr("To make a group, give one name several addresses with commas between them. "
+				   "Then type its name in To."));
+	hint->setProperty("role", "caption");
+	hint->setWordWrap(true);
+	all->addWidget(hint);
 	all->addLayout(row);
 
 	auto enable = [=, this] {
@@ -86,6 +93,55 @@ void AddressBook::save()
 	Files::write(Files::path("contacts.json"), QJsonDocument(a));
 }
 
+void AddressBook::add(const QString &name, const QString &address)
+{
+	QJsonArray a = Files::read(Files::path("contacts.json")).array();
+	a << QJsonObject {{"name", name}, {"address", address}};
+	Files::write(Files::path("contacts.json"), QJsonDocument(a));
+}
+
+bool AddressBook::knows(const QString &address)
+{
+	for (const QJsonValue &v : Files::read(Files::path("contacts.json")).array())
+		if (v.toObject()["address"].toString().compare(address, Qt::CaseInsensitive) == 0)
+			return true;
+	return false;
+}
+
+QStringList AddressBook::addresses(const QString &typed)
+{
+	static const QRegularExpression named("[^,;<>]*<([^>]*)>"), comma("[,;\\s]+"), sep("[,;]");
+	QStringList out;
+	auto take = [&out](const QString &list) {
+		for (const QString &a : list.split(comma, Qt::SkipEmptyParts))
+			if (!out.contains(a, Qt::CaseInsensitive))
+				out << a;
+	};
+	/* In the order they were typed, whichever way each was written. */
+	qsizetype at = 0;
+	const QJsonArray book = Files::read(Files::path("contacts.json")).array();
+	auto takePlain = [&](const QString &s) {
+		for (const QString &piece : s.split(sep, Qt::SkipEmptyParts)) {
+			const QString name = piece.trimmed();
+			if (name.isEmpty())
+				continue;
+			QString found = name;
+			for (const QJsonValue &v : book)
+				if (v.toObject()["name"].toString().compare(name, Qt::CaseInsensitive) == 0)
+					found = v.toObject()["address"].toString();
+			take(found);
+		}
+	};
+	for (auto i = named.globalMatch(typed); i.hasNext();) {
+		const auto m = i.next();
+		takePlain(typed.mid(at, m.capturedStart() - at));
+		take(m.captured(1));
+		at = m.capturedEnd();
+	}
+	takePlain(typed.mid(at));
+	return out;
+}
+
 QStringList AddressBook::entries()
 {
 	QStringList out;
@@ -94,4 +150,36 @@ QStringList AddressBook::entries()
 		out << (n.isEmpty() ? a : QStringLiteral("%1 <%2>").arg(n, a));
 	}
 	return out;
+}
+
+namespace {
+/* Where the last address in a field starts. Commas inside < > are a group's. */
+qsizetype lastStart(const QString &s)
+{
+	const qsizetype open = s.lastIndexOf('<');
+	if (open > s.lastIndexOf('>'))
+		return s.size();              /* Inside a group, where nothing is offered. */
+	qsizetype at = std::max(s.lastIndexOf(','), s.lastIndexOf(';')) + 1;
+	while (at < s.size() && s[at].isSpace())
+		at++;
+	return std::max(at, s.lastIndexOf('>') + 1);
+}
+}
+
+AddressCompleter::AddressCompleter(QObject *parent) : QCompleter(AddressBook::entries(), parent)
+{
+	setCaseSensitivity(Qt::CaseInsensitive);
+	setFilterMode(Qt::MatchContains);
+}
+
+QStringList AddressCompleter::splitPath(const QString &path) const
+{
+	const QString last = path.mid(lastStart(path));
+	return {last.isEmpty() ? QStringLiteral("\n") : last};      /* No entry has a line break in it. */
+}
+
+QString AddressCompleter::pathFromIndex(const QModelIndex &i) const
+{
+	const QString typed = completionPrefix();
+	return typed.left(lastStart(typed)) + QCompleter::pathFromIndex(i);
 }

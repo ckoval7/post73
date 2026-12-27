@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(better-ardop VERSION 0.2.0 LANGUAGES C CXX)   # The installers read this version.
+project(better-ardop VERSION 0.3.0 LANGUAGES C CXX)   # The installers read this version.
 
 #
 # The Better ARDOP desktop app: Winlink mail over ARDOP in one window.
@@ -19,6 +19,7 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTORCC_OPTIONS --no-zstd)   # A Qt built without zstd cannot read it.
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Svg)
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS PrintSupport)   # Without it, no File > Print.
 
 set(ARDOP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
@@ -27,13 +28,18 @@ add_executable(better-ardop
     addressbook.cpp
     composewindow.cpp
     devices.cpp
+    formsdialog.cpp
     gateways.cpp
     gatewaydialog.cpp
+    logdialog.cpp
+    mailfolders.cpp
     mailmodel.cpp
     mainwindow.cpp
     patclient.cpp
+    photodialog.cpp
     propagation.cpp
     radiopanel.cpp
+    requestdialog.cpp
     settings.cpp
     settingsdialog.cpp
     station.cpp
@@ -51,6 +57,10 @@ target_include_directories(better-ardop PRIVATE
     ${ARDOP_ROOT} ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)
 target_link_libraries(better-ardop PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
+if(TARGET Qt6::PrintSupport)
+    target_link_libraries(better-ardop PRIVATE Qt6::PrintSupport)
+    target_compile_definitions(better-ardop PRIVATE HAVE_PRINTING)
+endif()
 target_compile_definitions(better-ardop PRIVATE QT_NO_CAST_FROM_BYTEARRAY APP_VERSION="${PROJECT_VERSION}")
 if(NOT MSVC)
     target_compile_options(better-ardop PRIVATE -Wall -Wextra)
@@ -61,4 +71,14 @@ if(WIN32)
     configure_file(windows/better-ardop.rc.in better-ardop.rc @ONLY)
     target_sources(better-ardop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/better-ardop.rc)
     target_link_libraries(better-ardop PRIVATE setupapi)
+endif()
+
+option(BUILD_TESTING "Build desktop/test" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(mailtest test/mailtest.cpp
+        addressbook.cpp mailfolders.cpp patclient.cpp requestdialog.cpp settings.cpp websocket.cpp)
+    target_include_directories(mailtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(mailtest PRIVATE Qt6::Widgets Qt6::Network)
+    add_test(NAME mailtest COMMAND mailtest)
 endif()
