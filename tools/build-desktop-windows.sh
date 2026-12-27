@@ -53,14 +53,10 @@ make -C "$WORK/modem" -j"$(nproc)" ardopb.exe \
 mkdir -p "$OUT/platforms" "$OUT/iconengines" "$OUT/imageformats"
 cp "$WORK/desktop/better-ardop.exe" "$WORK/modem/ardopb.exe" "$OUT/"
 cp "$PAT_EXE" "$OUT/pat.exe"
-cp "$QT_WIN"/bin/Qt6{Core,Gui,Widgets,Network,Svg}.dll "$OUT/"
+cp "$QT_WIN"/bin/Qt6{Core,Gui,Widgets,Network,Svg,PrintSupport}.dll "$OUT/"
 cp "$QT_WIN/plugins/platforms/qwindows.dll" "$OUT/platforms/"
 cp "$QT_WIN/plugins/iconengines/qsvgicon.dll" "$OUT/iconengines/"
 cp "$QT_WIN"/plugins/imageformats/{qsvg,qjpeg}.dll "$OUT/imageformats/"
-# Only if this Qt has printing. The app leaves File > Print out otherwise.
-if [ -e "$QT_WIN/bin/Qt6PrintSupport.dll" ]; then
-	cp "$QT_WIN/bin/Qt6PrintSupport.dll" "$OUT/"
-fi
 for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
 	cp "$($HOST-g++-posix -print-file-name=$dll)" "$OUT/"
 done
