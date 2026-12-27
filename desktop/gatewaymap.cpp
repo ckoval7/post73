@@ -6,10 +6,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
+#include <QSet>
 #include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 const QColor kSea("#e8eff7"), kLand("#fbfaf6"), kCoast("#8b9cab"), kBorder("#a3a9ae"), kState("#d3d4d2"),
@@ -51,6 +53,34 @@ void drawMark(QPainter &p, const QPointF &at, Mark mark, bool favorite)
 	}
 }
 
+QColor colorOf(MapCall::State s)
+{
+	switch (s) {
+	case MapCall::Connected:
+	case MapCall::Done: return QColor("#1e7f4f");
+	case MapCall::NoAnswer: return QColor("#b3372f");
+	case MapCall::Skipped: return QColor("#4a5560");
+	default: return QColor("#b35c00");
+	}
+}
+
+/* How a call went: a check mark, a cross, or a dash if there was no call. */
+void drawResult(QPainter &p, const QPointF &at, MapCall::State state)
+{
+	p.setPen(QPen(Qt::white, 2));
+	p.setBrush(colorOf(state));
+	p.drawEllipse(at, 8, 8);
+	p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+	if (state == MapCall::Done) {
+		p.drawPolyline(QPolygonF() << at + QPointF(-3.5, 0.3) << at + QPointF(-1, 2.8) << at + QPointF(3.6, -2.6));
+	} else if (state == MapCall::NoAnswer) {
+		p.drawLine(at + QPointF(-2.7, -2.7), at + QPointF(2.7, 2.7));
+		p.drawLine(at + QPointF(-2.7, 2.7), at + QPointF(2.7, -2.7));
+	} else {
+		p.drawLine(at + QPointF(-3.2, 0), at + QPointF(3.2, 0));
+	}
+}
+
 /* Text that can be read on top of lines. */
 void drawText(QPainter &p, const QPointF &baseline, const QString &text, const QColor &color)
 {
@@ -61,14 +91,55 @@ void drawText(QPainter &p, const QPointF &baseline, const QString &text, const Q
 }
 }
 
-GatewayMap::GatewayMap(const QString &call, const QString &locator, bool miles, QWidget *parent)
-	: QWidget(parent), m_call(call), m_miles(miles)
+QString placeOf(const Gateway &g) { return g.call + ' ' + g.grid; }
+
+QList<MapStation> mapStations(const QList<ListedGateway> &list, const GatewayLog &log, const Settings &settings,
+			      const Projection &p)
+{
+	QList<MapStation> all;
+	QHash<QString, int> found;                     /* Where each is in there. */
+	QList<QStringList> channels;
+	const QDateTime now = QDateTime::currentDateTime();
+	for (const ListedGateway &l : list) {
+		const Gateway &g = l.gateway;
+		if (g.km < 0)
+			continue;
+		const auto known = found.constFind(placeOf(g));
+		const int at = known == found.constEnd() ? int(all.size()) : *known;
+		if (known == found.constEnd()) {
+			const Propagation::Place place = Propagation::fromLocator(g.grid);
+			MapStation s;
+			s.call = g.call;
+			s.at = place.valid ? p(place.lat, place.lon) : Projection::at(g.bearing, g.km);
+			s.favorite = log.isFavorite(g);
+			s.chance = l.chance;
+			s.id = l.id;
+			s.tip = QStringLiteral("<b>%1</b>, %2, %3").arg(g.call.toHtmlEscaped(),
+				settings.distance(g.km), g.direction());
+			found[placeOf(g)] = at;
+			all << s;
+			channels << QStringList();
+		} else if (l.chance > all[at].chance) {
+			all[at].chance = l.chance;
+			all[at].id = l.id;
+		}
+		channels[at] << GatewayMap::tr("%1, %2").arg(g.frequency(),
+			g.openAt(now) ? Propagation::words(l.chance) : GatewayMap::tr("off the air now"));
+	}
+	for (int i = 0; i < all.size(); i++)
+		all[i].tip += "<br>" + channels[i].join("<br>");
+	return all;
+}
+
+GatewayMap::GatewayMap(QWidget *parent) : QWidget(parent)
 {
 	setAccessibleName(tr("Map of the gateways in the list"));
-	const Propagation::Place home = Propagation::fromLocator(locator);
-	m_projection = Projection(home);
-	if (home.valid)
-		loadOutlines(home);
+	m_tick.setInterval(80);
+	connect(&m_tick, &QTimer::timeout, this, [this] {
+		m_phase++;
+		if (isVisible())
+			update();
+	});
 
 	auto button = [this](const QString &text, const QString &what) {
 		auto *b = new QToolButton(this);
@@ -89,6 +160,26 @@ GatewayMap::GatewayMap(const QString &call, const QString &locator, bool miles, 
 	connect(m_out, &QToolButton::clicked, this, [this] { zoom(1 / 1.6, area().center()); });
 	connect(m_all, &QToolButton::clicked, this, [this] { fit(); });
 	m_all->hide();
+}
+
+void GatewayMap::setHome(const QString &call, const QString &locator, bool miles)
+{
+	m_call = call;
+	m_miles = miles;
+	if (locator != m_locator) {
+		m_locator = locator;
+		m_land.clear();
+		m_lakes.clear();
+		m_coast.clear();
+		m_seams.clear();
+		m_borders.clear();
+		m_states.clear();
+		const Propagation::Place home = Propagation::fromLocator(locator);
+		m_projection = Projection(home);
+		if (home.valid)
+			loadOutlines(home);
+	}
+	moved();
 }
 
 /* See tools/build-map-data.py for the file. */
@@ -186,16 +277,38 @@ void GatewayMap::setStations(const QList<MapStation> &l, double km)
 	std::stable_sort(m_stations.begin(), m_stations.end(), [](const MapStation &a, const MapStation &b) {
 		return std::make_pair(a.favorite, a.chance) < std::make_pair(b.favorite, b.chance);
 	});
-	double reach = km;
+	m_within = km;
+	updateReach();
+	update();
+}
+
+void GatewayMap::setCalls(const QList<MapCall> &l)
+{
+	m_calls = l;
+	if (std::any_of(l.begin(), l.end(), [](const MapCall &c) { return c.state == MapCall::Calling; })) {
+		if (!m_tick.isActive())
+			m_tick.start();
+	} else {
+		m_tick.stop();
+	}
+	updateReach();
+	update();
+}
+
+void GatewayMap::updateReach()
+{
+	double reach = m_within;
 	if (reach <= 0)
-		for (const MapStation &s : l)
+		for (const MapStation &s : m_stations)
 			reach = std::max(reach, std::hypot(s.at.x(), s.at.y()));
+	/* A call always fits in, also to a gateway that is farther away. */
+	for (const MapCall &c : m_calls)
+		reach = std::max(reach, std::hypot(c.at.x(), c.at.y()));
 	/* A view that someone has chosen stays while the same area is asked for. */
 	if (reach > 0 && std::abs(reach - m_reach) > 1) {
 		m_reach = reach;
 		fit();
 	}
-	update();
 }
 
 void GatewayMap::select(int id)
@@ -338,6 +451,7 @@ void GatewayMap::drawStations(QPainter &p) const
 	for (int i = 0; i < m_stations.size(); i++)
 		if (&m_stations[i] != chosen)
 			drawMark(p, at[i], markFor(m_stations[i].chance), m_stations[i].favorite);
+	drawCalls(p);
 	p.setPen(QPen(Qt::white, 2));
 	p.setBrush(kText);
 	p.drawRect(QRectF(home.x() - 5, home.y() - 5, 10, 10));
@@ -349,7 +463,11 @@ void GatewayMap::drawStations(QPainter &p) const
 		drawMark(p, c, markFor(chosen->chance), chosen->favorite);
 	}
 
-	/* Names where there is room: the chosen one, this station, favorites, then the
+	QSet<QString> called;
+	for (const MapCall &c : m_calls)
+		called << c.call;
+
+	/* Names where there is room: the chosen one, those called, this station, favorites, then the
 	 * best. The chosen one and favorites get theirs even where it is crowded. */
 	QFont f = font();
 	f.setPixelSize(12);
@@ -360,10 +478,14 @@ void GatewayMap::drawStations(QPainter &p) const
 	for (const QWidget *b : {m_in, m_out, m_all})
 		if (!b->isHidden())
 			taken << b->geometry();
+	for (const MapCall &c : m_calls)
+		at << toScreen(c.at);
 	auto label = [&](const QPointF &c, const QString &text, const QColor &color, double gap, bool must) {
 		const double w = m.horizontalAdvance(text), h = m.height();
-		const QRectF spots[] = {{c.x() + gap, c.y() - h / 2, w, h}, {c.x() - gap - w, c.y() - h / 2, w, h},
+		QRectF spots[] = {{c.x() + gap, c.y() - h / 2, w, h}, {c.x() - gap - w, c.y() - h / 2, w, h},
 					{c.x() - w / 2, c.y() - gap - h, w, h}, {c.x() - w / 2, c.y() + gap, w, h}};
+		if (must && c.x() < home.x())            /* Clear of the line to it. */
+			std::swap(spots[0], spots[1]);
 		const QRectF *free = nullptr;
 		for (const QRectF &r : spots) {
 			if (!area().contains(r))
@@ -386,36 +508,96 @@ void GatewayMap::drawStations(QPainter &p) const
 	};
 	if (chosen)
 		label(toScreen(chosen->at), chosen->call, kChosen, 15, true);
+	for (auto c = m_calls.rbegin(); c != m_calls.rend(); ++c)      /* The one under way first. */
+		label(toScreen(c->at), c->call, colorOf(c->state), 15, c->live());
 	label(home, m_call, kText, 10, false);
 	for (int i = int(m_stations.size()) - 1; i >= 0; i--)
-		if (&m_stations[i] != chosen && area().contains(at[i]))
+		if (&m_stations[i] != chosen && area().contains(at[i]) && !called.contains(m_stations[i].call))
 			label(at[i], m_stations[i].call, kQuiet, 9, m_stations[i].favorite);
+}
+
+/* Lines and marks for the calls, on top of the dots. */
+void GatewayMap::drawCalls(QPainter &p) const
+{
+	const QPointF home = toScreen({0, 0});
+	for (const MapCall &c : m_calls) {
+		const QPointF at = toScreen(c.at);
+		const QColor color = colorOf(c.state);
+		if (c.live()) {
+			QPen line(color, c.state == MapCall::Next ? 1.5 : 3);
+			if (c.state != MapCall::Connected)
+				line.setDashPattern(c.state == MapCall::Next ? QList<qreal> {2, 4} : QList<qreal> {4, 3});
+			if (c.state == MapCall::Calling)
+				line.setDashOffset(-(m_phase % 14) / 2.0);     /* Runs toward the gateway. */
+			line.setCapStyle(Qt::FlatCap);
+			p.setPen(QPen(QColor(255, 255, 255, 200), line.widthF() + 3));
+			p.drawLine(home, at);
+			p.setPen(line);
+			p.drawLine(home, at);
+			if (c.state == MapCall::Calling) {
+				const double t = (m_phase % 16) / 16.0;
+				QColor fading = color;
+				fading.setAlphaF(float(1 - t));
+				p.setBrush(Qt::NoBrush);
+				p.setPen(QPen(fading, 2));
+				p.drawEllipse(at, 9 + 14 * t, 9 + 14 * t);
+			}
+			p.setPen(QPen(Qt::white, 2));
+			p.setBrush(color);
+			p.drawEllipse(at, 8, 8);
+		} else {
+			drawResult(p, at, c.state);
+		}
+	}
 }
 
 void GatewayMap::drawLegend(QPainter &p) const
 {
-	struct { Mark mark; bool favorite; QString text; } rows[] = {
-		{Mark::Good, false, tr("Good now")},
-		{Mark::Fair, false, tr("Fair")},
-		{Mark::Poor, false, tr("Poor or off the air")},
-		{Mark::Good, true, tr("Favorite")}};
+	struct Entry {
+		QString text;
+		std::function<void(const QPointF &)> draw;
+	};
+	const auto dot = [&p](Mark mark, bool favorite) {
+		return [&p, mark, favorite](const QPointF &at) { drawMark(p, at, mark, favorite); };
+	};
+	const auto result = [&p](MapCall::State s) {
+		return [&p, s](const QPointF &at) { drawResult(p, at, s); };
+	};
+	const auto have = [this](MapCall::State s) {
+		return std::any_of(m_calls.begin(), m_calls.end(), [s](const MapCall &c) { return c.state == s; });
+	};
+	QList<Entry> rows {{tr("Good now"), dot(Mark::Good, false)}, {tr("Fair"), dot(Mark::Fair, false)},
+			   {tr("Poor or off the air"), dot(Mark::Poor, false)}, {tr("Favorite"), dot(Mark::Good, true)}};
+	if (have(MapCall::Done))
+		rows << Entry {tr("Connected"), result(MapCall::Done)};
+	if (have(MapCall::NoAnswer))
+		rows << Entry {tr("No answer"), result(MapCall::NoAnswer)};
+	if (have(MapCall::Skipped))
+		rows << Entry {tr("Not called"), result(MapCall::Skipped)};
+
 	QFont f = font();
 	f.setPixelSize(12);
 	p.setFont(f);
 	const QFontMetrics m(f);
 	const int gap = 30;
-	int w = 10;
-	for (const auto &r : rows)
-		w += gap + m.horizontalAdvance(r.text);
-	if (w > width())
+	const auto length = [&] {
+		int w = 10;
+		for (const Entry &r : rows)
+			w += gap + m.horizontalAdvance(r.text);
+		return w;
+	};
+	if (length() > width())
 		rows[2].text = tr("Poor");
+	/* The results matter more than the chances. */
+	while (length() > width() && rows.size() > 4)
+		rows.removeFirst();
 	const QRect strip(0, height() - kLegend, width(), kLegend);
 	p.fillRect(strip, QColor(255, 255, 255, 225));
 	p.setPen(QColor("#d5dbe1"));
 	p.drawLine(strip.topLeft(), strip.topRight());
 	int x = 14;
-	for (const auto &r : rows) {
-		drawMark(p, QPointF(x, strip.center().y() + 0.5), r.mark, r.favorite);
+	for (const Entry &r : rows) {
+		r.draw(QPointF(x, strip.center().y() + 0.5));
 		p.setPen(kQuiet);
 		p.drawText(QRect(x + 11, strip.top(), 200, strip.height()), Qt::AlignVCenter, r.text);
 		x += gap + m.horizontalAdvance(r.text);
@@ -527,6 +709,9 @@ bool GatewayMap::event(QEvent *e)
 		return QWidget::event(e);
 	auto *help = static_cast<QHelpEvent *>(e);
 	QStringList tips;
+	for (const MapCall &c : m_calls)
+		if (const QPointF d = toScreen(c.at) - help->pos(); std::hypot(d.x(), d.y()) <= 11)
+			tips << QStringLiteral("<b>%1</b>: %2").arg(c.call.toHtmlEscaped(), c.tip.toHtmlEscaped());
 	for (int i : under(help->pos())) {
 		if (tips.size() == 4) {
 			tips << tr("and more. Zoom in to tell them apart.");

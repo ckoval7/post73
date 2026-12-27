@@ -1,5 +1,6 @@
 #pragma once
 #include <QComboBox>
+#include <QList>
 #include <QLabel>
 #include <QPushButton>
 #include <QWidget>
@@ -7,11 +8,22 @@
 #include "gateways.h"
 #include "waterfall.h"
 
-/** The strip along the bottom: what the radio hears, and who to call. */
+class QStackedLayout;
+
+/** The strip along the bottom: what the radio hears, and who to call. The
+ *  waterfall and the words read from afar grow with its height. */
 class RadioPanel : public QWidget {
 	Q_OBJECT
 public:
 	enum class Session { None, Calling, Connected, Ending };
+
+	/** A call or a session, shown where the gateway is otherwise chosen. */
+	struct Activity {
+		enum Step { Tried, Now, Ahead };
+		QString headline, detail, footnote, tip;
+		QList<Step> steps;       /**< One for each gateway, if more than one may be called. */
+		bool connected = false;
+	};
 
 	explicit RadioPanel(QWidget *parent = nullptr);
 
@@ -27,6 +39,8 @@ public:
 	void setSession(Session s, bool canConnect, bool internet = false);
 	/** Empty where not known. @p talking when they are about a station in contact with this one. */
 	void setSignals(const QString &received, const QString &reported, bool talking);
+	/** With no headline, the choice of gateway comes back. */
+	void setActivity(const Activity &a);
 	void setNote(const QString &text, const QString &tip = {});
 
 signals:
@@ -35,10 +49,20 @@ signals:
 	void findPressed();
 	void headersFirstChanged(bool on);
 
+protected:
+	void resizeEvent(QResizeEvent *e) override;
+	void showEvent(QShowEvent *e) override;
+
 private:
+	void fit();
 	Waterfall *m_waterfall;
 	QLabel *m_freq, *m_radio, *m_levelText, *m_note, *m_received, *m_reported, *m_receivedName, *m_reportedName;
-	QWidget *m_bar;
+	QWidget *m_bar, *m_card, *m_steps;
+	QStackedLayout *m_top;
+	QLabel *m_headline, *m_detail, *m_footnote;
+	Activity m_activity;
+	int m_leastHeight = 0;      /* Before anything has grown. */
+	double m_scale = 0;
 	QComboBox *m_gateway, *m_what;
 	QPushButton *m_connect, *m_find;
 	QList<Gateway> m_gateways;

@@ -64,8 +64,11 @@ QSplitter::handle:vertical { height: 1px; }
 #strip { background: #e8eff7; border-bottom: 1px solid #c9d7e6; }
 #strip[done="true"] { background: #e6f3eb; border-bottom: 1px solid #bcd9c8; }
 #strip QToolButton { padding: 5px 9px; }
-#radioPanel { background: #f4f6f8; border-top: 1px solid #c3ccd4; }
-#frequency { font-size: 28px; font-weight: 600; }
+#radioPanel { background: #f4f6f8; }
+#panelSplit::handle:vertical { height: 9px; background: #f4f6f8; border-top: 1px solid #c3ccd4; image: url(:/icons/grip.svg); }
+#panelSplit::handle:vertical:hover { background: #d9e6f4; }
+#activity { background: #d9e6f4; border-left: 4px solid #1b5a9e; border-radius: 3px; }
+#activity[connected="true"] { background: #dcefe3; border-left: 4px solid #2f8a57; }
 QStatusBar { background: #e6eaee; border-top: 1px solid #d5dbe1; color: #3a434c; }
 QStatusBar QLabel { color: #3a434c; font-size: 13px; padding: 0 8px; }
 #stationDot { padding: 0; }
@@ -84,6 +87,8 @@ QDateTimeEdit::drop-down { border: 0; width: 26px; }
 QDateTimeEdit::down-arrow { image: url(:/icons/down.svg); width: 14px; height: 14px; }
 QDateTimeEdit:focus { border: 1px solid #1b5a9e; }
 
+#mapWindow { background: #f4f6f8; }
+#mapStatus { font-size: 18px; font-weight: 600; }
 #mapButton { background: #ffffff; border: 1px solid #aab4be; padding: 0 8px; }
 #mapButton:hover { background: #f4f8fc; border-color: #7d8a96; }
 #mapButton:focus { border: 1px solid #1b5a9e; }

@@ -9,6 +9,7 @@
 #include <QTableView>
 #include <QTextBrowser>
 #include <QToolButton>
+#include <memory>
 
 #include "gateways.h"
 #include "heard.h"
@@ -23,12 +24,15 @@
 
 class ComposeWindow;
 class GatewayDialog;
+class MapWindow;
 class SettingsDialog;
+class QSplitter;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
 	MainWindow();
+	~MainWindow() override;
 	/** Ask for a callsign if there is none, then bring the station up. */
 	void begin();
 
@@ -115,8 +119,11 @@ private:
 	void setModem(bool up, const QString &why);
 	void onFrame(const FrameRecord &f);
 	void updateSession();
+	RadioPanel::Activity activity(const QString &detail) const;
 	void updateSignals();
 	void showLog();
+	void showMap();
+	void updateMap(const QString &session);
 	/** The strip under the toolbar. Empty hides it. */
 	void showResult(const QString &text, bool done);
 	QString mailMoved() const;
@@ -139,6 +146,7 @@ private:
 	QTextBrowser *m_text;
 	QWidget *m_files;
 	RadioPanel *m_panel;
+	QSplitter *m_split;         /* Mail above, the radio panel below. */
 	QWidget *m_strip;
 	QLabel *m_stripText;
 	QToolButton *m_stripClose;
@@ -160,6 +168,7 @@ private:
 	QString m_modemWhy;         /* Why not. */
 	QPointer<GatewayDialog> m_finder;
 	LiveLog m_live;
+	std::unique_ptr<MapWindow> m_map;
 	QString m_lastState, m_lastHeard;   /* In the log. */
 	int m_waiting = 0;
 
@@ -192,6 +201,8 @@ private:
 	void endTrying();
 	bool m_trying = false, m_busySkip = false;
 	QList<Gateway> m_queue;
+	struct Tried { Gateway gateway; bool busy; };
+	QList<Tried> m_tried;        /* Before the one being called now. */
 	int m_called = 0, m_total = 0, m_busy = 0, m_closed = 0;
 	quint64 m_homeHz = 0;        /* Where the dial was before. */
 	QTimer m_settle;             /* Listens on a new frequency before calling. */

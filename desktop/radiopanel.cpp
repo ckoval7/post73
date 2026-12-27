@@ -4,6 +4,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
+#include <QStackedLayout>
 #include <QStyle>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -42,6 +43,58 @@ private:
 	QColor m_c;
 };
 
+/* One block for each gateway: those that didn't answer, this one, those to come. */
+class StepBar : public QWidget {
+public:
+	explicit StepBar(QWidget *p) : QWidget(p) { setFixedHeight(8); }
+	void set(const RadioPanel::Activity &a)
+	{
+		m_steps = a.steps;
+		m_connected = a.connected;
+		update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		if (m_steps.isEmpty())
+			return;
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setPen(Qt::NoPen);
+		const double each = std::min(double(width()) / m_steps.size(), 64.0);
+		const double gap = each >= 8 ? 3 : each >= 4 ? 1 : 0;
+		for (int i = 0; i < m_steps.size(); i++) {
+			using A = RadioPanel::Activity;
+			p.setBrush(m_steps[i] == A::Tried ? QColor(0x7d, 0x8a, 0x96)
+				   : m_steps[i] == A::Ahead ? QColor(0xbf, 0xcf, 0xe0)
+				   : m_connected ? QColor(0x2f, 0x8a, 0x57) : QColor(0x1b, 0x5a, 0x9e));
+			/* This one stands out by its height too, not only by color. */
+			const double inset = m_steps[i] == A::Now ? 0 : 2;
+			p.drawRoundedRect(QRectF(i * each, inset, std::max(each - gap, 1.0), height() - 2 * inset), 2, 2);
+		}
+	}
+
+private:
+	QList<RadioPanel::Activity::Step> m_steps;
+	bool m_connected = false;
+};
+
+/* A line that is cut short with an ellipsis when there is no room for it. */
+class ElidedLabel : public QLabel {
+public:
+	QSize minimumSizeHint() const override { return {40, QLabel::minimumSizeHint().height()}; }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setPen(palette().color(QPalette::WindowText));
+		p.drawText(contentsRect(), Qt::AlignLeft | Qt::AlignVCenter,
+			   fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()));
+	}
+};
+
 QVBoxLayout *captioned(const QString &caption, QWidget *w)
 {
 	auto *l = new QVBoxLayout;
@@ -59,7 +112,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 {
 	setObjectName("radioPanel");
 	setAttribute(Qt::WA_StyledBackground);
-	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
 	m_waterfall = new Waterfall(this);
 
@@ -70,6 +123,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	m_bar = new LevelBar(this);
 	m_bar->setAccessibleName(tr("Receive level"));
 	m_levelText = new QLabel;
+	m_levelText->setFixedHeight(18);
 	auto *receive = new QLabel(tr("Receive"));
 	receive->setStyleSheet("font-size: 13px");
 	auto *level = new QHBoxLayout;
@@ -106,16 +160,50 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	middleBox->setLayout(middle);
 
 	m_gateway = new QComboBox;
-	m_gateway->setFixedWidth(300);
+	m_gateway->setMinimumWidth(180);
+	m_gateway->setMaximumWidth(300);
+	m_gateway->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	m_what = new QComboBox;
-	m_what->setFixedWidth(200);
+	m_what->setMinimumWidth(150);
+	m_what->setMaximumWidth(200);
+	m_what->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	m_what->addItems({tr("Everything waiting"), tr("Headers first")});
 	m_what->setItemData(1, tr("Shows a list of waiting messages to choose from"), Qt::ToolTipRole);
+	auto *choiceBox = new QWidget;
 	auto *choices = new QHBoxLayout;
+	choices->setContentsMargins(0, 0, 0, 0);
 	choices->setSpacing(12);
-	choices->addLayout(captioned(tr("Gateway"), m_gateway));
-	choices->addLayout(captioned(tr("Send and receive"), m_what));
+	choices->addLayout(captioned(tr("Gateway"), m_gateway), 3);
+	choices->addLayout(captioned(tr("Send and receive"), m_what), 2);
 	choices->addStretch();
+	auto *choiceRows = new QVBoxLayout(choiceBox);
+	choiceRows->setContentsMargins(0, 0, 0, 0);
+	choiceRows->addLayout(choices);
+	choiceRows->addStretch();
+
+	m_card = new QWidget;
+	m_card->setObjectName("activity");
+	m_card->setAttribute(Qt::WA_StyledBackground);
+	m_headline = new ElidedLabel;
+	m_detail = new ElidedLabel;
+	m_steps = new StepBar(m_card);
+	m_footnote = new ElidedLabel;
+	m_footnote->setProperty("role", "caption");
+	auto *card = new QVBoxLayout(m_card);
+	card->setContentsMargins(14, 7, 14, 7);
+	card->setSpacing(4);
+	card->addStretch();
+	card->addWidget(m_headline);
+	card->addWidget(m_detail);
+	card->addWidget(m_steps);
+	card->addWidget(m_footnote);
+	card->addStretch();
+
+	auto *top = new QWidget;
+	top->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_top = new QStackedLayout(top);
+	m_top->addWidget(choiceBox);
+	m_top->addWidget(m_card);
 
 	m_connect = new QPushButton(tr("Connect"));
 	m_connect->setProperty("big", true);
@@ -134,9 +222,9 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 
 	auto *right = new QVBoxLayout;
 	right->setSpacing(10);
-	right->addLayout(choices);
-	right->addStretch();
+	right->addWidget(top);
 	right->addLayout(buttons);
+	right->addStretch();
 
 	auto *all = new QHBoxLayout(this);
 	all->setContentsMargins(16, 12, 16, 12);
@@ -161,6 +249,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	connect(m_what, &QComboBox::activated, this,
 		[this](int i) { emit headersFirstChanged(i == 1); });
 
+	fit();
 	setFrequency(0);
 	clearLevel();
 	m_gateway->setCurrentIndex(-1);
@@ -253,6 +342,79 @@ void RadioPanel::setSignals(const QString &received, const QString &reported, bo
 		l->setToolTip(here);
 	for (QLabel *l : {m_reportedName, m_reported})
 		l->setToolTip(there);
+}
+
+/* The waterfall takes the shape it has at the least height, as far as the rest
+ * leaves room beside it. */
+void RadioPanel::fit()
+{
+	const QMargins m = contentsMargins() + layout()->contentsMargins();
+	const QSize least = m_waterfall->sizeHint();
+	const int high = m_leastHeight ? height() - m.top() - m.bottom() : least.height();
+	const double scale = m_leastHeight ? std::clamp(double(height()) / m_leastHeight, 1.0, 1.8) : 1;
+	const int room = width() - m.left() - m.right() - 230 - 2 * layout()->spacing();
+	const int wide = std::min(least.width() * high / least.height(), std::max({room - 520, std::min(least.width(), room - 350), 240}));
+	m_waterfall->setFixedSize(wide, std::max(high, least.height()));
+	if (std::abs(scale - m_scale) < 0.02)
+		return;
+	m_scale = scale;
+	auto size = [](QLabel *l, double px) {
+		l->setStyleSheet(QStringLiteral("font-size: %1px; font-weight: 600").arg(std::lround(px)));
+	};
+	size(m_freq, 28 * std::min(m_scale, 1.4));     /* Its column is only so wide. */
+	size(m_headline, 18 * m_scale);
+	size(m_detail, 14 * m_scale);
+	m_steps->setFixedHeight(int(std::lround(8 * m_scale)));
+	/* Room for all its lines, also while there are fewer, so that nothing moves. */
+	const QMargins c = m_card->layout()->contentsMargins();
+	int tall = m_steps->height() + c.top() + c.bottom() + 3 * m_card->layout()->spacing();
+	for (const QLabel *l : {m_headline, m_detail, m_footnote}) {
+		l->ensurePolished();      /* It may not have been shown yet. */
+		tall += l->sizeHint().height();
+	}
+	/* Not on the card: a hidden widget does not tell the layout. */
+	m_top->parentWidget()->setMinimumHeight(tall);
+}
+
+void RadioPanel::resizeEvent(QResizeEvent *e)
+{
+	QWidget::resizeEvent(e);
+	fit();
+}
+
+/* The fonts are known only now. The least height is kept from here on, or the
+ * panel could not be made smaller again once its contents had grown. */
+void RadioPanel::showEvent(QShowEvent *e)
+{
+	QWidget::showEvent(e);
+	if (m_leastHeight)
+		return;
+	m_scale = 0;
+	fit();
+	layout()->activate();
+	m_leastHeight = layout()->minimumSize().height();
+	setMinimumHeight(m_leastHeight);
+	fit();
+}
+
+void RadioPanel::setActivity(const Activity &a)
+{
+	m_activity = a;
+	m_headline->setText(a.headline);
+	m_detail->setText(a.detail);
+	m_footnote->setText(a.footnote);
+	m_card->setToolTip(a.tip);
+	m_card->setAccessibleName(a.headline);
+	m_card->setAccessibleDescription(a.detail + ' ' + a.footnote);
+	static_cast<StepBar *>(m_steps)->set(a);
+	m_steps->setVisible(!a.steps.isEmpty());
+	m_detail->setVisible(!a.detail.isEmpty());
+	m_footnote->setVisible(!a.footnote.isEmpty());
+	if (m_card->property("connected").toBool() != a.connected) {
+		m_card->setProperty("connected", a.connected);
+		m_card->style()->polish(m_card);
+	}
+	m_top->setCurrentIndex(a.headline.isEmpty() ? 0 : 1);
 }
 
 void RadioPanel::setNote(const QString &text, const QString &tip)

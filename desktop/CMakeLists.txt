@@ -40,6 +40,7 @@ add_executable(post73
     mailfolders.cpp
     mailmodel.cpp
     mainwindow.cpp
+    mapwindow.cpp
     patclient.cpp
     photodialog.cpp
     propagation.cpp
