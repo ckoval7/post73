@@ -64,11 +64,9 @@ struct ardop_ptt {
 static void set_target(ardop_ptt_config *out, const char *s)
 {
 #ifdef _WIN32
-	/* "COM10" and above only open through the device-namespace form. The
-	 * bare name works for COM1..COM9 and silently fails above it, which is
-	 * exactly the case an operator with a couple of USB adapters hits. */
-	if ((s[0] == 'C' || s[0] == 'c') && (s[1] == 'O' || s[1] == 'o')
-	    && (s[2] == 'M' || s[2] == 'm') && s[3] != '\0') {
+	/* Only COM1..COM9 open by their bare name. COM10 and above, and names a
+	 * virtual port may have, such as com0com's CNCA0, need this form. */
+	if (*s && strncmp(s, "\\\\", 2) != 0) {
 		snprintf(out->target, sizeof(out->target), "\\\\.\\%s", s);
 		return;
 	}

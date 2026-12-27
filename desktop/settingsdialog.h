@@ -41,6 +41,8 @@ private:
 	void showRadio();                    /**< Only the rows this radio uses. */
 	void findDevices();
 	QWidget *callingPage();
+	void fillPorts();
+	QString serialPort() const;
 	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
 	Settings::Modem modem() const { return Settings::Modem(m_modem->currentIndex()); }
 	bool runsMercury() const { return modem() == Settings::Modem::Mercury && m_mercury->currentIndex() == 0; }
