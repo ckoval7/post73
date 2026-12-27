@@ -7,10 +7,14 @@
 #   tools/build-desktop-windows.sh OUTDIR
 #
 # QT_WIN is a shared build of qtbase and qtsvg for x86_64-w64-mingw32 (posix
-# threads). tools/build-qt-windows.sh makes it on Ubuntu.
+# threads). tools/build-qt-windows.sh makes it on Ubuntu, and leaves the source
+# trees that QT_SOURCE needs in its source/ folder.
 # PAT_EXE comes from a Pat release, or `GOOS=windows CGO_ENABLED=0 go build`.
 # PAT_SOURCE and QT_SOURCE are the source each was built from. The licenses of
 # all that is shipped are gathered from there.
+#
+# With FOR_SIGNING=DIR it also saves what .github/workflows/release.yml needs to
+# pack the installer again around signed programs.
 #
 # The modem is built in its own copy of the tree, so the Linux objects in this
 # one are left alone.
@@ -98,6 +102,12 @@ if command -v makensis >/dev/null; then
 	) > "$WORK/uninstall.nsh"
 	(cd "$ROOT/desktop/windows"
 	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
-		-DUNINSTALL_LIST="$WORK/uninstall.nsh" installer.nsi)
+		-DUNINSTALL_LIST="$WORK/uninstall.nsh" \
+		-DKEEP_UNINSTALLER="$WORK/uninstall.exe" installer.nsi)
+	# The release workflow signs the uninstaller and packs the installer again.
+	if [ -n "${FOR_SIGNING:-}" ]; then
+		mkdir -p "$FOR_SIGNING"
+		cp "$WORK/uninstall.exe" "$WORK/uninstall.nsh" "$FOR_SIGNING/"
+	fi
 	echo "Installer: $SETUP"
 fi

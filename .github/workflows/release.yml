@@ -1,0 +1,275 @@
+# Builds the Windows app and its setup program. A v* tag also signs them, uploads
+# the signed setup program to VirusTotal and publishes a release. Nothing else is
+# ever signed: not main, and not a run started by hand.
+#
+# docs/signing.md has the Azure and GitHub setup.
+#
+# Runner minutes are limited, so nothing runs on a push or a pull request, the
+# work is in as few jobs as signing allows (each job is billed in whole minutes),
+# and only signing runs on Windows, which costs more than Linux.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Qt for Windows takes far longer to build than everything else together, so it
+  # is built once and kept as a prerelease of this repository. GitHub's own cache
+  # would not do: it forgets after a week, and one tag cannot read another's.
+  # Changing the script gives a new name, and so a new build.
+  qt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' desktop/CMakeLists.txt)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but desktop/CMakeLists.txt says $version. Change one to match."
+            exit 1
+          fi
+
+      - name: Look for a finished Qt
+        id: find
+        run: |
+          tag=build-qt-$(sha256sum tools/build-qt-windows.sh | cut -c 1-12)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx qt-windows.tar.xz; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Qt for Windows
+        if: steps.find.outputs.found != 'true'
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev cmake ninja-build \
+            qt6-base-dev qt6-base-dev-tools g++-mingw-w64-x86-64-posix
+          tools/build-qt-windows.sh "$RUNNER_TEMP/qt-win"
+          tar -C "$RUNNER_TEMP" -cJf qt-windows.tar.xz qt-win
+
+      - name: Keep it for the next release
+        if: steps.find.outputs.found != 'true'
+        env:
+          TAG: ${{ steps.find.outputs.tag }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease \
+            --target "$GITHUB_SHA" --title "Qt for the Windows build" \
+            --notes "Used by the release workflow. This is not a version of Better ARDOP. Made by tools/build-qt-windows.sh."
+          gh release upload "$TAG" qt-windows.tar.xz --clobber
+
+  build:
+    needs: qt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PAT_VERSION: v1.1.0
+    steps:
+      # All of the history: the modem's version is `git describe`.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libcmocka-dev \
+            qt6-base-dev qt6-base-dev-tools g++-mingw-w64-x86-64-posix nsis
+
+      - name: Test the modem
+        run: |
+          make -j"$(nproc)" ardopb
+          make test-core
+          make golden-core golden-shell golden-tx
+
+      - name: Fetch Qt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.qt.outputs.tag }}
+        run: |
+          gh release download "$TAG" --pattern qt-windows.tar.xz --dir "$RUNNER_TEMP"
+          tar -C "$RUNNER_TEMP" -xJf "$RUNNER_TEMP/qt-windows.tar.xz"
+
+      # From source: Go checks it against its public checksum database.
+      - name: Build Pat
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go install -trimpath -ldflags "-s -w" "github.com/la5nta/pat@$PAT_VERSION"
+
+      - name: Build the app
+        run: |
+          go=$(go env GOPATH)
+          QT_WIN="$RUNNER_TEMP/qt-win" PAT_EXE="$go/bin/windows_amd64/pat.exe" \
+            PAT_SOURCE="$go/pkg/mod/github.com/la5nta/pat@$PAT_VERSION" \
+            QT_SOURCE="$RUNNER_TEMP/qt-win/source/qt6-base $RUNNER_TEMP/qt-win/source/qt6-svg" \
+            FOR_SIGNING=unsigned tools/build-desktop-windows.sh unsigned/app
+
+      # The setup program in here is unsigned. On a tag, the next job makes a new one.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The "signing" environment refuses everything but v* tags too. Actions are
+  # pinned because they run beside the right to sign.
+  sign:
+    needs: build
+    if: >-
+      github.repository == 'ckoval7/better-ardop' &&
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: unsigned
+
+      - name: Install NSIS
+        run: |
+          Remove-Item unsigned/*-setup.exe   # The unsigned one.
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-nsis
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Windows checks each program and library as it loads, not only the setup
+      # program, so everything that gets installed is signed before it is packed.
+      - name: Sign the programs
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\unsigned
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Better ARDOP
+          description-url: https://github.com/ckoval7/better-ardop
+          # Use the Azure login above, and nothing else that may be on the machine.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+
+      - name: Pack the setup program
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $root = $env:GITHUB_WORKSPACE
+          New-Item -ItemType Directory dist | Out-Null
+          & C:\msys64\ucrt64\bin\makensis.exe -V2 "-DVERSION=$version" "-DFILES=$root\unsigned\app" `
+            "-DOUTFILE=$root\dist\better-ardop-$version-setup.exe" `
+            "-DUNINSTALL_LIST=$root\unsigned\uninstall.nsh" `
+            "-DSIGNED_UNINSTALLER=$root\unsigned\uninstall.exe" desktop\windows\installer.nsi
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Sign the setup program
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Better ARDOP
+          description-url: https://github.com/ckoval7/better-ardop
+          # Use the Azure login above, and nothing else that may be on the machine.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+
+      - name: Check the signatures, and that it installs and runs
+        run: ./tools/check-windows-setup.ps1 (Get-Item dist/*-setup.exe) -Signed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Scans the signed setup program, the file people download, then publishes it.
+  # A failed scan stops the release. "Re-run failed jobs" does not build or sign again.
+  release:
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: signing
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: dist
+
+      - uses: crazy-max/ghaction-virustotal@f1336121fcf007c1be06694d681d6ed959ed2ac4 # v5.1.0
+        with:
+          vt_api_key: ${{ secrets.VT_API_KEY }}
+          files: dist/*-setup.exe
+          request_rate: 4
+
+      - name: Publish the release
+        run: |
+          setup=$(basename dist/*-setup.exe)
+          hash=$(sha256sum "dist/$setup" | cut -d ' ' -f 1)
+          {
+            echo "**Windows:** download **$setup** below and run it. It needs no administrator."
+            echo
+            echo "The setup program is signed. [VirusTotal report](https://www.virustotal.com/gui/file/$hash)"
+            echo
+            echo "SHA-256: \`$hash\`"
+          } > notes.md
+          gh release create "$TAG" "dist/$setup" --verify-tag --title "Better ARDOP ${TAG#v}" \
+            --notes-file notes.md --generate-notes
