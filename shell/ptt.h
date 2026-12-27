@@ -28,7 +28,7 @@
  * | `none` | VOX, or no keying at all |
  * | `rts:DEVICE` | Assert RTS on a serial port |
  * | `dtr:DEVICE` | Assert DTR on a serial port |
- * | `civ:DEVICE[@ADDR]` | Icom CI-V, and every Xiegu. Address in hex; default 00 |
+ * | `civ:DEVICE[@ADDR]` | Icom CI-V, and every Xiegu. Address in hex; found by asking if left out |
  * | `kenwood:DEVICE` | `TX;` / `RX;` |
  * | `yaesu:DEVICE` | `TX1;` / `TX0;` |
  * | `cm108[:PATH\|VID:PID\|auto][+N]` | C-Media GPIO, pin N (default 3) |
@@ -96,6 +96,25 @@ ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg);
  * through ::ardop_ptt_fault instead.
  */
 void ardop_ptt_set(ardop_ptt *p, bool key);
+
+/**
+ * @brief Whether the keying link also controls frequency: a CAT link does.
+ */
+bool ardop_ptt_has_freq(const ardop_ptt *p);
+
+/**
+ * @brief The radio's frequency in Hz, or 0 if it does not answer.
+ *
+ * Waits up to 200 ms for the radio, except while keyed, when it gives the last
+ * known value: transmit audio must not wait for a serial port.
+ */
+uint64_t ardop_ptt_get_freq(ardop_ptt *p);
+
+/**
+ * @brief Tune the radio, and on CI-V select USB with data mode.
+ * @return false while keyed, or if the radio does not end up on @p hz.
+ */
+bool ardop_ptt_set_freq(ardop_ptt *p, uint64_t hz);
 
 /** @brief True if currently keyed (as far as this object knows). */
 bool ardop_ptt_keyed(const ardop_ptt *p);

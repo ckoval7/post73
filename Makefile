@@ -509,6 +509,10 @@ test/core/test_tci$(EXE): test/core/test_tci.c shell/tci_proto.o \
 
 # Two ardopb processes, each on its own mock Thetis, holding a real ARQ session.
 # Needs python3 and about a minute. Not part of test-core: it runs in real time.
+.PHONY: test-cat
+test-cat: ardopb$(EXE)
+	python3 test/cat/run.py ./ardopb$(EXE)
+
 .PHONY: test-tci
 test-tci: ardopb$(EXE)
 	python3 test/tci/run.py ./ardopb$(EXE)

@@ -36,8 +36,9 @@ static const ardop_radio_entry kRadios[] = {
 	 * at vendor level: the *method* is what matters and every Icom keys the
 	 * same way.
 	 */
-	{0x0c26, 0x0000, "Icom (CI-V)", "civ:@94",
-	 "vendor from kernel cdc-acm 0c26:0020; address is the IC-7300 default"},
+	{0x0c26, 0x0000, "Icom (CI-V)", "civ:",
+	 "vendor from kernel cdc-acm 0c26:0020; models differ in address (94 "
+	 "IC-7300, b6 IC-7300MK2, per hamlib), so it is found by asking"},
 
 	/*
 	 * Every Xiegu emulates the Icom CI-V protocol, and hamlib's
