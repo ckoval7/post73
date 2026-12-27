@@ -146,7 +146,7 @@ static void emit_frame_record(ardop_runtime *rt, uint8_t frame_type,
 static void start_tx(ardop_runtime *rt, uint8_t frame_type,
 		     const uint8_t *encoded, size_t len, uint16_t leader_ms)
 {
-	ardop_mod_init(&rt->mod, 30);
+	ardop_mod_init(&rt->mod, rt->drive_level);
 	if (!ardop_mod_begin(&rt->mod, frame_type, encoded, len, leader_ms,
 			     rt->tx_samples, ARDOP_MOD_MAX_SAMPLES))
 		return;   /* unsupported/oversized frame: drop it. */
@@ -196,7 +196,13 @@ static void step_and_perform(ardop_runtime *rt, const ardop_link_input *in,
 			     uint64_t now)
 {
 	ardop_action acts[MAX_ACTIONS];
+	bool was_idle = rt->link.state == ARDOP_LINK_DISC;
 	size_t na = ardop_link_step(&rt->link, in, now, acts, MAX_ACTIONS);
+	/* A repeated frame type means a repeated frame only within a session.
+	 * Each carrier is checked by itself, so carriers saved from one session
+	 * and completed in the next would be delivered as good data. */
+	if (was_idle != (rt->link.state == ARDOP_LINK_DISC))
+		ardop_demod_memarq_reset(&rt->demod);
 	for (size_t i = 0; i < na; i++)
 		perform(rt, &acts[i]);
 	emit_state_diffs(rt);
@@ -293,6 +299,7 @@ bool ardop_runtime_init(ardop_runtime *rt, const int *rslens, int n_rs)
 
 	ardop_busy_window(rt->busy_window);
 	ardop_busy_clear(&rt->busy, 0);
+	rt->drive_level = 100;   /* as in ardopcf */
 	rt->busy_det = 5;   /* the inherited default sensitivity. */
 
 	/* The state-diff baseline matches the freshly-initialised link, so the

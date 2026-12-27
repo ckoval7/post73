@@ -87,10 +87,16 @@ newArdopSampleArrays.c
 # the station application's spine harness (built by `make app`)
 /app/ardop-spine
 
+# measurement harness (built by `make memarq-bench`)
+/tools/memarq_bench
+
 # golden harness binaries (built by golden-shell / golden-tx)
 /test/golden/shell_decode_wav
 /test/golden/shell_tx_wav
 /test/golden/resample_decode_wav
+
+# test/tci
+__pycache__/
 
 # ThreadSanitizer stress binaries (test-ring-tsan / test-app-tsan)
 /test/core/stress_ring
@@ -109,3 +115,6 @@ newArdopSampleArrays.c
 /app/ui/build/
 /libardop.a
 shell/build_id.stamp
+
+# Desktop app build tree (cmake -S desktop -B desktop/build)
+/desktop/build/

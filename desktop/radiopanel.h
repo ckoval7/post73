@@ -1,0 +1,47 @@
+#pragma once
+#include <QComboBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QWidget>
+
+#include "gateways.h"
+#include "waterfall.h"
+
+/** The strip along the bottom: what the radio hears, and who to call. */
+class RadioPanel : public QWidget {
+	Q_OBJECT
+public:
+	enum class Session { None, Calling, Connected, Ending };
+
+	explicit RadioPanel(QWidget *parent = nullptr);
+
+	Waterfall *waterfall() const { return m_waterfall; }
+	void setRadio(const QString &text);
+	void setFrequency(quint64 hz);
+	void setLevel(float rms, float peak);
+	void clearLevel();
+	QString levelText() const { return m_levelText->text(); }
+	void setGateways(const GatewayLog &log);
+	bool currentGateway(Gateway *g) const;
+	void setHeadersFirst(bool on);
+	void setSession(Session s, bool canConnect, bool internet = false);
+	void setNote(const QString &text);
+
+signals:
+	void connectPressed();
+	void stopPressed();
+	void findPressed();
+	void headersFirstChanged(bool on);
+
+private:
+	Waterfall *m_waterfall;
+	QLabel *m_freq, *m_radio, *m_levelText, *m_note;
+	QWidget *m_bar;
+	QComboBox *m_gateway, *m_what;
+	QPushButton *m_connect, *m_find;
+	QList<Gateway> m_gateways;
+	Session m_session = Session::None;
+	QColor m_barColour;
+	float m_shown = -90;
+	qint64 m_lastText = 0;
+};

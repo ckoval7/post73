@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+#
+# Cross-build the Windows desktop app on Linux and gather what it needs.
+#
+#   QT_WIN=/opt/qt-win PAT_EXE=path/to/pat.exe \
+#   PAT_SOURCE=path/to/pat QT_SOURCE="path/to/qt6-base path/to/qt6-svg" \
+#   tools/build-desktop-windows.sh OUTDIR
+#
+# QT_WIN is a shared build of qtbase and qtsvg for x86_64-w64-mingw32 (posix
+# threads). tools/build-qt-windows.sh makes it on Ubuntu.
+# PAT_EXE comes from a Pat release, or `GOOS=windows CGO_ENABLED=0 go build`.
+# PAT_SOURCE and QT_SOURCE are the source each was built from. The licenses of
+# all that is shipped are gathered from there.
+#
+# The modem is built in its own copy of the tree, so the Linux objects in this
+# one are left alone.
+
+set -euo pipefail
+
+OUT=$(realpath -m "${1:?usage: build-desktop-windows.sh OUTDIR}")
+QT_WIN=${QT_WIN:-/opt/qt-win}
+: "${PAT_EXE:?set PAT_EXE to pat.exe for Windows}"
+PAT_EXE=$(realpath "$PAT_EXE")
+: "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
+: "${QT_SOURCE:?set QT_SOURCE to the source of qtbase and of qtsvg}"
+ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+HOST=x86_64-w64-mingw32
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+cat > "$WORK/toolchain.cmake" <<T
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER $HOST-gcc-posix)
+set(CMAKE_CXX_COMPILER $HOST-g++-posix)
+set(CMAKE_RC_COMPILER $HOST-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/$HOST $QT_WIN)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+T
+
+cmake -S "$ROOT/desktop" -B "$WORK/desktop" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_TOOLCHAIN_FILE="$WORK/toolchain.cmake" -DCMAKE_PREFIX_PATH="$QT_WIN" \
+	-DQT_HOST_PATH=/usr -DQT_HOST_PATH_CMAKE_DIR="/usr/lib/$(uname -m)-linux-gnu/cmake"
+cmake --build "$WORK/desktop"
+
+git clone -q "$ROOT" "$WORK/modem"
+git -C "$ROOT" diff HEAD --binary | git -C "$WORK/modem" apply --allow-empty
+make -C "$WORK/modem" -j"$(nproc)" ardopb.exe \
+	CC="$HOST-gcc -D_POSIX_THREAD_SAFE_FUNCTIONS=200112L"
+
+mkdir -p "$OUT/platforms" "$OUT/iconengines" "$OUT/imageformats"
+cp "$WORK/desktop/better-ardop.exe" "$WORK/modem/ardopb.exe" "$OUT/"
+cp "$PAT_EXE" "$OUT/pat.exe"
+cp "$QT_WIN"/bin/Qt6{Core,Gui,Widgets,Network,Svg}.dll "$OUT/"
+cp "$QT_WIN/plugins/platforms/qwindows.dll" "$OUT/platforms/"
+cp "$QT_WIN/plugins/iconengines/qsvgicon.dll" "$OUT/iconengines/"
+cp "$QT_WIN/plugins/imageformats/qsvg.dll" "$OUT/imageformats/"
+for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+	cp "$($HOST-g++-posix -print-file-name=$dll)" "$OUT/"
+done
+find "$OUT" \( -name '*.dll' -o -name 'better-ardop.exe' -o -name 'ardopb.exe' \) \
+	-exec "$HOST-strip" {} +
+
+mkdir -p "$OUT/licenses"
+rm -f "$OUT"/licenses/*
+QT_ARGS=()
+for d in $QT_SOURCE; do QT_ARGS+=(--qt-source "$d"); done
+"$ROOT/tools/collect-licenses.py" --pat "$PAT_EXE" --pat-source "$PAT_SOURCE" "${QT_ARGS[@]}" \
+	"$OUT/licenses/licenses.txt"
+cp /usr/share/common-licenses/LGPL-3 "$OUT/licenses/qt-lgpl-3.txt"
+cp /usr/share/common-licenses/GPL-3 "$OUT/licenses/gpl-3.txt"
+cp /usr/share/doc/mingw-w64-common/copyright "$OUT/licenses/mingw-w64.txt"
+cat > "$OUT/licenses/README.txt" <<'T'
+better-ardop.exe, ardopb.exe,  licenses.txt, which also credits everyone whose work
+pat.exe                        is inside them.
+Qt6*.dll, qwindows, qsvg*      Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
+                               Work by others inside Qt is listed in licenses.txt.
+                               Built from Ubuntu's source packages, unchanged:
+                               https://launchpad.net/ubuntu/+source/qt6-base/6.4.2+dfsg-21.1build5
+                               https://launchpad.net/ubuntu/+source/qt6-svg/6.4.2-4ubuntu3
+                               You may replace these files with your own build of Qt.
+libgcc, libstdc++              GCC runtime, under the GPL version 3 with the GCC Runtime
+                               Library Exception: gpl-3.txt (https://gcc.gnu.org)
+libwinpthread                  mingw-w64.txt (https://www.mingw-w64.org)
+T
+echo "Ready in $OUT"
+
+# The installer goes beside the folder. The uninstaller removes exactly the
+# files that were packed, so the list is made here.
+if command -v makensis >/dev/null; then
+	VERSION=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
+	SETUP="$(dirname "$OUT")/better-ardop-$VERSION-setup.exe"
+	(cd "$OUT"
+	 find . -type f | sed 's|^\./||; s|/|\\|g; s|.*|Delete "$INSTDIR\\&"|'
+	 find . -mindepth 1 -depth -type d | sed 's|^\./||; s|/|\\|g; s|.*|RMDir "$INSTDIR\\&"|'
+	) > "$WORK/uninstall.nsh"
+	(cd "$ROOT/desktop/windows"
+	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
+		-DUNINSTALL_LIST="$WORK/uninstall.nsh" installer.nsi)
+	echo "Installer: $SETUP"
+fi

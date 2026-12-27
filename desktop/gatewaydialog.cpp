@@ -1,0 +1,380 @@
+#include "gatewaydialog.h"
+
+#include <QAbstractTableModel>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPointer>
+#include <QSortFilterProxyModel>
+#include <QVBoxLayout>
+
+#include "propagation.h"
+
+class GatewayModel : public QAbstractTableModel {
+public:
+	enum { Star, Call, Freq, Bandwidth, Distance, Direction, Hours, Chance, LastTry, Columns };
+	GatewayModel(const GatewayLog *log, const Settings &s, QObject *p)
+		: QAbstractTableModel(p), m_log(log), m_settings(s) {}
+	void set(const QList<Gateway> &l)
+	{
+		beginResetModel();
+		m_list = l;
+		m_chance.clear();
+		const QDateTime now = QDateTime::currentDateTime();
+		for (const Gateway &g : l)
+			m_chance << (g.km < 0 ? -1 : g.openAt(now) ? chanceOf(g, m_settings, now) : 0);
+		endResetModel();
+	}
+	void favoritesChanged()
+	{
+		if (!m_list.isEmpty())
+			emit dataChanged(index(0, Star), index(int(m_list.size()) - 1, Star));
+	}
+	const Gateway &at(int r) const { return m_list[r]; }
+	int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
+	int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : Columns; }
+	QVariant data(const QModelIndex &i, int role) const override
+	{
+		const Gateway &g = m_list[i.row()];
+		if (role == Qt::DisplayRole) {
+			switch (i.column()) {
+			case Star: return m_log->isFavorite(g) ? QStringLiteral("\u2605") : QStringLiteral("\u2606");
+			case Call: return g.call;
+			case Freq: return g.frequency();
+			case Bandwidth: return QStringLiteral("%1 Hz").arg(g.bandwidth);
+			case Distance: return g.km < 0 ? QString() : m_settings.distance(g.km);
+			case Direction: return g.direction();
+			case Hours: return g.hoursText();
+			case Chance: return m_chance[i.row()] < 0 ? QString() : Propagation::words(m_chance[i.row()]);
+			case LastTry: return m_log->lastTry(g);
+			}
+		} else if (role == Qt::UserRole) {
+			switch (i.column()) {
+			case Star: return m_log->isFavorite(g) ? 0 : 1;
+			case Call: return g.call;
+			case Freq: return g.dialKhz;
+			case Bandwidth: return g.bandwidth;
+			case Distance: return g.km < 0 ? 1e9 : g.km;
+			case Direction: return g.bearing;
+			case Hours: return g.hoursText();
+			case Chance: return -m_chance[i.row()];      /* Best first. */
+			case LastTry: return m_log->lastTry(g);
+			}
+		} else if (role == Qt::ToolTipRole) {
+			switch (i.column()) {
+			case Star: return m_log->isFavorite(g) ? GatewayDialog::tr("Remove from favorites")
+							       : GatewayDialog::tr("Add to favorites");
+			case Chance: return GatewayDialog::tr("A rough guess from the band, the distance and the time of day");
+			case LastTry: return m_log->history(g);
+			}
+		} else if (role == Qt::AccessibleTextRole && i.column() == Star) {
+			return m_log->isFavorite(g) ? GatewayDialog::tr("Favorite") : GatewayDialog::tr("Not a favorite");
+		} else if (role == Qt::ForegroundRole && i.column() == Star) {
+			return QColor(m_log->isFavorite(g) ? "#a36a00" : "#7d8791");
+		} else if (role == Qt::TextAlignmentRole) {
+			return align(i.column());
+		} else if (role == Qt::ForegroundRole && !g.openAt(QDateTime::currentDateTime())) {
+			return QColor("#7d8791");
+		} else if (role == Qt::FontRole && i.column() == Call) {
+			QFont f;
+			f.setWeight(QFont::DemiBold);
+			return f;
+		}
+		return {};
+	}
+	QVariant headerData(int s, Qt::Orientation o, int role) const override
+	{
+		if (o != Qt::Horizontal)
+			return {};
+		if (role == Qt::TextAlignmentRole)
+			return align(s);
+		if (role != Qt::DisplayRole)
+			return {};
+		switch (s) {
+		case Star: return QString();
+		case Call: return GatewayDialog::tr("Gateway");
+		case Freq: return GatewayDialog::tr("Dial frequency");
+		case Bandwidth: return GatewayDialog::tr("Bandwidth");
+		case Distance: return GatewayDialog::tr("Distance");
+		case Direction: return GatewayDialog::tr("Direction");
+		case Hours: return GatewayDialog::tr("On the air");
+		case Chance: return GatewayDialog::tr("Chance now");
+		default: return GatewayDialog::tr("Last try");
+		}
+	}
+
+private:
+	static int align(int c)
+	{
+		if (c == Star)
+			return Qt::AlignCenter;
+		return int((c == Freq || c == Distance ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+	}
+	const GatewayLog *m_log;
+	Settings m_settings;
+	QList<Gateway> m_list;
+	QList<double> m_chance;
+};
+
+class GatewayFilter : public QSortFilterProxyModel {
+public:
+	using QSortFilterProxyModel::QSortFilterProxyModel;
+	void set(const QString &band, double km, const GatewayLog *favorites)
+	{
+		m_favorites = favorites;
+		m_band = band;
+		m_km = km;
+		invalidateFilter();
+	}
+
+protected:
+	bool filterAcceptsRow(int r, const QModelIndex &) const override
+	{
+		const Gateway &g = static_cast<GatewayModel *>(sourceModel())->at(r);
+		return (!m_favorites || m_favorites->isFavorite(g)) && (m_band.isEmpty() || g.band() == m_band) && (m_km <= 0 || (g.km >= 0 && g.km <= m_km));
+	}
+
+private:
+	const GatewayLog *m_favorites = nullptr;   /* Set to show only those. */
+	QString m_band;
+	double m_km = 0;
+};
+
+GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
+			     bool canConnect, const QString &band, QWidget *parent)
+	: QDialog(parent), m_pat(pat), m_log(log), m_canConnect(canConnect), m_here(band)
+{
+	setWindowTitle(tr("Find a gateway"));
+	resize(1060, 560);
+
+	m_band = new QComboBox;
+	m_band->addItem(tr("All bands"), QString());
+	for (const char *b : {"160", "80", "60", "40", "30", "20", "17", "15", "10"})
+		m_band->addItem(tr("%1 meters").arg(b), QString(b));
+	m_within = new QComboBox;
+	for (int d : {250, 500, 1000, 2000})
+		m_within->addItem(s.miles ? tr("%1 miles").arg(d) : tr("%1 km").arg(d),
+				  s.miles ? d / 0.621371 : d);
+	m_within->addItem(tr("Any distance"), 0);
+	m_within->setCurrentIndex(1);
+	m_update = new QPushButton(tr("Update list"));
+	m_update->setProperty("big", true);
+	m_update->setAutoDefault(false);
+
+	m_onlyFavorites = new QCheckBox(tr("&Favorites only"));
+	m_onlyFavorites->setFixedHeight(m_band->sizeHint().height());
+	m_favorite = new QPushButton;
+	m_favorite->setProperty("big", true);
+	m_favorite->setAutoDefault(false);
+	m_favorite->setMinimumWidth(190);
+
+	auto field = [](const QString &caption, QComboBox *c) {
+		c->setFixedWidth(150);
+		auto *l = new QVBoxLayout;
+		auto *t = new QLabel(caption);
+		t->setProperty("role", "caption");
+		t->setBuddy(c);
+		l->setSpacing(4);
+		l->addWidget(t);
+		l->addWidget(c);
+		return l;
+	};
+	auto *top = new QHBoxLayout;
+	top->setSpacing(14);
+	top->addLayout(field(tr("&Band"), m_band));
+	top->addLayout(field(tr("&Within"), m_within));
+	top->addWidget(m_onlyFavorites, 0, Qt::AlignBottom);
+	top->addStretch();
+	top->addWidget(m_favorite, 0, Qt::AlignBottom);
+	top->addWidget(m_update, 0, Qt::AlignBottom);
+
+	m_model = new GatewayModel(log, s, this);
+	m_filter = new GatewayFilter(this);
+	m_filter->setSourceModel(m_model);
+	m_filter->setSortRole(Qt::UserRole);
+	m_table = new QTableView;
+	m_table->setModel(m_filter);
+	m_table->setShowGrid(false);
+	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_table->setSortingEnabled(true);
+	m_table->sortByColumn(GatewayModel::Chance, Qt::AscendingOrder);
+	m_table->verticalHeader()->hide();
+	m_table->verticalHeader()->setDefaultSectionSize(38);
+	m_table->setTabKeyNavigation(false);
+	QHeaderView *h = m_table->horizontalHeader();
+	h->setHighlightSections(false);
+	h->setSectionResizeMode(QHeaderView::Fixed);
+	const int widths[] = {40, 112, 138, 104, 100, 110, 136, 116};
+	for (int i = 0; i < 8; i++)
+		h->resizeSection(i, widths[i]);
+	h->setStretchLastSection(true);
+
+	m_note = new QLabel;
+	m_note->setProperty("role", "caption");
+	m_note->setWordWrap(true);
+	auto *cancel = new QPushButton(tr("Cancel"));
+	cancel->setProperty("big", true);
+	cancel->setAutoDefault(false);
+	m_ok = new QPushButton(tr("Connect"));
+	m_ok->setProperty("big", true);
+	m_ok->setProperty("kind", "primary");
+	m_ok->setDefault(true);
+	auto *bottom = new QHBoxLayout;
+	bottom->setSpacing(12);
+	bottom->addWidget(m_note, 1);
+	bottom->addWidget(cancel);
+	bottom->addWidget(m_ok);
+
+	auto *all = new QVBoxLayout(this);
+	all->setContentsMargins(20, 16, 20, 16);
+	all->setSpacing(12);
+	all->addLayout(top);
+	all->addWidget(m_table, 1);
+	all->addLayout(bottom);
+
+	auto refilter = [this] {
+		m_filter->set(m_band->currentData().toString(), m_within->currentData().toDouble(),
+			      m_onlyFavorites->isChecked() ? m_log : nullptr);
+		selectionChanged();
+	};
+	connect(m_band, &QComboBox::currentIndexChanged, this, refilter);
+	connect(m_within, &QComboBox::currentIndexChanged, this, refilter);
+	connect(m_onlyFavorites, &QCheckBox::toggled, this, refilter);
+	connect(m_favorite, &QPushButton::clicked, this, [this] { toggleFavorite(); });
+	connect(m_table, &QTableView::clicked, this, [this](const QModelIndex &i) {
+		if (i.column() == GatewayModel::Star)
+			toggleFavorite();
+	});
+	connect(m_update, &QPushButton::clicked, this, [this] { load(true); });
+	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+	connect(m_ok, &QPushButton::clicked, this, &QDialog::accept);
+	connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+		[this] { selectionChanged(); });
+	connect(m_table, &QTableView::doubleClicked, this, [this](const QModelIndex &i) {
+		if (m_ok->isEnabled() && i.column() != GatewayModel::Star)
+			accept();
+	});
+	refilter();
+	load(false);
+}
+
+bool GatewayDialog::chosen(Gateway *g) const
+{
+	const QModelIndexList rows = m_table->selectionModel()->selectedRows();
+	if (rows.isEmpty())
+		return false;
+	*g = m_model->at(m_filter->mapToSource(rows.first()).row());
+	return true;
+}
+
+void GatewayDialog::toggleFavorite()
+{
+	Gateway g;
+	if (!chosen(&g))
+		return;
+	m_log->setFavorite(g, !m_log->isFavorite(g));
+	m_model->favoritesChanged();
+	selectionChanged();
+}
+
+void GatewayDialog::selectionChanged()
+{
+	Gateway g;
+	const bool on = chosen(&g);
+	m_favorite->setEnabled(on);
+	m_favorite->setText(on && m_log->isFavorite(g) ? tr("Remove from favorites") : tr("Add to favorites"));
+	m_ok->setEnabled(on && m_canConnect);
+	if (!on)
+		m_note->setText(m_model->rowCount() == 0 ? QString()
+				: m_filter->rowCount() == 0 && m_onlyFavorites->isChecked()
+					? tr("No favorite matches. Choose a gateway, then Add to favorites.")
+				: m_filter->rowCount() == 0
+					? tr("No gateway matches. Try another band or a longer distance.")
+					: tr("The list shows registered gateways, which may not be on the air."));
+	else if (!m_canConnect)
+		m_note->setText(tr("Connect the radio first."));
+	else if (!g.openAt(QDateTime::currentDateTime()))
+		m_note->setText(tr("%1 is usually off the air at this hour.").arg(g.call));
+	else
+		m_note->setText(tr("The radio tunes to %1 and listens for a clear channel before it calls.")
+					.arg(g.frequency()));
+}
+
+void GatewayDialog::load(bool download)
+{
+	m_update->setEnabled(false);
+	m_note->setText(tr("Getting the list of gateways\u2026"));
+	const QPointer<GatewayDialog> self(this);
+	m_pat->gateways(download, [self](bool ok, const QByteArray &b) {
+		if (!self)
+			return;
+		self->m_update->setEnabled(true);
+		if (!ok) {
+			self->m_note->setText(tr("The list could not be downloaded. Check the internet "
+						 "connection, then choose Update list."));
+			return;
+		}
+		self->m_model->set(Gateway::listFromPat(b));
+		/* Start with the band the radio is on, if it has any. */
+		const int here = self->m_here.isEmpty() ? -1 : self->m_band->findData(self->m_here);
+		self->m_here.clear();
+		if (here > 0) {
+			self->m_band->setCurrentIndex(here);
+			if (self->m_filter->rowCount() == 0)
+				self->m_band->setCurrentIndex(0);
+		}
+		self->m_table->selectRow(0);         /* The best chance, unless sorted otherwise. */
+		self->selectionChanged();
+	});
+}
+
+EnterGatewayDialog::EnterGatewayDialog(quint64 dialHz, QWidget *parent) : QDialog(parent)
+{
+	setWindowTitle(tr("Enter a station"));
+	setMinimumWidth(420);
+	auto *call = new QLineEdit;
+	auto *freq = new QLineEdit;
+	freq->setPlaceholderText(tr("In kHz, for example 7103.5"));
+	if (dialHz)
+		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
+	auto *bw = new QComboBox;
+	for (int w : {200, 500, 1000, 2000})
+		bw->addItem(tr("%1 Hz").arg(w), w);
+	bw->setCurrentIndex(1);
+	auto *form = new QFormLayout;
+	form->setHorizontalSpacing(16);
+	form->setVerticalSpacing(8);
+	form->addRow(tr("&Callsign"), call);
+	form->addRow(tr("&Dial frequency"), freq);
+	form->addRow(tr("&Bandwidth, at most"), bw);
+	auto *ok = new QPushButton(tr("Use this station"));
+	ok->setProperty("kind", "primary");
+	ok->setDefault(true);
+	auto *cancel = new QPushButton(tr("Cancel"));
+	auto *buttons = new QHBoxLayout;
+	buttons->addStretch();
+	buttons->addWidget(cancel);
+	buttons->addWidget(ok);
+	auto *all = new QVBoxLayout(this);
+	all->setContentsMargins(22, 18, 22, 18);
+	all->setSpacing(14);
+	all->addLayout(form);
+	all->addLayout(buttons);
+	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+	connect(ok, &QPushButton::clicked, this, [=, this] {
+		bool number = false;
+		m_g.call = call->text().trimmed().toUpper();
+		m_g.dialKhz = freq->text().trimmed().toDouble(&number);
+		m_g.bandwidth = bw->currentData().toInt();
+		if (!Settings::validCallsign(m_g.call))
+			QMessageBox::information(this, windowTitle(), tr("Enter the station's callsign."));
+		else if (!number || m_g.dialKhz < 100 || m_g.dialKhz > 60000)
+			QMessageBox::information(this, windowTitle(),
+						 tr("Enter the dial frequency in kHz, for example 7103.5."));
+		else
+			accept();
+	});
+}

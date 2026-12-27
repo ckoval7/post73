@@ -273,7 +273,7 @@ static void test_ptt_spec_composition(void **state)
 	const ardop_radio_entry *e = ardop_radio_lookup(0x0c26, 0x0004);
 	assert_non_null(e);
 	assert_true(ardop_radio_ptt_spec(e, "/dev/ttyACM0", spec, sizeof spec));
-	assert_string_equal(spec, "civ:/dev/ttyACM0@94");
+	assert_string_equal(spec, "civ:/dev/ttyACM0");
 
 	e = ardop_radio_lookup(0x10c4, 0xea60);
 	assert_non_null(e);

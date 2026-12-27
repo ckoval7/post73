@@ -10,10 +10,12 @@
 #include "shell/audio_devices.h"
 #include "shell/backend_ma.h"
 #include "shell/backend_null.h"
+#include "shell/backend_tci.h"
 #include "shell/host_tcp.h"
 #include "shell/loop.h"
 #include "shell/platform.h"
 #include "shell/capture.h"
+#include "shell/rigctl_tcp.h"
 #include "shell/runtime.h"
 #include "shell/wavwriter.h"
 #include "shell/sys.h"
@@ -176,6 +178,8 @@ static void usage(const char *me)
 		"       [--log DIR]\n"
 		"       [--null [SECONDS] | --audio [CAPTURE PLAYBACK]]\n"
 		"       [--audio-backend NAME] [--ptt SPEC] [--list-devices]\n"
+		"       [--tci [HOST:PORT]] [--tci-tail MS] [--rigctl PORT]\n"
+		"       [--drive PERCENT]\n"
 		"\n"
 		"  --audio          the sound card. With no arguments, the\n"
 		"                   system defaults; a device may be given by\n"
@@ -183,8 +187,22 @@ static void usage(const char *me)
 		"  --audio-backend  force one audio API: alsa, pulseaudio,\n"
 		"                   jack, wasapi, coreaudio ... Auto-selected\n"
 		"                   otherwise; use alsa to bypass PulseAudio.\n"
-		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT\n"
+		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT |\n"
+		"                   civ:DEV[:BAUD][@ADDR] | kenwood:DEV[:BAUD] |\n"
+		"                   yaesu:DEV[:BAUD] | cm108 | flrig[:HOST:PORT]\n"
 		"                   (a bare device path means rts:).\n"
+		"  --tci            a radio over TCI, such as Thetis: audio,\n"
+		"                   keying and tuning on one connection, with\n"
+		"                   no --audio or --ptt. Default\n"
+		"                   127.0.0.1:50001.\n"
+		"  --tci-tail MS    how long to stay keyed after the last\n"
+		"                   sample (default 80). Raise it if the far\n"
+		"                   end misses the end of transmissions.\n"
+		"  --rigctl PORT    with --tci, CAT or flrig: let Pat tune\n"
+		"                   the radio through the modem, as if it were\n"
+		"                   rigctld.\n"
+		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
+		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
 		"                   narrative around them, to a .pcap file for\n"
 		"                   offline review (apps/ardop-pcap-dump).\n"
@@ -197,13 +215,57 @@ static void usage(const char *me)
 		"                   so they can never end up out of step with\n"
 		"                   each other. DIR is created if missing.\n"
 		"                   Mutually exclusive with --capture/--record.\n"
+		"  --parent         stop, and unkey, when standard input closes.\n"
+		"                   For a program that runs the modem itself.\n"
 		"  --list-devices   print the audio devices and exit.\n"
 		"  --version        print the build identifier and exit.\n",
 		me);
 }
 
 /* Which backend --null / --audio selected. */
-enum backend_kind { BACKEND_NULL, BACKEND_MA };
+enum backend_kind { BACKEND_NULL, BACKEND_MA, BACKEND_TCI };
+
+/* rigctl_tcp.h's view of a radio on a CAT link or behind flrig. */
+static uint64_t cat_get_freq(void *ctx)
+{
+	return ardop_ptt_get_freq(ctx);
+}
+
+static bool cat_set_freq(void *ctx, uint64_t hz)
+{
+	return ardop_ptt_set_freq(ctx, hz);
+}
+
+static bool cat_get_ptt(void *ctx)
+{
+	return ardop_ptt_keyed(ctx);
+}
+
+/* rigctl_tcp.h's view of the TCI backend. */
+static uint64_t rig_get_freq(void *ctx)
+{
+	return ardop_backend_tci_freq(ctx);
+}
+
+static bool rig_set_freq(void *ctx, uint64_t hz)
+{
+	return ardop_backend_tci_set_freq(ctx, hz);
+}
+
+static bool rig_get_ptt(void *ctx)
+{
+	return ardop_backend_tci_keyed(ctx);
+}
+
+static bool named_device_ok(const char *want, ardop_audio_match how)
+{
+	if (!want || !*want || !strcmp(want, "default")
+	    || how == ARDOP_AUDIO_MATCH_ID || how == ARDOP_AUDIO_MATCH_NAME)
+		return true;
+	fprintf(stderr, "audio: no device called '%s'; see --list-devices\n",
+		want);
+	return false;
+}
 
 int main(int argc, char **argv)
 {
@@ -238,7 +300,11 @@ int main(int argc, char **argv)
 	const char *log_dir = NULL;
 	uint16_t host_port = 0;
 	uint16_t tlm_port = 0;
+	uint16_t rigctl_port = 0;
+	uint8_t drive = 100;
+	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
 	bool want_tlm = false;
+	bool parent = false;
 	bool ma_null_device = false;
 	const char *audio_backend = NULL;
 
@@ -285,6 +351,37 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			host_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+		} else if (!strcmp(argv[i], "--tci")) {
+			kind = BACKEND_TCI;
+			if (i + 1 < argc && argv[i + 1][0] != '-')
+				tci_cfg.address = argv[++i];
+		} else if (!strcmp(argv[i], "--tci-tail")) {
+			if (i + 1 >= argc) {
+				usage(argv[0]);
+				return 2;
+			}
+			unsigned long ms = strtoul(argv[++i], NULL, 10);
+			if (ms > 1000) {
+				fprintf(stderr, "--tci-tail: at most 1000\n");
+				return 2;
+			}
+			tci_cfg.tail_ms = (unsigned)ms;
+		} else if (!strcmp(argv[i], "--drive")) {
+			unsigned long v = i + 1 < argc
+				? strtoul(argv[++i], NULL, 10) : 0;
+			if (v < 1 || v > 100) {
+				fprintf(stderr, "--drive: 1 to 100\n");
+				return 2;
+			}
+			drive = (uint8_t)v;
+		} else if (!strcmp(argv[i], "--rigctl")) {
+			if (i + 1 >= argc) {
+				usage(argv[0]);
+				return 2;
+			}
+			rigctl_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+		} else if (!strcmp(argv[i], "--parent")) {
+			parent = true;
 		} else if (!strcmp(argv[i], "--telemetry")) {
 			want_tlm = true;
 			if (i + 1 < argc && argv[i + 1][0] != '-')
@@ -315,6 +412,10 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (kind == BACKEND_TCI && ptt_spec) {
+		fprintf(stderr, "--tci keys the radio itself; leave out --ptt\n");
+		return 2;
+	}
 	/* --log DIR is sugar for --capture/--record sharing one timestamp, so
 	 * the two files can never drift apart the way a hand-picked pair of
 	 * names can (a session recorded under one callsign's filename that
@@ -352,6 +453,10 @@ int main(int argc, char **argv)
 	 * learns the controller is gone -- so leaving on Ctrl-C would leave a
 	 * transmitter keyed. */
 	ardop_install_signal_handlers();
+	if (parent && !ardop_stop_when_stdin_closes()) {
+		fprintf(stderr, "--parent: cannot watch standard input\n");
+		return 1;
+	}
 
 	static ardop_runtime rt;
 	if (!ardop_runtime_init(&rt, kRSLens, NUM_RSLENS)) {
@@ -365,12 +470,13 @@ int main(int argc, char **argv)
 	}
 	rt.link.bw_setting = ARDOP_ARQ_BW_2000_MAX;
 	rt.link.listening = listen;
+	rt.drive_level = drive;
 
 	/* PTT is built first and independently: the keying method and the audio
 	 * device are unrelated in reality, so an operator can pair any
 	 * interface with any radio. */
 	ardop_ptt *ptt = NULL;
-	if (kind != BACKEND_NULL) {
+	if (kind == BACKEND_MA) {
 		ardop_ptt_config pc;
 		if (!ardop_ptt_parse(ptt_spec, &pc))
 			return 2;
@@ -380,11 +486,18 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
+	if (rigctl_port != 0 && kind != BACKEND_TCI && !ardop_ptt_has_freq(ptt)) {
+		fprintf(stderr, "--rigctl needs --tci, or --ptt with civ:, "
+			"kenwood:, yaesu: or flrig\n");
+		ardop_ptt_close(ptt);
+		return 2;
+	}
 
 	/* Build the backend and its ops. */
 	ardop_platform_ops ops;
 	ardop_null_backend nb;
 	ardop_ma_backend *mb = NULL;
+	ardop_tci_backend *tb = NULL;
 	switch (kind) {
 	case BACKEND_NULL:
 		ardop_backend_null_init(&nb, &ops,
@@ -408,8 +521,49 @@ int main(int argc, char **argv)
 			ardop_ptt_close(ptt);
 			return 1;
 		}
+		/* The backend falls back to the system default. Keying a radio
+		 * while playing into the computer's own speakers is never what
+		 * someone who named a device wanted. */
+		if (!named_device_ok(cap, ardop_backend_ma_capture_match(mb))
+		    || !named_device_ok(play,
+					ardop_backend_ma_playback_match(mb))) {
+			ardop_backend_ma_close(mb);
+			ardop_ptt_close(ptt);
+			return 1;
+		}
 		break;
 	}
+
+	case BACKEND_TCI:
+		tb = ardop_backend_tci_open(&tci_cfg, &ops);
+		if (!tb)
+			return 1;
+		break;
+	}
+
+	ardop_rigctl_tcp *rig = NULL;
+	if (rigctl_port != 0) {
+		ardop_rigctl_ops ro = {
+			.ctx = tb,
+			.get_freq = rig_get_freq,
+			.set_freq = rig_set_freq,
+			.get_ptt = rig_get_ptt,
+		};
+		if (kind != BACKEND_TCI)
+			ro = (ardop_rigctl_ops){
+				.ctx = ptt,
+				.get_freq = cat_get_freq,
+				.set_freq = cat_set_freq,
+				.get_ptt = cat_get_ptt,
+			};
+		rig = ardop_rigctl_tcp_open(rigctl_port, &ro);
+		if (!rig) {
+			if (mb)
+				ardop_backend_ma_close(mb);
+			ardop_ptt_close(ptt);
+			ardop_backend_tci_close(tb);
+			return 1;
+		}
 	}
 
 	static struct app app;
@@ -475,6 +629,8 @@ int main(int argc, char **argv)
 	lp.rec = app.rec;
 	if (mb)
 		lp.block = ardop_backend_ma_block(mb);
+	if (tb)
+		lp.block = ardop_backend_tci_block(tb);
 
 	/* Edge detector for the host client's presence -- see the ABORT injection
 	 * below. */
@@ -509,6 +665,7 @@ int main(int argc, char **argv)
 			host_was_connected = host_connected;
 		}
 		ardop_telemetry_tcp_service(app.tlm, &rt);
+		ardop_rigctl_tcp_service(rig);
 		ardop_loop_step(&lp);
 
 		/*
@@ -519,6 +676,7 @@ int main(int argc, char **argv)
 		 * feeding the link.
 		 */
 		ardop_fault f = mb ? ardop_backend_ma_fault(mb)
+			      : tb ? ardop_backend_tci_fault(tb)
 				   : ARDOP_FAULT_NONE;
 		if (f == ARDOP_FAULT_NONE)
 			f = ardop_ptt_fault(ptt);
@@ -539,6 +697,8 @@ int main(int argc, char **argv)
 	ardop_telemetry_tcp_close(app.tlm);
 	ardop_capture_close(app.capture);
 	ardop_wav_writer_close(app.rec);
+	ardop_rigctl_tcp_close(rig);
+	ardop_backend_tci_close(tb);
 	/*
 	 * A faulted device is not safe to close gracefully: ardop_backend_ma_
 	 * close() joins the device's worker thread with no timeout of its

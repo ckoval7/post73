@@ -58,9 +58,10 @@
 #define ARDOP_RATE ARDOP_MOD_SAMPLE_RATE   /* 12000 */
 
 /* How long read_audio waits for the capture callback before declaring the
- * device gone. 2.5x the default block: long enough not to trip on a scheduling
- * hiccup, short enough that an unplugged device surfaces within one block. */
-#define READ_TIMEOUT_MS 250
+ * device gone. A virtual audio cable or a busy machine can go quiet for several
+ * hundred milliseconds and recover, and giving up ends the session, so this is
+ * generous. An unplugged device still surfaces before the link times out. */
+#define READ_TIMEOUT_MS 2000
 
 /* How long set_ptt(false) waits for the playback ring to empty. Generous: a
  * long ARQ frame legitimately takes seconds to play out. */

@@ -171,6 +171,9 @@ static void test_runtime_session(void **state)
 	ardop_host_cmd dc = {0};
 	dc.kind = ARDOP_CMD_DISCONNECT;
 	ardop_runtime_host(&a, &dc, g_now);
+	/* A is waiting on an answer to its IDLE; DISC goes when that runs out. */
+	g_now += ARDOP_MS_TO_SAMPLES(2100);
+	ardop_runtime_timer(&a, g_now);
 	run(&a, &b);
 
 	assert_string_equal(cb.host, "DISCONNECTED");

@@ -1,0 +1,130 @@
+#pragma once
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMainWindow>
+#include <QPointer>
+#include <QTimer>
+#include <QTableView>
+#include <QTextBrowser>
+
+#include "gateways.h"
+#include "mailmodel.h"
+#include "patclient.h"
+#include "radiopanel.h"
+#include "settings.h"
+#include "station.h"
+#include "telemetryclient.h"
+
+class ComposeWindow;
+class SettingsDialog;
+
+class MainWindow : public QMainWindow {
+	Q_OBJECT
+public:
+	MainWindow();
+	/** Ask for a callsign if there is none, then bring the station up. */
+	void begin();
+
+protected:
+	void closeEvent(QCloseEvent *e) override;
+
+private:
+	enum Folder { Inbox, Outbox, Sent, Drafts, Archive, Folders };
+
+	void buildMenus();
+	void buildCentre();
+	void about();
+	void connectStation();
+
+	/* Mail. */
+	Folder folder() const;
+	static QString box(Folder f);
+	void refresh();
+	void loadFolder();
+	void showList(const QList<MailMessage> &list);
+	void selectionChanged();
+	void showMessage(const MailMessage &m);
+	void clearReader();
+	bool selected(MailMessage *m) const;
+	void updateActions();
+	void updateCounts();
+	void compose(const MailMessage &m);
+	void reply(bool all);
+	void forward();
+	void removeSelected();
+	void archiveSelected();
+	void markUnread();
+	void saveAttachment(const QString &name);
+	void openAddressBook();
+	void failed(const QString &what, const QByteArray &why);
+	QList<MailMessage> drafts() const;
+	void storeDrafts(const QList<MailMessage> &l);
+
+	/* Radio. */
+	void editSettings(bool guided);
+	void useSettings(const SettingsDialog &d);
+	void applySettings();
+	void reloadPat(std::function<void(bool)> then);
+	void findGateway();
+	void enterGateway();
+	void connectNow();
+	void connectInternet();
+	void stopSession();
+	void sessionOver(bool ok, const QByteArray &why);
+	void onStatus(bool dialing, bool connected);
+	void onPrompt(const QJsonObject &p);
+	void onLink(const LinkStatus &s);
+	void setModem(bool up, const QString &why);
+	void updateSession();
+	bool canConnect() const;
+
+	Settings m_settings;
+	Station *m_station;
+	PatClient *m_pat;
+	TelemetryClient *m_telemetry;
+	GatewayLog m_log;
+
+	QListWidget *m_folders;
+	MailModel *m_model;
+	QSortFilterProxyModel *m_filter;
+	QTableView *m_table;
+	QLineEdit *m_search;
+	QWidget *m_reader;
+	QLabel *m_subject, *m_meta, *m_empty;
+	QTextBrowser *m_text;
+	QWidget *m_files;
+	RadioPanel *m_panel;
+	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
+	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_connectAct,
+		*m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct;
+
+	QString m_keep;             /* Message to stay on across a refresh. */
+	MailMessage m_open;         /* The one in the reading pane, with its text. */
+	quint64 m_hz = 0;
+	bool m_modemUp = false;
+	int m_waiting = 0;
+
+	/* The session in progress. */
+	RadioPanel::Session m_session = RadioPanel::Session::None;
+	Gateway m_gateway;
+	bool m_internet = false;     /* To Winlink itself, without the radio. */
+	bool m_reloadLater = false;  /* Pat has settings to read once this is over. */
+	bool m_answered = false, m_stopped = false;
+	QString m_progress, m_lastLog, m_promptId;
+	QPointer<QDialog> m_prompt;
+	quint64 m_run = 0;
+
+	/* Trying one gateway after another. */
+	void prepareToTry();
+	void call();
+	bool tryNext(bool noAnswer);
+	void tuneAndCall();
+	void endTrying();
+	bool m_trying = false, m_busySkip = false;
+	QList<Gateway> m_queue;
+	int m_called = 0, m_total = 0, m_busy = 0, m_closed = 0;
+	quint64 m_homeHz = 0;        /* Where the dial was before. */
+	QTimer m_settle;             /* Listens on a new frequency before calling. */
+	QTimer m_busyWait;
+};

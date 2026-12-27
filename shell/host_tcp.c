@@ -64,6 +64,11 @@ struct ardop_host_tcp {
 
 	ardop_host_observer_fn obs;
 	void *obs_ctx;
+	/* The state last reported by NEWSTATE; NULL while nobody is attached,
+	 * since a new client asks with STATE. */
+	const char *state;
+	bool busy;        /* The channel, as last reported by BUSY. */
+
 	uint16_t port;
 	bool announced;   /* the listening event, once an observer exists */
 };
@@ -320,6 +325,34 @@ static void service_data(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 	}
 }
 
+/*
+ * NEWSTATE, whenever the protocol state a host can see has changed. Pat relies
+ * on it: NEWSTATE DISC is the only sign it accepts that a call went unanswered.
+ *
+ * BUSY, whenever the channel has. It is how Pat knows to wait before it calls:
+ * without it, it transmits over whoever is there. A new client takes the
+ * channel for clear until told otherwise.
+ */
+static void notify_state(ardop_host_tcp *h, const ardop_runtime *rt)
+{
+	const char *s = ardop_host_state_name(rt->link.state);
+	if (!ardop_net_valid(h->cmd_fd)) {
+		h->state = NULL;
+		h->busy = false;
+		return;
+	}
+	if (h->state && strcmp(h->state, s) != 0) {
+		char msg[24];
+		snprintf(msg, sizeof msg, "NEWSTATE %s", s);
+		ardop_host_tcp_notify(h, msg);
+	}
+	if (h->state && h->busy != rt->busy_state) {
+		h->busy = rt->busy_state;
+		ardop_host_tcp_notify(h, h->busy ? "BUSY TRUE" : "BUSY FALSE");
+	}
+	h->state = s;
+}
+
 void ardop_host_tcp_service(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 {
 	if (h && h->obs && !h->announced) {
@@ -336,6 +369,8 @@ void ardop_host_tcp_service(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 	 * it stood before this tick's data arrived. */
 	service_data(h, rt, now);
 	service_cmd(h, rt, now);
+	if (h)
+		notify_state(h, rt);
 }
 
 void ardop_host_tcp_observe(ardop_host_tcp *h, ardop_host_observer_fn fn,
