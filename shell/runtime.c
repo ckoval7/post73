@@ -146,7 +146,7 @@ static void emit_frame_record(ardop_runtime *rt, uint8_t frame_type,
 static void start_tx(ardop_runtime *rt, uint8_t frame_type,
 		     const uint8_t *encoded, size_t len, uint16_t leader_ms)
 {
-	ardop_mod_init(&rt->mod, 30);
+	ardop_mod_init(&rt->mod, rt->drive_level);
 	if (!ardop_mod_begin(&rt->mod, frame_type, encoded, len, leader_ms,
 			     rt->tx_samples, ARDOP_MOD_MAX_SAMPLES))
 		return;   /* unsupported/oversized frame: drop it. */
@@ -293,6 +293,7 @@ bool ardop_runtime_init(ardop_runtime *rt, const int *rslens, int n_rs)
 
 	ardop_busy_window(rt->busy_window);
 	ardop_busy_clear(&rt->busy, 0);
+	rt->drive_level = 100;   /* as in ardopcf */
 	rt->busy_det = 5;   /* the inherited default sensitivity. */
 
 	/* The state-diff baseline matches the freshly-initialised link, so the

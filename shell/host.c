@@ -185,9 +185,18 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 			return;
 		}
 		char *sp = strchr(params, ' ');
-		if (sp)
-			*sp = '\0';   /* NATTEMPTS is accepted but the link
-				       * repeats on its own schedule. */
+		long attempts = 0;   /* 0: the link's default. */
+		if (sp) {
+			*sp++ = '\0';
+			char *end = NULL;
+			attempts = strtol(sp, &end, 10);
+			if (end == sp || *end != '\0' || attempts < 1
+			    || attempts > 10000) {
+				replyf(reply, cap, "FAULT Syntax Err: ARQCALL "
+				       "%s %s: NATTEMPTS not valid", params, sp);
+				return;
+			}
+		}
 		ardop_stationid target;
 		ardop_stationid_err e = ardop_stationid_from_str(params, &target);
 		if (e) {
@@ -205,7 +214,8 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 			return;
 		}
 		ardop_host_cmd c = {.kind = ARDOP_CMD_CONNECT, .target = target,
-				    .bandwidth = ARDOP_ARQ_BW_UNDEFINED};
+				    .bandwidth = ARDOP_ARQ_BW_UNDEFINED,
+				    .arg = (int)attempts};
 		inject(rt, &c, now);
 		replyf(reply, cap, "%s", orig);   /* echo the original command. */
 		return;
@@ -435,6 +445,23 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 
 	/* --- queries / info ---------------------------------------------- */
 
+	if (strcmp(kw, "DRIVELEVEL") == 0) {
+		if (params == NULL) {
+			replyf(reply, cap, "DRIVELEVEL %u",
+			       (unsigned)rt->drive_level);
+			return;
+		}
+		char *end = NULL;
+		long v = strtol(params, &end, 10);
+		if (end == params || *end != '\0' || v < 0 || v > 100) {
+			replyf(reply, cap, "FAULT Syntax Err: DRIVELEVEL %s",
+			       params);
+			return;
+		}
+		rt->drive_level = (uint8_t)v;
+		replyf(reply, cap, "DRIVELEVEL now %ld", v);
+		return;
+	}
 	if (strcmp(kw, "STATE") == 0) {
 		if (params == NULL)
 			replyf(reply, cap, "STATE %s", host_state_name(rt));

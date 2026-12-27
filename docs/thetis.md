@@ -27,6 +27,7 @@ simulation of it (`make test-tci`). It has not yet been run with a real radio.
 | `--tci [HOST:PORT]` | Where the TCI server is, if not `127.0.0.1:50001` |
 | `--rigctl PORT` | Lets Pat set the frequency through the modem |
 | `--tci-tail MS` | How long to stay keyed after the last sample (default 80) |
+| `--drive PERCENT` | Transmit audio level, 1 to 100 (default 100) |
 | `--log DIR` | Record each session, for working out what went wrong |
 
 If the other station keeps asking for repeats although it hears you well, the

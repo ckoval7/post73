@@ -34,6 +34,9 @@
 /** Resend a ConReq this often while awaiting a ConAck (ARQ.c 2000 ms). */
 #define CONREQ_REPEAT_MS 2000
 
+/** Tries at an unanswered call when the host names no number (ARQConReqRepeats). */
+#define CONREQ_ATTEMPTS 5
+
 /** A ConReq frame: 2 header + mycall(6) + target(6) + RS(4). */
 #define CONREQ_LEN 18
 #define CONREQ_RS_LEN 4
@@ -406,6 +409,7 @@ static size_t step_iss_conreq_rx(ardop_link *l, const ardop_event *ev,
 		a.data_len = len;
 		a.leader_ms = l->leader_ms;
 		emit(actions, &n, max, &a);
+		l->connect_tries = 1;
 		arm_repeat(l, ev->frame_type, len, now);
 		set_timer(l, actions, &n, max, l->repeat_deadline);
 		return n;
@@ -657,6 +661,25 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 				reset_to_disc(l);
 				return n;
 			}
+		}
+		/* A call nobody answers, or that stops being answered during the
+		 * handshake, ends after the number of tries the host asked for.
+		 * Without this the station calls forever, unattended
+		 * (GetNextARQFrame's ISSConReq and IRSConAck paths). */
+		if (l->state == ARDOP_LINK_ISS_CON_REQ
+		    || l->state == ARDOP_LINK_ISS_CON_ACK) {
+			if (l->connect_tries >= l->connect_attempts) {
+				char msg[64];
+				snprintf(msg, sizeof(msg),
+					 "STATUS CONNECT TO %s FAILED!",
+					 l->remote.str);
+				notify_host(l, actions, &n, max, msg);
+				/* Not to be sent to whoever is called next. */
+				l->tx_len = 0;
+				reset_to_disc(l);
+				return n;
+			}
+			l->connect_tries++;
 		}
 		ardop_action a = {0};
 		a.kind = ARDOP_ACT_SEND_FRAME;
@@ -1115,6 +1138,8 @@ static size_t step_host_connect(ardop_link *l, const ardop_host_cmd *cmd,
 	l->pending = true;
 	l->state = ARDOP_LINK_ISS_CON_REQ;
 	l->repeat_interval_ms = CONREQ_REPEAT_MS;
+	l->connect_attempts = cmd->arg > 0 ? cmd->arg : CONREQ_ATTEMPTS;
+	l->connect_tries = 1;
 
 	ardop_action a = {0};
 	a.kind = ARDOP_ACT_SEND_FRAME;

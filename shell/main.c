@@ -179,6 +179,7 @@ static void usage(const char *me)
 		"       [--null [SECONDS] | --audio [CAPTURE PLAYBACK]]\n"
 		"       [--audio-backend NAME] [--ptt SPEC] [--list-devices]\n"
 		"       [--tci [HOST:PORT]] [--tci-tail MS] [--rigctl PORT]\n"
+		"       [--drive PERCENT]\n"
 		"\n"
 		"  --audio          the sound card. With no arguments, the\n"
 		"                   system defaults; a device may be given by\n"
@@ -197,6 +198,8 @@ static void usage(const char *me)
 		"                   end misses the end of transmissions.\n"
 		"  --rigctl PORT    with --tci: let Pat tune the radio through\n"
 		"                   the modem, as if it were rigctld.\n"
+		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
+		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
 		"                   narrative around them, to a .pcap file for\n"
 		"                   offline review (apps/ardop-pcap-dump).\n"
@@ -267,6 +270,7 @@ int main(int argc, char **argv)
 	uint16_t host_port = 0;
 	uint16_t tlm_port = 0;
 	uint16_t rigctl_port = 0;
+	uint8_t drive = 100;
 	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
 	bool want_tlm = false;
 	bool ma_null_device = false;
@@ -330,6 +334,14 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			tci_cfg.tail_ms = (unsigned)ms;
+		} else if (!strcmp(argv[i], "--drive")) {
+			unsigned long v = i + 1 < argc
+				? strtoul(argv[++i], NULL, 10) : 0;
+			if (v < 1 || v > 100) {
+				fprintf(stderr, "--drive: 1 to 100\n");
+				return 2;
+			}
+			drive = (uint8_t)v;
 		} else if (!strcmp(argv[i], "--rigctl")) {
 			if (i + 1 >= argc) {
 				usage(argv[0]);
@@ -425,6 +437,7 @@ int main(int argc, char **argv)
 	}
 	rt.link.bw_setting = ARDOP_ARQ_BW_2000_MAX;
 	rt.link.listening = listen;
+	rt.drive_level = drive;
 
 	/* PTT is built first and independently: the keying method and the audio
 	 * device are unrelated in reality, so an operator can pair any

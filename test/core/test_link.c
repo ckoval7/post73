@@ -430,6 +430,58 @@ static void test_host_connect(void **state)
 	assert_int_equal(l.session_id, ardop_session_id("N0CALL", "W1ABC"));
 }
 
+/* An unanswered call stops after the number of tries asked for, says so, and
+ * leaves nothing queued to go out on the next one. */
+static void test_unanswered_call_gives_up(void **state)
+{
+	(void)state;
+	assert_true(ardop_rs_init(&g_rs, kRSLens,
+				  (int)(sizeof kRSLens / sizeof kRSLens[0])));
+	static const struct { int asked, sent; } t[] = {{3, 3}, {1, 1}, {0, 5}};
+	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+		ardop_link l;
+		ardop_link_init(&l);
+		assert_int_equal(ardop_stationid_from_str("N0CALL", &l.mycall),
+				 ARDOP_STATIONID_OK);
+		l.bw_setting = ARDOP_ARQ_BW_500_MAX;
+		l.rs = &g_rs;
+		l.tx_len = 10;
+
+		ardop_link_input in = {0};
+		in.kind = ARDOP_IN_HOST;
+		in.as.host.kind = ARDOP_CMD_CONNECT;
+		in.as.host.bandwidth = ARDOP_ARQ_BW_UNDEFINED;
+		in.as.host.arg = t[i].asked;
+		assert_int_equal(ardop_stationid_from_str("W1ABC",
+							  &in.as.host.target),
+				 ARDOP_STATIONID_OK);
+
+		ardop_action acts[8];
+		uint64_t now = 1000;
+		int sent = 0;
+		bool failed = false;
+		size_t n = ardop_link_step(&l, &in, now, acts, 8);
+		for (int k = 0; k < 40; k++) {
+			if (find_action(acts, n, ARDOP_ACT_SEND_FRAME))
+				sent++;
+			const ardop_action *h =
+				find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+			static const char want[] =
+				"STATUS CONNECT TO W1ABC FAILED!";
+			if (h && h->data_len == sizeof want - 1
+			    && !memcmp(h->data, want, sizeof want - 1))
+				failed = true;
+			now += 12000;
+			in = (ardop_link_input){.kind = ARDOP_IN_NONE};
+			n = ardop_link_step(&l, &in, now, acts, 8);
+		}
+		assert_int_equal(sent, t[i].sent);
+		assert_true(failed);
+		assert_int_equal(l.state, ARDOP_LINK_DISC);
+		assert_int_equal(l.tx_len, 0);
+	}
+}
+
 /* A CONNECT while already connected/connecting is ignored. */
 static void test_host_connect_ignored_when_busy(void **state)
 {
@@ -1488,6 +1540,7 @@ int main(void)
 		cmocka_unit_test(test_disc_ping_not_for_us),
 		cmocka_unit_test(test_host_connect),
 		cmocka_unit_test(test_host_connect_ignored_when_busy),
+		cmocka_unit_test(test_unanswered_call_gives_up),
 		cmocka_unit_test(test_iss_conreq_gets_conack),
 		cmocka_unit_test(test_iss_conreq_rejected_busy),
 		cmocka_unit_test(test_iss_conreq_rejected_bw),

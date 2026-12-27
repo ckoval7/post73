@@ -39,6 +39,7 @@ class Radio:
         self.cut_queue = 0      # loud samples still queued at unkey
         self.cut_dsp = 0        # loud samples still in the filters at unkey
         self.gaps = 0           # queue ran dry between loud samples
+        self.peak = 0.0
         self.ticks = self.key_tick = self.last_loud = 0
 
     def reset_client(self):
@@ -150,6 +151,7 @@ class Radio:
         if self.mox:
             self.outstanding -= 1
             self.queue += v[::ch]
+            self.peak = max(self.peak, max(map(abs, v)))
 
     def tick(self):
         """Advance 20 ms and return what is radiated."""

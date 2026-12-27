@@ -30,6 +30,7 @@ class Modem:
 
     async def start(self, call, tci, host, *extra):
         self.call, self.rx, self.connected, self.err = call, b"", False, b""
+        self.lines = []
         self.proc = await asyncio.create_subprocess_exec(
             ARDOPB, call, "--tci", f"127.0.0.1:{tci}", "--host", str(host),
             *extra, stderr=asyncio.subprocess.PIPE)
@@ -60,6 +61,7 @@ class Modem:
                 l = (await self.cr.readuntil(b"\r")).decode("latin-1").strip()
             except (asyncio.IncompleteReadError, ConnectionError):
                 return
+            self.lines.append(l)
             if l.startswith("CONNECTED"):
                 self.connected = True
             if l.startswith("DISCONNECTED"):
@@ -147,6 +149,21 @@ async def session():
     await b.stop()
 
 
+async def unanswered():
+    """A call nobody answers ends by itself, and the host is told."""
+    ra, rb = Radio("A"), Radio("B")
+    await serve(ra, rb, BASE + 6, BASE + 7)
+    a = await Modem().start("N0AAA", BASE + 6, BASE + 28)
+    a.cmd("ARQCALL N0BBB 3")
+    check(await until(lambda: "NEWSTATE DISC" in a.lines, 30),
+          "an unanswered call ends")
+    await asyncio.sleep(4)
+    check(ra.overs == 3 and "STATUS CONNECT TO N0BBB FAILED!" in a.lines
+          and not ra.mox, f"after {ra.overs} calls of 3, and says so")
+    check(ra.peak > 0.7, f"at full level (peak {ra.peak:.2f})")
+    await a.stop()
+
+
 async def silent_radio():
     """A radio that keys but never asks for audio has to be unkeyed."""
     ra, rb = Radio("A"), Radio("B")
@@ -178,7 +195,7 @@ async def power_off():
 
 
 async def main():
-    await asyncio.gather(session(), silent_radio(), power_off())
+    await asyncio.gather(session(), unanswered(), silent_radio(), power_off())
     print(f"{check.failed} failed")
     return 1 if check.failed else 0
 

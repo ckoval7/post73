@@ -119,6 +119,7 @@ typedef struct {
 	float busy_window[513];
 	int16_t busy_accum[ARDOP_BUSY_WINDOW];
 	size_t busy_accum_len;
+	uint8_t drive_level;  /* transmit audio level 0..100 (host DRIVELEVEL). */
 	int busy_det;         /* sensitivity 0..10 (host BUSYDET); 0 disables. */
 	bool busy_state;      /* last reported busy, for change detection. */
 
