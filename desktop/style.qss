@@ -61,6 +61,9 @@ QHeaderView::up-arrow, QHeaderView::down-arrow { subcontrol-origin: border; subc
 QSplitter::handle { background: #d5dbe1; }
 QSplitter::handle:vertical { height: 1px; }
 
+#strip { background: #e8eff7; border-bottom: 1px solid #c9d7e6; }
+#strip[done="true"] { background: #e6f3eb; border-bottom: 1px solid #bcd9c8; }
+#strip QToolButton { padding: 5px 9px; }
 #radioPanel { background: #f4f6f8; border-top: 1px solid #c3ccd4; }
 #frequency { font-size: 28px; font-weight: 600; }
 QStatusBar { background: #e6eaee; border-top: 1px solid #d5dbe1; color: #3a434c; }

@@ -76,8 +76,10 @@ public:
 	QString mailboxDir() const { return m_mailbox; }
 	QString problem() const { return m_problem; }
 
-	/** Adds a line to modem.log. */
-	void note(const QByteArray &line);
+	/** Adds a line on what the app does to the log. */
+	void note(const QString &line) { log(QStringLiteral("App"), line); }
+	/** The same for any program. Passwords are taken out. */
+	void log(const QString &source, const QString &line);
 
 signals:
 	void started();
@@ -85,6 +87,8 @@ signals:
 	void modemUp();
 	void modemDown(const QString &why);
 	void patFailed(const QString &why);
+	/** What the modem, Pat or the app did, as it happens. */
+	void logged(const QString &source, const QString &line);
 
 private:
 	void tryTune();
@@ -100,6 +104,7 @@ private:
 	void checkSilence();
 	quint16 modemPort() const { return m_settings.startsMercury() ? quint16(m_basePort + 5) : quint16(m_settings.modemPort); }
 	bool pickPorts();
+	void keepSecret(const QString &password);
 
 	Settings m_settings;
 	QProcess m_modem, m_pat, m_mercury;
@@ -113,6 +118,8 @@ private:
 	QTimer m_tuneTimer;
 	QFile m_log, m_mercuryLog;
 	QString m_mailbox, m_problem;
+	QByteArray m_patLine;        /* Not finished yet. */
+	QStringList m_secrets;       /* Passwords, never to be logged. */
 	quint16 m_basePort = 0, m_patPort = 0;
 	bool m_answering = false;    /* Never saved: each start of the app begins without. */
 	bool m_wanted = false, m_up = false;

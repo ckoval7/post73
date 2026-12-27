@@ -181,6 +181,106 @@ static void test_runtime_session(void **state)
 	assert_int_equal(b.link.state, ARDOP_LINK_DISC);
 }
 
+/* What a third, idle station reports about the frequency. */
+struct heard {
+	int named, inside, ended;
+	char from[16], to[16];
+	uint8_t session;
+};
+
+static void hear(void *ctx, const ardop_telemetry *t)
+{
+	struct heard *h = ctx;
+	if (t->kind != ARDOP_TLM_HEARD)
+		return;
+	if (t->from[0] != '\0') {
+		h->named++;
+		snprintf(h->from, sizeof(h->from), "%s", t->from);
+		snprintf(h->to, sizeof(h->to), "%s", t->to);
+		h->session = t->session;
+	} else {
+		assert_int_equal(t->session, h->session);
+		h->inside++;
+		h->ended += t->frame_type == ARDOP_FT_DISC;
+	}
+}
+
+/* run(), with c in earshot of both and never answering. */
+static void run_near(ardop_runtime *a, ardop_runtime *b, ardop_runtime *c)
+{
+	for (int i = 0; i < 24; i++) {
+		ardop_runtime *tx = ardop_runtime_tx_active(a) ? a : b;
+		ardop_runtime *rx = tx == a ? b : a;
+		int16_t buf[1200];
+		if (!ardop_runtime_tx_active(tx))
+			break;
+		while (ardop_runtime_tx_active(tx)) {
+			size_t n = ardop_runtime_pull_tx(tx, buf, 1200);
+			if (n == 0)
+				break;
+			ardop_runtime_rx(rx, buf, n, g_now);
+			ardop_runtime_rx(c, buf, n, g_now);
+			g_now += n;
+		}
+		memset(buf, 0, sizeof(buf));
+		for (int k = 0; k < 5; k++) {
+			ardop_runtime_rx(rx, buf, 1200, g_now);
+			ardop_runtime_rx(c, buf, 1200, g_now);
+			g_now += 1200;
+		}
+		assert_false(ardop_runtime_tx_active(c));
+	}
+}
+
+/*
+ * A and B hold a session within earshot of C, which is idle. C reports them and
+ * never transmits; it used to answer their DISC. And B, in its session, ignores a
+ * DISC that belongs to another one.
+ */
+static void test_runtime_other_peoples_sessions(void **state)
+{
+	(void)state;
+
+	static ardop_runtime a, b, c;
+	struct capture ca, cb, cc;
+	struct heard h = {0};
+	setup(&a, &ca, "N0AAA", false);
+	setup(&b, &cb, "N0BBB", true);
+	setup(&c, &cc, "N0CCC", true);
+	ardop_runtime_set_telemetry(&c, hear, &h);
+
+	ardop_host_cmd call = cmd_connect("N0BBB");
+	ardop_runtime_host(&a, &call, g_now);
+	run_near(&a, &b, &c);
+	assert_int_equal(b.link.state, ARDOP_LINK_IRS_DATA);
+
+	/* B is given another session, so that A's DISC is somebody else's. */
+	b.link.session_id ^= 0x55;
+	ardop_host_cmd dc = {.kind = ARDOP_CMD_DISCONNECT};
+	ardop_runtime_host(&a, &dc, g_now);
+	g_now += ARDOP_MS_TO_SAMPLES(2100);
+	ardop_runtime_timer(&a, g_now);
+	assert_true(ardop_runtime_tx_active(&a));
+	carry(&a, &b);
+	assert_int_equal(b.link.state, ARDOP_LINK_IRS_DATA);
+	assert_false(ardop_runtime_tx_active(&b));
+
+	/* And its own again. A repeats the DISC. */
+	b.link.session_id ^= 0x55;
+	g_now += ARDOP_MS_TO_SAMPLES(2100);
+	ardop_runtime_timer(&a, g_now);
+	run_near(&a, &b, &c);
+	assert_int_equal(b.link.state, ARDOP_LINK_DISC);
+
+	assert_int_equal(h.named, 1);
+	assert_string_equal(h.from, "N0AAA");
+	assert_string_equal(h.to, "N0BBB");
+	assert_true(h.inside > 4);
+	assert_int_equal(h.ended, 1);
+	assert_int_equal(cc.ptt_edges, 0);
+	assert_int_equal(cc.frames, 0);
+}
+
 /*
  * A FEC broadcast driven through the runtime: A queues a payload larger than one
  * frame, then FECSENDs it as a sequence of 4PSK.200.100.E (0x40) frames. There is
@@ -453,6 +553,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_runtime_session),
+		cmocka_unit_test(test_runtime_other_peoples_sessions),
 		cmocka_unit_test(test_runtime_fec_broadcast),
 		cmocka_unit_test(test_runtime_busy),
 		cmocka_unit_test(test_runtime_telemetry),

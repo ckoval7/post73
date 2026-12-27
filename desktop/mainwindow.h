@@ -8,8 +8,12 @@
 #include <QTimer>
 #include <QTableView>
 #include <QTextBrowser>
+#include <QToolButton>
 
 #include "gateways.h"
+#include "heard.h"
+#include "livelog.h"
+#include "signalreport.h"
 #include "mailmodel.h"
 #include "patclient.h"
 #include "radiopanel.h"
@@ -109,7 +113,14 @@ private:
 	void onPrompt(const QJsonObject &p);
 	void onLink(const LinkStatus &s);
 	void setModem(bool up, const QString &why);
+	void onFrame(const FrameRecord &f);
 	void updateSession();
+	void updateSignals();
+	void showLog();
+	/** The strip under the toolbar. Empty hides it. */
+	void showResult(const QString &text, bool done);
+	QString mailMoved() const;
+	void beginSession();
 	bool canConnect() const;
 
 	Settings m_settings;
@@ -128,6 +139,9 @@ private:
 	QTextBrowser *m_text;
 	QWidget *m_files;
 	RadioPanel *m_panel;
+	QWidget *m_strip;
+	QLabel *m_stripText;
+	QToolButton *m_stripClose;
 	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
 		*m_printAct = nullptr, *m_addSender, *m_connectAct,
@@ -140,8 +154,13 @@ private:
 	quint64 m_hz = 0;
 	bool m_modemUp = false;
 	bool m_patUp = false;
+	Heard m_heard;              /* Others on this frequency. */
+	SignalReport m_signal;
+	QTimer m_heardTimer;        /* What it says ages. */
 	QString m_modemWhy;         /* Why not. */
 	QPointer<GatewayDialog> m_finder;
+	LiveLog m_live;
+	QString m_lastState, m_lastHeard;   /* In the log. */
 	int m_waiting = 0;
 
 	/* The session in progress. */
@@ -152,6 +171,8 @@ private:
 	bool m_applyLater = false;   /* The settings changed while it ran. */
 	bool m_answered = false, m_stopped = false;
 	QString m_progress, m_lastLog, m_promptId;
+	qint64 m_eventsAt = 0;       /* Pat's record of sessions, when this one began. */
+	QString m_sentTitle, m_receivedTitle;   /* The last ones. */
 	QString m_farEnd;           /* Why the far end gave up, in its words. */
 	QPointer<QDialog> m_prompt;
 	quint64 m_run = 0;

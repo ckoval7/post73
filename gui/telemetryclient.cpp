@@ -162,6 +162,27 @@ void TelemetryClient::consume()
 			emit status(st);
 			break;
 		}
+		case ARDOP_TLM_FRAME: {
+			FrameRecord f;
+			f.frameType = r.frame_type;
+			f.direction = r.frame_dir == ARDOP_TLM_DIR_TX ? FrameRecord::Sent
+				      : r.frame_dir == ARDOP_TLM_DIR_RX ? FrameRecord::Received
+									: FrameRecord::Unreadable;
+			f.sn = r.sn;
+			f.quality = r.quality;
+			emit frame(f);
+			break;
+		}
+		case ARDOP_TLM_HEARD: {
+			HeardFrame f;
+			f.frameType = r.frame_type;
+			f.session = r.session;
+			f.sn = r.sn;
+			f.from = QString::fromLatin1(r.from);
+			f.to = QString::fromLatin1(r.to);
+			emit heard(f);
+			break;
+		}
 		}
 	}
 

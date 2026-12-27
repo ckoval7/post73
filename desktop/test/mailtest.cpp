@@ -7,6 +7,9 @@
 #include <cstdio>
 
 #include "addressbook.h"
+#include "heard.h"
+#include "redact.h"
+#include "signalreport.h"
 #include "mailfolders.h"
 #include "requestdialog.h"
 #include "settings.h"
@@ -74,6 +77,72 @@ int main(int argc, char **argv)
 	CHECK(RequestDialog::gribRequest(47.6, -122.3, 5, "1", 2, {"WIND", "PRMSL"})
 	      == "send gfs:53N,43N,129W,115W|1,1|0,6..48|WIND,PRMSL");
 	CHECK(RequestDialog::gribRequest(-1, 179, 3, "0.5", 1, {"WIND"}) == "send gfs:2N,4S,176E,178W|0.5,0.5|0,6..24|WIND");
+
+	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
+	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
+	{
+		const QStringList secret {"S3cret/pw"};
+		CHECK(redacted("login S3cret/pw now", secret) == "login ******** now");
+		CHECK(redacted("telnet://X:s3cret%2fPW@host", secret) == "telnet://X:********@host");
+		CHECK(redacted(";PQ: 12345678", secret) == ";PQ: 12345678");
+		CHECK(redacted(">;PR: 72768415", {}) == ">;PR: ********");
+		CHECK(redacted(";FW: N0AAA N0BBB|72768415", {}) == ";FW: N0AAA N0BBB|********");
+		CHECK(redacted("[Pat-1.1.0-B2FHMG$]", {""}) == "[Pat-1.1.0-B2FHMG$]");
+	}
+	{
+		SignalReport s;
+		const QDateTime now = QDateTime::currentDateTime();
+		CHECK(s.received().isEmpty() && s.reported().isEmpty() && s.old(now));
+		s.add(FrameRecord {0x50, FrameRecord::Received, 12, 85}, now);
+		CHECK(s.received() == "12 dB, 85%");
+		s.add(FrameRecord {0x24, FrameRecord::Sent, 0, -1}, now);
+		s.add(FrameRecord {0xFF, FrameRecord::Received, 9, 100}, now);
+		CHECK(s.received() == "9 dB, 85%" && s.reported().isEmpty());   /* Not about data. */
+		s.add(FrameRecord {0x51, FrameRecord::Sent, 0, -1}, now);
+		s.add(FrameRecord {0xF4, FrameRecord::Received, 9, 100}, now);
+		CHECK(s.reported() == "78%");
+		s.add(FrameRecord {0x00, FrameRecord::Received, 9, 100}, now);
+		CHECK(s.reported() == "38% or less");
+		s.add(FrameRecord {0x50, FrameRecord::Unreadable, -3, -1}, now);
+		CHECK(s.received() == "-3 dB, not readable");
+		CHECK(!s.old(now.addSecs(59)) && s.old(now.addSecs(61)));
+		s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
+		CHECK(s.received() == "4 dB" && s.reported().isEmpty());
+	}
+	Heard h;
+	auto hear = [&h, &t0](int s, int type, int session, const char *from = "", const char *to = "") {
+		h.add({quint8(type), quint8(session), 10, from, to}, t0.addSecs(s));
+	};
+	auto says = [&h, &t0](int s) { return h.text(t0.addSecs(s), "W1ME"); };
+	CHECK(says(0).isEmpty());
+	hear(0, 0x32, 0x2a, "N0AAA", "N0BBB");
+	CHECK(says(1) == "N0AAA is calling N0BBB");
+	CHECK(says(60) == "Heard at 14:30: N0AAA calling N0BBB");
+	hear(3, 0x3a, 0x2a);
+	hear(5, 0x24, 0x77);        /* Misread: another number, once. */
+	CHECK(says(6) == "N0AAA and N0BBB are in contact");
+	hear(40, 0x29, 0x2a);
+	hear(41, 0x2c, 0x2a);
+	hear(45, 0x30, 0xff, "N0BBB");
+	CHECK(says(46) == "Heard at 14:30: N0AAA with N0BBB");
+	CHECK(h.history(t0.addSecs(46)) == "14:30  N0AAA with N0BBB");
+	CHECK(says(45 + 31 * 60).isEmpty());
+	h.clear();
+	/* Joined halfway: nobody has a name until the IDs. */
+	hear(0, 0x24, 0x2a);
+	CHECK(says(0).isEmpty());
+	hear(2, 0xe0, 0x2a);
+	CHECK(says(2) == "Two stations are in contact");
+	hear(4, 0x30, 0xff, "N0BBB");
+	CHECK(says(4) == "N0BBB is in contact");
+	hear(6, 0x30, 0xff, "N0AAA");
+	CHECK(says(6) == "N0BBB and N0AAA are in contact");
+	h.clear();
+	hear(0, 0x32, 0x10, "N0AAA", "W1ME");
+	CHECK(says(0) == "N0AAA is calling you");
+	h.clear();
+	hear(0, 0x30, 0xff, "N0CCC");
+	CHECK(says(0) == "Heard at 14:30: N0CCC");
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

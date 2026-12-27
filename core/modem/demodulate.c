@@ -1131,6 +1131,40 @@ static void compact_mixed(ardop_demod *d)
 }
 
 /*
+ * While idle, note a frame that belongs to somebody else's session. The first
+ * byte gives the type, and the second, sent XORed with the session id, then
+ * gives the id. Frames sent outside a session use 0xFF and are decoded as usual.
+ */
+static void note_overheard(ardop_demod *d, const int32_t *mags)
+{
+	const ardop_frametype_decode_ctx *ctx = &d->ft_ctx;
+	int type = ardop_frametype_rxo_minimal_distance(mags, ctx->valid_types,
+							ctx->valid_len);
+	if (type < 0)
+		return;
+
+	uint8_t second = 0;
+	for (int j = 5; j < 9; j++) {
+		const int32_t *t = &mags[4 * j];
+		int64_t sum = 0;
+		int best = 0;
+		for (int k = 0; k < 4; k++) {
+			sum += t[k];
+			if (t[k] > t[best])
+				best = k;
+		}
+		if (2 * (int64_t)t[best] < sum)
+			return;   /* Too weak to say whose it is. */
+		second = (uint8_t)((second << 2) | best);
+	}
+	uint8_t session = (uint8_t)(second ^ type);
+	if (session == 0xFF || session == ctx->last_arq_session_id)
+		return;
+	d->overheard_type = type;
+	d->overheard_session = session;
+}
+
+/*
  * Acquire4FSKFrameType wrapper: measure the frame-type tones, choose the type
  * by minimal distance (using the caller-set decode keys), advance past the
  * 10-symbol field, and refresh the tuning timestamp on a confident decode.
@@ -1142,6 +1176,7 @@ static int acquire_frame_type(ardop_demod *d, uint64_t now)
 	bool set_last_good;
 	int type;
 
+	d->overheard_type = -1;
 	if ((d->filtered_mixed_len - d->mfs_read_ptr) < 240 * 10.5)
 		return -2;  /* wait for more samples */
 	if (!ardop_demod_frametype_tonemags(d, d->mfs_read_ptr, mags))
@@ -1157,6 +1192,8 @@ static int acquire_frame_type(ardop_demod *d, uint64_t now)
 							&set_last_good);
 		if (set_last_good)
 			d->last_good_frametype_decode = now;
+		if (d->ft_ctx.session_id == 0xFF && !d->ft_ctx.pending)
+			note_overheard(d, mags);
 	}
 
 	d->mfs_read_ptr += 240 * 10;  /* advance to the first data symbol */
@@ -1695,6 +1732,13 @@ size_t ardop_demod_push(ardop_demod *d, const int16_t *samples, size_t n,
 
 		if (ft == -2)
 			return nev;  /* insufficient samples */
+		if (d->overheard_type >= 0) {
+			ardop_event ev = {0};
+			ev.kind = ARDOP_EV_OVERHEARD;
+			ev.frame_type = (uint8_t)d->overheard_type;
+			ev.session_id = d->overheard_session;
+			emit(events, &nev, max_events, &ev);
+		}
 		if (ft == -1) {
 			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
 			clear_mixed(d);

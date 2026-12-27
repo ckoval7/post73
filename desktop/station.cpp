@@ -1,4 +1,5 @@
 #include "station.h"
+#include "redact.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -104,8 +105,18 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connect(&m_modemRetry, &QTimer::timeout, this, &Station::startModem);
 
 	m_pat.setProcessChannelMode(QProcess::MergedChannels);
-	/* Pat keeps its own log file; this only stops the pipe from filling. */
-	connect(&m_pat, &QProcess::readyRead, this, [this] { m_pat.readAll(); });
+	connect(&m_pat, &QProcess::readyRead, this, [this] {
+		m_patLine += m_pat.readAll();
+		/* It passes on what the far end sends, whose lines end in CR. */
+		m_patLine.replace('\r', '\n');
+		for (qsizetype n; (n = m_patLine.indexOf('\n')) >= 0; m_patLine.remove(0, n + 1)) {
+			QString line = QString::fromUtf8(m_patLine.left(n)).trimmed();
+			static const QRegularExpression time("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d ");
+			line.remove(time);
+			if (!line.isEmpty())
+				emit logged(QStringLiteral("Pat"), redacted(line, m_secrets));   /* It keeps pat.log itself. */
+		}
+	});
 	connect(&m_pat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart)
 			emit patFailed(tr("The mail program (pat) is missing. Reinstall Better ARDOP."));
@@ -128,6 +139,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 		while (m_mercury.canReadLine()) {
 			const QByteArray line = m_mercury.readLine();
 			m_mercuryLog.write(line);
+			emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
 			if (line.contains("Audio failed to start"))
 				m_problem = tr("Mercury could not open the radio's sound device");
 		}
@@ -311,6 +323,7 @@ bool Station::writePatConfig(const Settings &s)
 			codes << "MERCURY";
 		o["service_codes"] = codes;
 	}
+	keepSecret(o["secure_login_password"].toString());
 	return Files::write(file, QJsonDocument(o));
 }
 
@@ -319,6 +332,7 @@ void Station::setPassword(const QString &password)
 	const QString file = Files::path("pat.json");
 	QJsonObject o = Files::read(file).object();
 	o["secure_login_password"] = password;
+	keepSecret(password);
 	Files::write(file, QJsonDocument(o));
 }
 
@@ -412,10 +426,8 @@ void Station::rigIsUp()
 	if (m_radioUp || m_modem.state() != QProcess::Running)
 		return;
 	m_radioUp = true;
-	if (!m_modemHeard) {
-		m_log.write("app: the modem answers, but nothing it printed has arrived\n");
-		m_log.flush();
-	}
+	if (!m_modemHeard)
+		note("The modem answers, but nothing it printed has arrived");
 	checkUp();
 }
 
@@ -426,8 +438,7 @@ void Station::checkSilence()
 	(void)m_modem.waitForReadyRead(0);       /* Looks in the pipe itself. */
 	if (m_modemHeard || m_radioUp || m_modemSince.elapsed() < kModemSilentMs)
 		return;
-	m_log.write("app: the modem neither printed nor answered anything; starting it again\n");
-	m_log.flush();
+	note("The modem neither printed nor answered anything. Starting it again");
 	m_problem = tr("The modem did not start properly");
 	stopModem();                             /* finished() starts it again. */
 }
@@ -438,9 +449,8 @@ void Station::readModem()
 					 && m_modem.bytesAvailable())) {
 		const QByteArray raw = m_modem.readLine();
 		m_modemHeard = true;
-		m_log.write(raw);
-		m_log.flush();
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
+		log(QStringLiteral("Modem"), line);
 		if (line.startsWith("ptt: no answer from flrig"))
 			m_problem = tr("flrig is not answering at %1:%2")
 					    .arg(m_settings.flrigHost).arg(m_settings.flrigPort);
@@ -473,12 +483,22 @@ void Station::readModem()
 	}
 }
 
-void Station::note(const QByteArray &line)
+void Station::log(const QString &source, const QString &line)
 {
-	if (!m_log.isOpen())
+	if (line.isEmpty())
 		return;
-	m_log.write("app: " + line + '\n');
-	m_log.flush();
+	const QString safe = redacted(line, m_secrets);
+	if (m_log.isOpen()) {
+		m_log.write((QTime::currentTime().toString("HH:mm:ss ") + source.toLower() + ": " + safe + '\n').toUtf8());
+		m_log.flush();
+	}
+	emit logged(source, safe);
+}
+
+void Station::keepSecret(const QString &password)
+{
+	if (!password.isEmpty() && !m_secrets.contains(password))
+		m_secrets << password;
 }
 
 void Station::checkUp()
@@ -486,7 +506,7 @@ void Station::checkUp()
 	if (m_up || !m_wanted || !m_radioUp || !m_externalUp)
 		return;
 	m_up = true;
-	note("the radio is connected");
+	note("The radio is connected");
 	emit modemUp();
 }
 
