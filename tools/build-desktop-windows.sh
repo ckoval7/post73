@@ -78,3 +78,18 @@ libgcc, libstdc++              GCC runtime, under the GPL version 3 with the GCC
 libwinpthread                  MIT licence (https://www.mingw-w64.org)
 T
 echo "Ready in $OUT"
+
+# The installer goes beside the folder. The uninstaller removes exactly the
+# files that were packed, so the list is made here.
+if command -v makensis >/dev/null; then
+	VERSION=$(sed -n 's/^project(better-ardop VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
+	SETUP="$(dirname "$OUT")/better-ardop-$VERSION-setup.exe"
+	(cd "$OUT"
+	 find . -type f | sed 's|^\./||; s|/|\\|g; s|.*|Delete "$INSTDIR\\&"|'
+	 find . -mindepth 1 -depth -type d | sed 's|^\./||; s|/|\\|g; s|.*|RMDir "$INSTDIR\\&"|'
+	) > "$WORK/uninstall.nsh"
+	(cd "$ROOT/desktop/windows"
+	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
+		-DUNINSTALL_LIST="$WORK/uninstall.nsh" installer.nsi)
+	echo "Installer: $SETUP"
+fi

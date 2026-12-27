@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Better ARDOP
+GenericName=Winlink radio mail
+Comment=Send and receive Winlink mail over HF radio
+Exec=better-ardop
+Icon=better-ardop
+Terminal=false
+Categories=Network;Email;HamRadio;
+Keywords=winlink;ardop;ham;radio;

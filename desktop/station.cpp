@@ -274,14 +274,19 @@ void Station::readModem()
 		m_log.write(raw);
 		m_log.flush();
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
-		if (line.startsWith("ptt: cannot reach flrig"))
+		if (line.startsWith("ptt: no answer from flrig"))
 			m_problem = tr("flrig is not answering at %1:%2")
 					    .arg(m_settings.flrigHost).arg(m_settings.flrigPort);
+		else if (line.startsWith("ptt: flrig is running but"))
+			m_problem = tr("flrig is running, but its radio is not connected");
 		else if (line.contains("cannot reach") || line.contains("not a TCI server"))
 			m_problem = tr("Thetis is not answering at %1:%2")
 					    .arg(m_settings.tciHost).arg(m_settings.tciPort);
 		else if (line.contains("never said it was"))
 			m_problem = tr("Thetis answered, but the radio is not ready");
+		else if (line.startsWith("ptt: open") && line.contains("Permission denied"))
+			m_problem = tr("This account may not use %1. Add it to the dialout group, then sign in again")
+					    .arg(m_settings.serialPort);
 		else if (line.startsWith("ptt: open"))
 			m_problem = tr("%1 could not be opened. Another program may be using it")
 					    .arg(m_settings.serialPort);

@@ -21,7 +21,24 @@ nothing has to be set up in either.
     ./desktop/build/better-ardop
 
 Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu).
-To make the Windows version from Linux, see `tools/build-desktop-windows.sh`.
+
+## Installers
+
+- Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux and,
+  with `nsis` installed, makes a setup program. It installs for the current user
+  without an administrator. It is not signed, so Windows warns about it.
+- Debian and Ubuntu: `tools/package-desktop-deb.sh` makes a package for the
+  release it is built on and later ones.
+
+Both take their version from `desktop/CMakeLists.txt`.
+
+## Radios
+
+`settingsdialog.*` offers Thetis over TCI, Icom, Kenwood and Yaesu over CAT, and
+anything else through flrig. `Settings::radioArgs()` turns the choice into the
+modem's options; `docs/thetis.md` and `docs/cat.md` explain those. The first run
+asks for the same settings one step at a time and then shows whether the radio
+answers.
 
 ## Files
 
@@ -52,6 +69,7 @@ force.
 | `patclient.*`, `websocket.*` | Everything that knows Pat's interface |
 | `mainwindow.*` | The window, and the course of a session |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
+| `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, and how each one's last call went |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `style.qss` | Colors and sizes |

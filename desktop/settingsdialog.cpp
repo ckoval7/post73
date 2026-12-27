@@ -140,6 +140,9 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(tr("Sound to the radio"), m_out);
 	form->addRow(tr("&Transmit audio"), m_drive);
 	m_hint = hint(QString());
+	m_hint->setMinimumHeight(56);
+	m_hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	m_address->setMinimumHeight(m_host->sizeHint().height());
 	form->addRow(m_hint);
 	const int otherRow = form->rowCount();
 	form->addRow(heading(tr("Other")));
@@ -288,8 +291,9 @@ void SettingsDialog::showRadio()
 				   "radio's own sound devices are usually called USB Audio CODEC."));
 		break;
 	case Settings::Radio::Flrig:
-		m_hint->setText(tr("Start flrig first and connect it to the radio. It sets the frequency and "
-				   "keys the radio. Put the radio in its data mode."));
+		m_hint->setText(tr("Start flrig first and connect it to the radio. In flrig's transceiver setup, "
+				   "choose a PTT method: without one the radio never transmits, and nothing "
+				   "here can tell."));
 		break;
 	default:
 		m_hint->setText(tr("Set the CAT speed to match the radio's menu, and put the radio in its data "

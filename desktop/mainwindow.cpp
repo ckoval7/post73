@@ -182,11 +182,11 @@ void MainWindow::buildMenus()
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
 	add(help, tr("&About Better ARDOP"), [this] {
 		QMessageBox::about(this, tr("About Better ARDOP"),
-			tr("<h3>Better ARDOP</h3><p>Winlink mail over HF radio.</p>"
+			tr("<h3>Better ARDOP %2</h3><p>Winlink mail over HF radio.</p>"
 			   "<p>The modem is based on <a href='https://github.com/rfb/ardopb'>ardopb</a>. "
 			   "Winlink messaging is by <a href='https://getpat.io'>Pat</a>, "
 			   "\u00a9 Martin Hebnes Pedersen LA5NTA. Both use the MIT License. "
-			   "The window uses Qt %1, under the LGPL.</p>").arg(QLatin1String(qVersion())));
+			   "The window uses Qt %1, under the LGPL.</p>").arg(QLatin1String(qVersion()), QStringLiteral(APP_VERSION)));
 	});
 
 	auto *bar = new QToolBar(tr("Toolbar"));
