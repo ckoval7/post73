@@ -3,14 +3,17 @@
 Winlink mail over ARDOP in one window: folders, messages and a reading pane, with
 the radio along the bottom. It runs on Windows and Linux.
 
-The app runs two programs out of sight, and needs both beside its own executable:
+Winlink mail is handled by [Pat](https://getpat.io), by Martin Hebnes Pedersen
+LA5NTA and contributors. The installers include it, and the app starts it and
+sets it up. There is nothing to install, configure or learn in Pat itself.
+
+The app needs two programs beside its own executable:
 
 - `ardopb`, the modem, from this repository
-- `pat`, the Winlink client, from <https://github.com/la5nta/pat>. Built and
-  tested with 1.1.0; it uses Pat's HTTP interface.
+- `pat`, from <https://github.com/la5nta/pat>. Built and tested with 1.1.0; the
+  app uses its HTTP interface.
 
-It picks free network ports each time and writes Pat's settings itself, so
-nothing has to be set up in either.
+It picks free network ports each time and writes Pat's settings itself.
 
 ## Build
 

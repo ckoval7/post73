@@ -232,7 +232,8 @@ void MainWindow::about()
 			  .arg(QStringLiteral(APP_VERSION)));
 	b.setInformativeText(
 		tr("<p><b>Pat</b>, which handles the Winlink mail, is by Martin Hebnes Pedersen LA5NTA and "
-		   "contributors. <a href='https://getpat.io'>getpat.io</a></p>"
+		   "contributors. It is included and needs no setup of its own. "
+		   "<a href='https://getpat.io'>getpat.io</a></p>"
 		   "<p><b>ARDOP</b> was created by Rick Muething KN6KB. The modem here is based on "
 		   "<a href='https://github.com/rfb/ardopb'>ardopb</a> by Ryan Barber, which comes from "
 		   "<a href='https://github.com/pflarue/ardop'>ardopcf</a> by Peter LaRue AI7YN and "
