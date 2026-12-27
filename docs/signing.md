@@ -17,6 +17,9 @@ environment directly.
 2. Tag that commit with the same version and push the tag:
    `git tag v0.2.0 && git push origin v0.2.0`
 
+To try the process without making a finished release, add a suffix, such as `v0.2.0-rc.1`.
+It is signed and scanned the same way, and published as a prerelease.
+
 The first release also builds Qt for Windows and keeps it as a prerelease called "Qt for the
 Windows build". Later releases use that copy, so don't delete it. It is built again only when
 `tools/build-qt-windows.sh` changes.
