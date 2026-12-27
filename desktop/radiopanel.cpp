@@ -1,6 +1,7 @@
 #include "radiopanel.h"
 
 #include <QDateTime>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QStyle>
@@ -81,9 +82,26 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	middle->addWidget(m_radio);
 	middle->addLayout(level);
 	middle->addWidget(m_levelText);
+	auto *reports = new QGridLayout;
+	reports->setContentsMargins(0, 0, 0, 0);
+	reports->setHorizontalSpacing(8);
+	reports->setVerticalSpacing(4);
+	reports->setColumnStretch(1, 1);
+	auto cell = [reports](int row, int column) {
+		auto *l = new QLabel;
+		l->setStyleSheet(column ? "font-size: 13px; font-weight: 600" : "font-size: 13px");
+		l->setFixedHeight(18);          /* Also while empty, so that nothing moves. */
+		reports->addWidget(l, row, column);
+		return l;
+	};
+	m_receivedName = cell(0, 0);
+	m_received = cell(0, 1);
+	m_reportedName = cell(1, 0);
+	m_reported = cell(1, 1);
+	middle->addLayout(reports);
 	middle->addStretch();
 	auto *middleBox = new QWidget;
-	middleBox->setFixedWidth(210);
+	middleBox->setFixedWidth(230);
 	middle->setContentsMargins(0, 0, 0, 0);
 	middleBox->setLayout(middle);
 
@@ -216,4 +234,29 @@ void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 	m_find->setEnabled(idle);
 }
 
-void RadioPanel::setNote(const QString &text) { m_note->setText(text); }
+void RadioPanel::setSignals(const QString &received, const QString &reported, bool talking)
+{
+	const QString unknown = QStringLiteral("\u2013");
+	const bool any = talking || !received.isEmpty();
+	m_receivedName->setText(!any ? QString() : talking ? tr("You hear them") : tr("Signal heard"));
+	m_received->setText(received.isEmpty() && any ? unknown : received);
+	m_reportedName->setText(talking ? tr("They hear you") : QString());
+	m_reported->setText(!talking ? QString() : reported.isEmpty() ? unknown : reported);
+	const QString here = !any ? QString()
+		: tr("How far the signal is above the noise, in a 3 kHz channel, and how cleanly the last "
+		     "data was read.\nOther programs measure this differently, so the dB figure does not "
+		     "compare with an FT8 report.");
+	const QString there = !talking ? QString()
+		: tr("How cleanly the other station read what you sent last, as it reports itself.\n"
+		     "It is known once you have sent some mail.");
+	for (QLabel *l : {m_receivedName, m_received})
+		l->setToolTip(here);
+	for (QLabel *l : {m_reportedName, m_reported})
+		l->setToolTip(there);
+}
+
+void RadioPanel::setNote(const QString &text, const QString &tip)
+{
+	m_note->setText(text);
+	m_note->setToolTip(tip);
+}

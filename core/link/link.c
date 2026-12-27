@@ -771,10 +771,14 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
  * ProcessRcvdARQFrame.
  */
 /* Initialise the gear-shift ladder and counters to begin sending as the ISS.
- * Shared by the connect-time start and the BREAK-driven turnover. */
+ * Shared by the connect-time start and the BREAK-driven turnover.
+ *
+ * The even/odd bit is not touched: it starts over with a session, not with a
+ * turn. RMS Trimode remembers the last type it ACKed across a turnover. A new
+ * frame of that type which it cannot read is ACKed as a repeat, and its bytes
+ * are lost. Seen on the air as a CMS refusing our answer to its proposal. */
 static void iss_begin_sending(ardop_link *l)
 {
-	l->last_data_acked = 1;   /* odd -> first data frame is even. */
 	l->avg_quality = 0;
 	l->modes = ardop_data_modes(l->session_bw, l->fsk_only,
 				    l->tuning_range, l->use_600_modes,
@@ -803,6 +807,7 @@ static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
 
 	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
 		l->pending = false;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
 		iss_begin_sending(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
@@ -1000,6 +1005,7 @@ static size_t step_irs_conack_rx(ardop_link *l, const ardop_event *ev,
 		l->session_bw = conack_bandwidth(ev->frame_type);
 		l->pending = false;
 		l->pending_deadline = 0;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
 		forget_received(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
@@ -1440,6 +1446,7 @@ void ardop_link_init(ardop_link *l)
 				    * human required to notice and disconnect
 				    * by hand, before this existed. Zero
 				    * disables it entirely (host IDLETIMEOUT). */
+	l->last_session_id = 0xFF;   /* none yet; no session uses 0xFF. */
 	l->last_data_to_host = -1;
 	l->last_acked_type = -1;
 	l->fec_frame_type = 0x40;  /* 4PSK.200.100.E, the FECMODE default. */

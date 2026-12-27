@@ -207,6 +207,33 @@ async def power_off():
     await a.stop()
 
 
+async def host_leaves():
+    """Without its host, a station must not go on answering calls."""
+    ra, rb = Radio("A"), Radio("B")
+    await serve(ra, rb, BASE + 50, BASE + 51)
+    a = await Modem().start("N0AAA", BASE + 50, BASE + 52)
+
+    async def again():
+        a.cw.close()
+        a.dw.close()
+        await asyncio.sleep(0.5)
+        a.lines = []
+        a.cr, a.cw = await asyncio.open_connection("127.0.0.1", BASE + 52)
+        a.dr, a.dw = await asyncio.open_connection("127.0.0.1", BASE + 53)
+        asyncio.create_task(a._cmd())
+        a.cmd("LISTEN")
+        await until(lambda: a.lines, 3)
+
+    a.cmd("DISCONNECT")
+    check(await until(lambda: "DISCONNECTED" in a.lines, 3),
+          "hanging up with no link is confirmed, so Pat does not wait")
+    a.cmd("LISTEN TRUE")
+    await asyncio.sleep(0.3)
+    await again()
+    check("LISTEN FALSE" in a.lines, f"listening ends when its host leaves {a.lines}")
+    await a.stop()
+
+
 async def rig_only():
     """Tuning and keying for another modem, which has the radio's audio."""
     ra, rb = Radio("A"), Radio("B")
@@ -255,7 +282,7 @@ async def rig_only():
 
 async def main():
     await asyncio.gather(session(), unanswered(), busy_channel(), silent_radio(), power_off(),
-                         rig_only())
+                         rig_only(), host_leaves())
     print(f"{check.failed} failed")
     return 1 if check.failed else 0
 

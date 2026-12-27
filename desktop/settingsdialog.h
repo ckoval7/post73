@@ -2,7 +2,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
@@ -10,6 +9,7 @@
 #include <QSpinBox>
 #include <QTabWidget>
 
+#include "formlayout.h"
 #include "settings.h"
 
 /**
@@ -51,7 +51,7 @@ private:
 	QList<QCheckBox *> m_bands;
 	QComboBox *m_anyBand;
 	QWidget *m_bandBox;
-	QFormLayout *m_form;
+	FormLayout *m_form;
 	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_modem, *m_mercury;
 	QWidget *m_address, *m_modemAddress;
 	QLabel *m_hint, *m_modemHint, *m_stateText, *m_freqText, *m_levelText, *m_checkHint;

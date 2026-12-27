@@ -1408,6 +1408,41 @@ static void test_turnover_forgets_acked_type(void **state)
 	assert_int_equal(s->frame_type, ardop_quality_to_nak_type(50));
 }
 
+/* The even/odd bit carries on over a turnover. RMS Trimode remembers the last type
+ * it ACKed, so a first frame of the same type could be ACKed and thrown away. */
+static void test_turnover_keeps_parity(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	iss_sending(&l, 5);
+	const uint8_t before = l.last_data_sent;
+	ardop_action acts[8];
+	ardop_link_input in = dataack(90);
+	(void)ardop_link_step(&l, &in, 500, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_IDLE);
+
+	/* Their turn, and then ours again. */
+	in = rx_frame(ARDOP_FT_BREAK);
+	(void)ardop_link_step(&l, &in, 1000, acts, 8);
+	const uint8_t bytes[] = {1, 2, 3};
+	in = data_frame(0x4C, bytes, sizeof(bytes), 90);
+	(void)ardop_link_step(&l, &in, 2000, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_IRS_DATA);
+	in = host_send(bytes, sizeof(bytes));
+	(void)ardop_link_step(&l, &in, 3000, acts, 8);
+	in = rx_frame(ARDOP_FT_IDLE);
+	(void)ardop_link_step(&l, &in, 4000, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_IRS_TO_ISS);
+
+	in = dataack(90);
+	size_t n = ardop_link_step(&l, &in, 5000, acts, 8);
+	const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_true(ardop_frame_is_data(s->frame_type));
+	assert_int_not_equal(s->frame_type & 1, before & 1);
+}
+
 /* A resend in a slower mode, after our ACK was misheard as a NAK, is not
  * delivered twice; the next new frame is. */
 static void test_irs_dedups_across_modes(void **state)
@@ -1764,6 +1799,7 @@ int main(void)
 		cmocka_unit_test(test_irs_reacks_repeated_conack),
 		cmocka_unit_test(test_irs_answers_repeated_conreq),
 		cmocka_unit_test(test_turnover_forgets_acked_type),
+		cmocka_unit_test(test_turnover_keeps_parity),
 		cmocka_unit_test(test_irs_dedups_across_modes),
 		cmocka_unit_test(test_fast_start),
 		cmocka_unit_test(test_host_disconnect),

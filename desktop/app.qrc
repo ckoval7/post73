@@ -14,6 +14,8 @@
   <file>icons/drafts.svg</file>
   <file>icons/archive.svg</file>
   <file>icons/attach.svg</file>
+  <file>icons/folder.svg</file>
+  <file>icons/form.svg</file>
   <file>style.qss</file>
 </qresource>
 </RCC>

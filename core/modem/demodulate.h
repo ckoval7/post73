@@ -56,6 +56,9 @@ typedef enum {
 	ARDOP_EV_LEADER_DETECTED,  /**< Acquisition started: offset_hz, sn. */
 	ARDOP_EV_FRAME_DECODED,    /**< Good frame: frame_type, data/data_len. */
 	ARDOP_EV_FRAME_BAD,        /**< Frame acquired but failed CRC/RS. */
+	ARDOP_EV_OVERHEARD,        /**< While idle: a frame of other stations'
+	                            *   session (frame_type, session_id). To be
+	                            *   shown at most, never answered. */
 } ardop_event_kind;
 
 /** @brief One receiver event, written into the caller's array by push. */
@@ -71,6 +74,7 @@ typedef struct {
 	const uint8_t *data;  /**< FRAME_DECODED payload; points into the demod,
 	                       *   valid until the next push. */
 	int data_len;         /**< FRAME_DECODED payload length. */
+	uint8_t session_id;   /**< OVERHEARD: the session it belongs to. */
 } ardop_event;
 
 /**
@@ -104,6 +108,8 @@ typedef struct {
 
 	/* --- acquisition FSM state --- */
 	ardop_rx_state state;
+	int overheard_type;       /**< Frame type of another session, or -1. */
+	uint8_t overheard_session;/**< Whose session that was. */
 	float offset_hz;          /**< Current tuning offset estimate, Hz. */
 	float nco_freq;           /**< Downmix oscillator frequency, Hz. */
 	float nco_phase_inc;      /**< Downmix oscillator phase step per sample. */

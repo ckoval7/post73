@@ -61,6 +61,9 @@ QHeaderView::up-arrow, QHeaderView::down-arrow { subcontrol-origin: border; subc
 QSplitter::handle { background: #d5dbe1; }
 QSplitter::handle:vertical { height: 1px; }
 
+#strip { background: #e8eff7; border-bottom: 1px solid #c9d7e6; }
+#strip[done="true"] { background: #e6f3eb; border-bottom: 1px solid #bcd9c8; }
+#strip QToolButton { padding: 5px 9px; }
 #radioPanel { background: #f4f6f8; border-top: 1px solid #c3ccd4; }
 #frequency { font-size: 28px; font-weight: 600; }
 QStatusBar { background: #e6eaee; border-top: 1px solid #d5dbe1; color: #3a434c; }
@@ -70,3 +73,15 @@ QStatusBar::item { border: 0; }
 
 /* No theme icons on dialog buttons: they differ on every desktop. */
 QDialogButtonBox, QMessageBox { dialogbuttonbox-buttons-have-icons: 0; }
+
+QTreeView { background: #ffffff; border: 1px solid #c3ccd4; outline: 0; color: #1d2329;
+  selection-background-color: #d9e6f4; selection-color: #1d2329; }
+QTreeView::item { min-height: 28px; }
+QTreeView::item:selected { background: #d9e6f4; color: #1d2329; }
+QDateTimeEdit { min-height: 32px; padding: 0 9px; background: #ffffff; color: #1d2329;
+  border: 1px solid #aab4be; border-radius: 4px; }
+QDateTimeEdit::drop-down { border: 0; width: 26px; }
+QDateTimeEdit::down-arrow { image: url(:/icons/down.svg); width: 14px; height: 14px; }
+QDateTimeEdit:focus { border: 1px solid #1b5a9e; }
+
+#warning { background: #fdf3dc; border: 1px solid #d9a441; border-radius: 4px; }

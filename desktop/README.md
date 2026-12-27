@@ -23,7 +23,8 @@ It picks free network ports each time and writes Pat's settings itself.
     cp "$(which pat)" desktop/build/
     ./desktop/build/better-ardop
 
-Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu).
+Needs Qt 6.4 or later (`qt6-base-dev` and `qt6-svg-dev` on Debian and Ubuntu). File >
+Print is left out if Qt was built without its PrintSupport module.
 
 ## Installers
 
@@ -97,6 +98,52 @@ It needs no radio or modem. `cms` in `settings.json` sets another server. The
 connection is not encrypted, as on the air; the account password is only used to
 answer a challenge.
 
+## Answering calls
+
+Radio > Answer calls from other stations has Pat listen (`listen` in its settings)
+on the frequency the radio is on, for calls to the station's own callsign. It makes
+the radio transmit without anyone pressing Connect, so it is never saved: it is off
+each time the app starts. The radio panel and the status bar say when it is on, who
+is connected, and afterwards how the call went.
+
+A caller gets the messages in the outbox that are addressed only to that caller.
+A message with "Deliver only when connected directly" ticked goes no other way.
+
+Pat reads its settings only when it starts again, so turning this on or off loses a
+form that is still open in the browser. If the modem is restarted during a call, the
+app has Pat start again too, because Pat does not notice.
+
+## Forms
+
+File > New form lists Winlink's standard forms (ICS-213, check-ins and so on).
+They are not included. The first time, the app has Pat download them, and from then
+on they work without the internet. As in Winlink Express, a form is filled in in
+the web browser. Pat makes the message from it and holds the form's data, and
+`formsdialog.*` waits for that and opens the message. So a form that is not yet in
+the outbox is lost when Pat restarts, and can't be a draft.
+
+Received forms have a Show the form button. Reply offers the form's own reply form,
+if it has one.
+
+## Weather, bulletins and position
+
+Tools > Request weather and bulletins writes a message to Saildocs (GRIB files) or
+to Winlink's `INQUIRY` address (the catalog). Only a few catalog names are built in.
+Asking for `LIST` gets the rest, and any name can be added. Tools > Send position
+report writes to `QTH`. The answers come as mail.
+
+## Folders
+
+Deleted and the person's own folders are directories beside Pat's four in its
+mailbox. Pat reads and moves messages in them but does not list them, so
+`mailfolders.*` does. Pat's own web page does not show them.
+
+## Not there yet
+
+Things Winlink Express does and this app does not: tactical addresses and several
+callsigns, message receipts, packet and PACTOR, radio-only mail, connecting on a
+schedule, and spelling.
+
 ## Files
 
 Settings, drafts, the address book, gateway history and logs are in
@@ -142,7 +189,13 @@ replace with their own build.
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
 | `propagation.*` | Whether a path is likely to work now |
+| `mailfolders.*` | Folders that Pat does not list |
+| `formsdialog.*` | Winlink forms |
+| `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
+| `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
+| `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
+| `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
 | `style.qss` | Colors and sizes |
 
 Levels, spectrum and channel state come from the modem's telemetry port, using

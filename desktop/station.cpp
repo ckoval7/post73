@@ -1,4 +1,5 @@
 #include "station.h"
+#include "redact.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -24,6 +25,7 @@ constexpr int kMercuryRetryMs = 5000;
 constexpr int kLookMs = 2000;
 constexpr int kTuneMs = 8000;
 constexpr int kSettleMs = 2500;
+constexpr int kModemSilentMs = 20000;
 constexpr int kModemStopMs = 6000;   /* It may be waiting for the radio to confirm unkeying. */
 
 /* Pat must not outlive the app: nobody would know it was there. The modem gets
@@ -103,8 +105,18 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connect(&m_modemRetry, &QTimer::timeout, this, &Station::startModem);
 
 	m_pat.setProcessChannelMode(QProcess::MergedChannels);
-	/* Pat keeps its own log file; this only stops the pipe from filling. */
-	connect(&m_pat, &QProcess::readyRead, this, [this] { m_pat.readAll(); });
+	connect(&m_pat, &QProcess::readyRead, this, [this] {
+		m_patLine += m_pat.readAll();
+		/* It passes on what the far end sends, whose lines end in CR. */
+		m_patLine.replace('\r', '\n');
+		for (qsizetype n; (n = m_patLine.indexOf('\n')) >= 0; m_patLine.remove(0, n + 1)) {
+			QString line = QString::fromUtf8(m_patLine.left(n)).trimmed();
+			static const QRegularExpression time("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d ");
+			line.remove(time);
+			if (!line.isEmpty())
+				emit logged(QStringLiteral("Pat"), redacted(line, m_secrets));   /* It keeps pat.log itself. */
+		}
+	});
 	connect(&m_pat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart)
 			emit patFailed(tr("The mail program (pat) is missing. Reinstall Better ARDOP."));
@@ -127,6 +139,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 		while (m_mercury.canReadLine()) {
 			const QByteArray line = m_mercury.readLine();
 			m_mercuryLog.write(line);
+			emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
 			if (line.contains("Audio failed to start"))
 				m_problem = tr("Mercury could not open the radio's sound device");
 		}
@@ -164,7 +177,11 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connect(&m_tuneTimer, &QTimer::timeout, this, &Station::tryTune);
 
 	m_rigTimer.setInterval(1000);
-	connect(&m_rigTimer, &QTimer::timeout, this, &Station::pollRig);
+	connect(&m_rigTimer, &QTimer::timeout, this, [this] {
+		if (!m_radioUp)
+			checkSilence();
+		pollRig();
+	});
 	connect(&m_rig, &QTcpSocket::readyRead, this, [this] {
 		m_rigBuf += m_rig.readAll();
 		int nl;
@@ -175,6 +192,8 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			m_rigBuf.remove(0, nl + 1);
 			if (!ok)
 				continue;
+			if (hz > 0)
+				rigIsUp();
 			if (hz == m_tuneTo)
 				m_tuneTo = 0;
 			emit frequency(hz);
@@ -269,8 +288,10 @@ bool Station::writePatConfig(const Settings &s)
 	o["http_addr"] = QStringLiteral("127.0.0.1:%1").arg(m_patPort);
 	o["auto_download_size_limit"] = s.headersFirst ? 0 : -1;
 	/* A Pat set up by hand may answer calls or connect on a timer. Nothing
-	 * may transmit from here unless the person pressed Connect. */
-	o["listen"] = QJsonArray();
+	 * may transmit from here unless the person pressed Connect, or turned
+	 * answering on since the app started. */
+	o["listen"] = !m_answering ? QJsonArray()
+		: QJsonArray {s.modem == Settings::Modem::Ardop ? "ardop" : "varahf"};
 	o["schedule"] = QJsonObject();
 	o["hamlib_rigs"] = QJsonObject {
 		{"radio", QJsonObject {{"address", QStringLiteral("127.0.0.1:%1").arg(m_basePort + 3)},
@@ -302,6 +323,7 @@ bool Station::writePatConfig(const Settings &s)
 			codes << "MERCURY";
 		o["service_codes"] = codes;
 	}
+	keepSecret(o["secure_login_password"].toString());
 	return Files::write(file, QJsonDocument(o));
 }
 
@@ -310,6 +332,7 @@ void Station::setPassword(const QString &password)
 	const QString file = Files::path("pat.json");
 	QJsonObject o = Files::read(file).object();
 	o["secure_login_password"] = password;
+	keepSecret(password);
 	Files::write(file, QJsonDocument(o));
 }
 
@@ -326,7 +349,11 @@ bool Station::hasPassword() const
 bool Station::pickPorts()
 {
 	for (int tries = 0; tries < 60; tries++) {
-		const int base = tries == 0 ? 8515 : QRandomGenerator::global()->bounded(20000, 32000);
+		/* Not ARDOP's usual 8515: other programs look for things there, and the
+		 * modem takes only one visitor at a time. Never ending in 9 either: Pat
+		 * finds the data port by adding one to the last digit alone. */
+		const int base = 10 * QRandomGenerator::global()->bounded(2000, 3200)
+			+ QRandomGenerator::global()->bounded(9);
 		QTcpServer s[8];
 		bool ok = true;
 		for (int i = 0; ok && i < 8; i++)
@@ -386,7 +413,34 @@ void Station::startModem()
 	args += m_settings.radioArgs();
 	if (ardop && m_settings.record)
 		args << "--log" << QDir::toNativeSeparators(Files::path("recordings"));
+	m_modemHeard = false;
+	m_modemSince.start();
 	m_modem.start(program("ardopb"), args);
+	m_rigTimer.start();
+}
+
+/* The modem says when it is ready. It is also asked for the frequency, and an
+ * answer counts as well, so that a lost line cannot leave the app waiting. */
+void Station::rigIsUp()
+{
+	if (m_radioUp || m_modem.state() != QProcess::Running)
+		return;
+	m_radioUp = true;
+	if (!m_modemHeard)
+		note("The modem answers, but nothing it printed has arrived");
+	checkUp();
+}
+
+void Station::checkSilence()
+{
+	if (m_modemHeard || m_modem.state() != QProcess::Running)
+		return;
+	(void)m_modem.waitForReadyRead(0);       /* Looks in the pipe itself. */
+	if (m_modemHeard || m_radioUp || m_modemSince.elapsed() < kModemSilentMs)
+		return;
+	note("The modem neither printed nor answered anything. Starting it again");
+	m_problem = tr("The modem did not start properly");
+	stopModem();                             /* finished() starts it again. */
 }
 
 void Station::readModem()
@@ -394,9 +448,9 @@ void Station::readModem()
 	while (m_modem.canReadLine() || (m_modem.state() == QProcess::NotRunning
 					 && m_modem.bytesAvailable())) {
 		const QByteArray raw = m_modem.readLine();
-		m_log.write(raw);
-		m_log.flush();
+		m_modemHeard = true;
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
+		log(QStringLiteral("Modem"), line);
 		if (line.startsWith("ptt: no answer from flrig"))
 			m_problem = tr("flrig is not answering at %1:%2")
 					    .arg(m_settings.flrigHost).arg(m_settings.flrigPort);
@@ -424,12 +478,27 @@ void Station::readModem()
 		else if (line.startsWith("fault:"))
 			m_problem = tr("The connection to the radio was lost");
 
-		if (!m_radioUp && (line.startsWith("host: listening") || line.startsWith("radio: ready"))) {
-			m_radioUp = true;
-			m_rigTimer.start();
-			checkUp();
-		}
+		if (line.startsWith("host: listening") || line.startsWith("radio: ready"))
+			rigIsUp();
 	}
+}
+
+void Station::log(const QString &source, const QString &line)
+{
+	if (line.isEmpty())
+		return;
+	const QString safe = redacted(line, m_secrets);
+	if (m_log.isOpen()) {
+		m_log.write((QTime::currentTime().toString("HH:mm:ss ") + source.toLower() + ": " + safe + '\n').toUtf8());
+		m_log.flush();
+	}
+	emit logged(source, safe);
+}
+
+void Station::keepSecret(const QString &password)
+{
+	if (!password.isEmpty() && !m_secrets.contains(password))
+		m_secrets << password;
 }
 
 void Station::checkUp()
@@ -437,6 +506,7 @@ void Station::checkUp()
 	if (m_up || !m_wanted || !m_radioUp || !m_externalUp)
 		return;
 	m_up = true;
+	note("The radio is connected");
 	emit modemUp();
 }
 

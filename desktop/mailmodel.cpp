@@ -12,11 +12,12 @@ QString sizeText(qint64 bytes)
 	return QLocale().toString(std::max(bytes / 1024.0, 0.1), 'f', 1) + " KB";
 }
 
-void MailModel::set(const QList<MailMessage> &m, bool outgoing)
+void MailModel::set(const QList<MailMessage> &m, bool outgoing, const QString &me)
 {
 	beginResetModel();
 	m_list = m;
 	m_outgoing = outgoing;
+	m_me = me;
 	endResetModel();
 }
 
@@ -37,7 +38,9 @@ void MailModel::markRead(int row, bool read)
 QVariant MailModel::data(const QModelIndex &i, int role) const
 {
 	const MailMessage &m = m_list[i.row()];
-	const QString who = m_outgoing ? m.to.join(", ") : m.from;
+	const QString who = m_outgoing ? m.to.join(", ")
+			    : m.from.compare(m_me, Qt::CaseInsensitive) == 0 ? tr("To %1").arg(m.to.join(", "))
+									    : m.from;
 	switch (role) {
 	case Qt::DisplayRole:
 	case Qt::ToolTipRole:
