@@ -23,6 +23,10 @@ You don't need to install .NET.
 - **Answer calls** from other stations automatically if you turn this on.
 - **See who's on the frequency**, check signal reports and follow the live log for Post73 and the modem.
 
+![The gateway map during a real session: AF8I doesn't answer, so Post73 calls KB2PCN-8 and connects](docs/gateway-map.gif)
+
+*The gateway map on the air on 20 meters. AF8I doesn't answer, so Post73 calls KB2PCN-8 and connects. We cut most of the waiting.*
+
 Post73 doesn't yet support tactical addresses, multiple callsigns, message receipts,
 packet, PACTOR, radio-only mail, scheduled connections or spell checking.
 
