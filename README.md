@@ -40,9 +40,15 @@ You need an amateur radio license to transmit, and a Winlink account to get your
 
 ## Get it
 
-Installers will be on the [releases page](../../releases): a setup program for Windows,
-which needs no administrator, and none yet for Linux, where you
-[build it yourself](desktop/README.md#build).
+Download Post73 from the [releases page](../../releases). So far these are all test releases.
+
+- **Windows:** run the `-setup.exe`. You don't need admin rights to install it just for
+  yourself.
+- **Ubuntu 24.04, Debian 12 or later, and 64-bit Raspberry Pi OS:** install the `.deb`,
+  `amd64` for a PC or `arm64` for a Raspberry Pi.
+- **Other Linux:** use the `.AppImage`. Mark it as executable, then open it.
+
+You can also [build it yourself](desktop/README.md#build).
 
 On the first start it asks for your callsign, grid square and radio, and then shows whether
 the radio answers. If you already use [Pat](https://getpat.io), its mailbox and settings
@@ -59,12 +65,13 @@ As of December 2026:
 | | |
 |---|---|
 | Thetis on Windows, with a real radio | Works: sound, tuning and keying |
-| Winlink gateways over the air, with ARDOP | Sessions with a few gateways, and a message sent. Receiving a message failed once; a likely fix is in but not yet confirmed on the air. |
+| Winlink gateways over the air, with ARDOP | Works: we've connected to a few gateways, and both sent and received mail through one of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
 | Kenwood CAT, on Windows | Works with Thetis's Kenwood CAT over com0com virtual ports. Not tried with a Kenwood radio. |
 | Icom, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
+| Linux downloads | They install and start on Debian, Ubuntu and Fedora. We haven't tried them on a real Raspberry Pi. |
 
 Reports are welcome as [issues](../../issues). Please attach `modem.log`, from the app's
 [data folder](desktop/README.md#files). It holds callsigns, so look through it first.
