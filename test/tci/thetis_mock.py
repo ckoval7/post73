@@ -2,8 +2,7 @@
 
 Follows the server in Thetis v2.10.3.13 (TCIServer.cs and cmaster.cs): the
 opening burst, the echo of each audio setting, receive audio in fixed packets,
-and transmit audio requested with TX_CHRONO frames so that about 100 ms stays
-queued. Like Thetis, it throws the queue away when told to unkey.
+and transmit audio requested with TX_CHRONO frames to keep a set amount queued. Like Thetis, it throws the queue away when told to unkey.
 
 Two radios are joined: what one transmits, the other receives. Standard library
 only.
@@ -40,11 +39,12 @@ class Radio:
         self.cut_queue = 0      # loud samples still queued at unkey
         self.cut_dsp = 0        # loud samples still in the filters at unkey
         self.gaps = 0           # queue ran dry between loud samples
-        self.commands = []
+        self.ticks = self.key_tick = self.last_loud = 0
 
     def reset_client(self):
         self.audio_on = self.mox = False
         self.samples, self.channels, self.rate = 2048, 2, 48000
+        self.buffering = 50
         self.queue, self.outstanding = [], 0
         self.rxbuf = []
         self.started = False
@@ -109,7 +109,6 @@ class Radio:
 
     # --- TCI ---------------------------------------------------------------
     def command(self, s):
-        self.commands.append(s)
         name, _, rest = s.rstrip(";").partition(":")
         a = rest.split(",")
         if name == "audio_samplerate":
@@ -118,6 +117,8 @@ class Radio:
             self.channels = int(a[0])
         elif name == "audio_stream_samples":
             self.samples = int(a[0])
+        elif name == "tx_stream_audio_buffering":
+            self.buffering = int(a[0])
         elif name == "audio_start":
             self.audio_on = True
         elif name == "audio_stop":
@@ -131,6 +132,7 @@ class Radio:
             assert a[2:] == ["tci"], s
             if on and not self.mox:
                 self.overs += 1
+                self.key_tick = self.ticks
                 self.started = self.dry = False
                 self.dsp = [0.0] * len(self.dsp)
             if self.mox and not on:
@@ -152,16 +154,21 @@ class Radio:
     def tick(self):
         """Advance 20 ms and return what is radiated."""
         out = [0.0] * TICK
+        self.ticks += 1
         if self.mox:
             if self.answer_chrono:
-                while (len(self.queue) + self.outstanding * self.samples
-                       < RATE // 10):
+                want = (self.buffering + 50) * RATE // 1000
+                while len(self.queue) + self.outstanding * self.samples < want:
                     self.outstanding += 1
                     self.stream(TX_CHRONO, self.samples * self.channels)
             got, self.queue = self.queue[:TICK], self.queue[TICK:]
             if any(abs(x) > 0.01 for x in got):
                 if self.started and self.dry:
                     self.gaps += 1
+                    print(f"      gap: over {self.overs}, "
+                          f"{(self.ticks - self.last_loud) * 20 - 20} ms, "
+                          f"{(self.ticks - self.key_tick) * 20} ms after keying")
+                self.last_loud = self.ticks
                 self.started, self.dry = True, len(got) < TICK
             elif len(got) < TICK:
                 self.dry = True
@@ -188,7 +195,9 @@ async def ether(a, b):
     loop = asyncio.get_running_loop()
     t = loop.time()
     while True:
-        t += TICK / RATE
+        # When this process is held up, let time slip. Catching up in a burst
+        # would drain the queues faster than any radio does.
+        t = max(t + TICK / RATE, loop.time())
         await asyncio.sleep(max(0, t - loop.time()))
         x, y = a.tick(), b.tick()
         a.hear(y)

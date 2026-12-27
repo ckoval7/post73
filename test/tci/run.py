@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from thetis_mock import Radio, serve
 
 ARDOPB = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./ardopb")
-BASE = 27310    # below the ephemeral range, so no client socket takes one
+BASE = int(os.environ.get("BASE", 27310))   # below the ephemeral range, so no client socket takes one
 
 
 def check(ok, what):

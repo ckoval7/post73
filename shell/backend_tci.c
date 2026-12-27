@@ -41,6 +41,11 @@
 /* Samples per driver-loop iteration. */
 #define BLOCK 480u
 
+/* How much transmit audio the server keeps queued, 50 to 500. It is what rides
+ * out a pause in this process. It does not delay unkeying: the queue is only
+ * filled ahead of time, and playout_end tracks when it empties. */
+#define TX_BUFFER_MS 250u
+
 #define OPEN_TIMEOUT_MS 5000u
 #define RX_LOST_MS 3000u
 #define TX_STALL_MS 5000u
@@ -48,6 +53,9 @@
 
 #define RX_RING (RATE * 10u)
 #define TX_RING 2048u
+/* Transmit samples to have in hand before answering the first request, so that
+ * the start of an over is not sent one packet at a time. 85 ms. */
+#define TX_PRIME 1024u
 #define MAX_PENDING 64u
 
 /* Some servers can be set to stream raw IQ to every client. Those frames are
@@ -60,6 +68,7 @@ struct ardop_tci_backend {
 	ardop_fault fault;
 	bool ready;            /**< The server finished its opening burst. */
 	bool keyed;
+	bool primed;           /**< TX_PRIME reached in this over. */
 	bool flushing;         /**< Unkeying: pad requests out with silence. */
 	bool rx_started;
 	unsigned tail_ms;
@@ -151,6 +160,10 @@ static bool send_text(ardop_tci_backend *b, const char *fmt, ...)
 static void serve_pending(ardop_tci_backend *b)
 {
 	size_t done = 0;
+	if (ardop_ring_avail(&b->tx) >= TX_PRIME || b->flushing)
+		b->primed = true;
+	if (!b->primed)
+		return;
 	while (b->fault == ARDOP_FAULT_NONE && done < b->npending) {
 		ardop_tci_header h = b->pending[done];
 		size_t want = h.length / h.channels;
@@ -417,6 +430,7 @@ static void tci_set_ptt(void *ctx, bool key)
 	if (key) {
 		ardop_ring_reset(&b->tx);
 		b->playout_end = 0.0;
+		b->primed = false;
 		b->keyed = send_text(b, "trx:0,true,tci;");
 		return;
 	}
@@ -541,7 +555,7 @@ ardop_tci_backend *ardop_backend_tci_open(const ardop_tci_config *cfg,
 	(void)send_text(b, "audio_stream_sample_type:float32;");
 	(void)send_text(b, "audio_stream_channels:1;");
 	(void)send_text(b, "audio_stream_samples:%u;", PACKET);
-	(void)send_text(b, "tx_stream_audio_buffering:50;");
+	(void)send_text(b, "tx_stream_audio_buffering:%u;", TX_BUFFER_MS);
 	(void)send_text(b, "audio_start:0;");
 	/* Asked for outright, because sending it on connect is an option in
 	 * Thetis that may be off. */

@@ -26,6 +26,7 @@ typedef int net_socklen;
 #  include <fcntl.h>
 #  include <netdb.h>
 #  include <netinet/in.h>
+#  include <netinet/tcp.h>
 #  include <sys/select.h>
 #  include <sys/socket.h>
 #  include <unistd.h>
@@ -250,7 +251,15 @@ ardop_socket ardop_net_connect(const char *host, uint16_t port)
 		fprintf(stderr, "net: connect %s:%u: %s\n", host,
 			(unsigned)port, ardop_net_last_error());
 		net_cleanup();
+		return fd;
 	}
+
+	/* Without this a small write waits for the previous one to be
+	 * acknowledged, which the far end may put off for 40 ms (Linux) or
+	 * 200 ms (Windows): far too long for keying or for audio packets. */
+	int one = 1;
+	(void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const void *)&one,
+			 (net_socklen)sizeof(one));
 	return fd;
 }
 
