@@ -15,6 +15,7 @@
 #include "shell/loop.h"
 #include "shell/platform.h"
 #include "shell/capture.h"
+#include "shell/rig_only.h"
 #include "shell/rigctl_tcp.h"
 #include "shell/runtime.h"
 #include "shell/wavwriter.h"
@@ -179,7 +180,7 @@ static void usage(const char *me)
 		"       [--null [SECONDS] | --audio [CAPTURE PLAYBACK]]\n"
 		"       [--audio-backend NAME] [--ptt SPEC] [--list-devices]\n"
 		"       [--tci [HOST:PORT]] [--tci-tail MS] [--rigctl PORT]\n"
-		"       [--drive PERCENT]\n"
+		"       [--drive PERCENT] [--rig-only]\n"
 		"\n"
 		"  --audio          the sound card. With no arguments, the\n"
 		"                   system defaults; a device may be given by\n"
@@ -201,6 +202,9 @@ static void usage(const char *me)
 		"  --rigctl PORT    with --tci, CAT or flrig: let Pat tune\n"
 		"                   the radio through the modem, as if it were\n"
 		"                   rigctld.\n"
+		"  --rig-only       no modem and no audio: only tune and key the\n"
+		"                   radio, through --rigctl, for another modem\n"
+		"                   such as Mercury. With --tci or --ptt.\n"
 		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
 		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
@@ -267,6 +271,46 @@ static bool named_device_ok(const char *want, ardop_audio_match how)
 	return false;
 }
 
+static int run_rig_only(enum backend_kind kind, ardop_tci_config *tci_cfg,
+			const char *ptt_spec, uint16_t rigctl_port)
+{
+	ardop_ptt *ptt = NULL;
+	ardop_tci_backend *tb = NULL;
+	if (rigctl_port == 0 || kind == BACKEND_MA
+	    || (kind != BACKEND_TCI && !ptt_spec)) {
+		fprintf(stderr, "--rig-only needs --rigctl, and --tci or --ptt "
+			"without --audio\n");
+		return 2;
+	}
+	if (kind == BACKEND_TCI) {
+		ardop_platform_ops unused;
+		tci_cfg->no_audio = true;
+		tb = ardop_backend_tci_open(tci_cfg, &unused);
+		if (!tb)
+			return 1;
+	} else {
+		ardop_ptt_config pc;
+		if (!ardop_ptt_parse(ptt_spec, &pc))
+			return 2;
+		ptt = ardop_ptt_open(&pc);
+		if (!ptt) {
+			fprintf(stderr, "ptt: failed to open\n");
+			return 1;
+		}
+		if (!ardop_ptt_has_freq(ptt)) {
+			fprintf(stderr, "--rigctl needs --tci, or --ptt with "
+				"civ:, kenwood:, yaesu: or flrig\n");
+			ardop_ptt_close(ptt);
+			return 2;
+		}
+	}
+	int status = ardop_rig_only_run(rigctl_port, ptt, tb);
+	ardop_backend_tci_close(tb);
+	ardop_ptt_close(ptt);
+	fprintf(stderr, "stopped.\n");
+	return status;
+}
+
 int main(int argc, char **argv)
 {
 	for (int i = 1; i < argc; i++) {
@@ -305,6 +349,7 @@ int main(int argc, char **argv)
 	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
 	bool want_tlm = false;
 	bool parent = false;
+	bool rig_only = false;
 	bool ma_null_device = false;
 	const char *audio_backend = NULL;
 
@@ -380,6 +425,8 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			rigctl_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+		} else if (!strcmp(argv[i], "--rig-only")) {
+			rig_only = true;
 		} else if (!strcmp(argv[i], "--parent")) {
 			parent = true;
 		} else if (!strcmp(argv[i], "--telemetry")) {
@@ -457,6 +504,9 @@ int main(int argc, char **argv)
 		fprintf(stderr, "--parent: cannot watch standard input\n");
 		return 1;
 	}
+
+	if (rig_only)
+		return run_rig_only(kind, &tci_cfg, ptt_spec, rigctl_port);
 
 	static ardop_runtime rt;
 	if (!ardop_runtime_init(&rt, kRSLens, NUM_RSLENS)) {

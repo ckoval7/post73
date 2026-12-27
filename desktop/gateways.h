@@ -8,6 +8,7 @@
 
 struct Gateway {
 	QString call;
+	QString modem = QStringLiteral("ardop");   /**< Settings::modemKey() to call it with. */
 	double dialKhz = 0;
 	int bandwidth = 500;
 	double km = -1;            /**< -1 if unknown. */
@@ -15,7 +16,12 @@ struct Gateway {
 	quint32 hours = kAlways;   /**< One bit for each UTC hour it is on the air. */
 	static constexpr quint32 kAlways = 0xffffff;
 
-	QString key() const { return QStringLiteral("%1@%2").arg(call).arg(dialKhz, 0, 'f', 3); }
+	bool ardop() const { return modem == QLatin1String("ardop"); }
+	QString key() const
+	{
+		return QStringLiteral("%1@%2").arg(call).arg(dialKhz, 0, 'f', 3)
+		       + (ardop() ? QString() : '/' + modem);
+	}
 	/** The form Pat dials. @p calls is how often to call, 0 for the usual. */
 	QString url(int calls = 0) const;
 	QString frequency() const; /**< As a radio shows it: 7.103.500 */
@@ -26,8 +32,8 @@ struct Gateway {
 	QString hoursText() const; /**< In local time: "All day", "18:00 to 08:00". */
 	QJsonObject toJson() const;
 	static Gateway fromJson(const QJsonObject &o);
-	/** Pat's answer to a request for its list, with the hours it leaves out. */
-	static QList<Gateway> listFromPat(const QByteArray &json);
+	/** Pat's answer to a request for its list for @p modem, with the hours it leaves out. */
+	static QList<Gateway> listFromPat(const QByteArray &json, const QString &modem);
 };
 
 class GatewayLog;
@@ -57,7 +63,6 @@ QString whenText(const QDateTime &t, bool withTime = true);
 class GatewayLog {
 public:
 	GatewayLog();
-	QList<Gateway> recent() const { return m_recent; }
 	void use(const Gateway &g);
 	void record(const Gateway &g, bool answered);
 	/** Above 1 if it has answered before, below 1 if it lately did not. */
@@ -68,8 +73,8 @@ public:
 	/** A favorite is a station, on whichever frequency. */
 	bool isFavorite(const Gateway &g) const;
 	void setFavorite(const Gateway &g, bool on);
-	/** Recent ones, then favorites not among them. */
-	QList<Gateway> choices() const;
+	/** Recent ones for @p modem, then favorites not among them. */
+	QList<Gateway> choices(const QString &modem) const;
 	void connectedNow();                       /**< Not by way of a gateway. */
 	QDateTime lastConnected() const { return m_lastConnected; }
 

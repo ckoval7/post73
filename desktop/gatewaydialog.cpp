@@ -144,7 +144,7 @@ private:
 
 GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 			     bool canConnect, const QString &band, QWidget *parent)
-	: QDialog(parent), m_pat(pat), m_log(log), m_canConnect(canConnect), m_here(band)
+	: QDialog(parent), m_pat(pat), m_modem(s.modemKey()), m_log(log), m_canConnect(canConnect), m_here(band)
 {
 	setWindowTitle(tr("Find a gateway"));
 	resize(1060, 560);
@@ -308,7 +308,7 @@ void GatewayDialog::load(bool download)
 	m_update->setEnabled(false);
 	m_note->setText(tr("Getting the list of gateways\u2026"));
 	const QPointer<GatewayDialog> self(this);
-	m_pat->gateways(download, [self](bool ok, const QByteArray &b) {
+	m_pat->gateways(m_modem, download, [self](bool ok, const QByteArray &b) {
 		if (!self)
 			return;
 		self->m_update->setEnabled(true);
@@ -317,7 +317,7 @@ void GatewayDialog::load(bool download)
 						 "connection, then choose Update list."));
 			return;
 		}
-		self->m_model->set(Gateway::listFromPat(b));
+		self->m_model->set(Gateway::listFromPat(b, self->m_modem));
 		/* Start with the band the radio is on, if it has any. */
 		const int here = self->m_here.isEmpty() ? -1 : self->m_band->findData(self->m_here);
 		self->m_here.clear();
@@ -331,8 +331,9 @@ void GatewayDialog::load(bool download)
 	});
 }
 
-EnterGatewayDialog::EnterGatewayDialog(quint64 dialHz, QWidget *parent) : QDialog(parent)
+EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent) : QDialog(parent)
 {
+	m_g.modem = modem;
 	setWindowTitle(tr("Enter a station"));
 	setMinimumWidth(420);
 	auto *call = new QLineEdit;
@@ -341,7 +342,7 @@ EnterGatewayDialog::EnterGatewayDialog(quint64 dialHz, QWidget *parent) : QDialo
 	if (dialHz)
 		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
 	auto *bw = new QComboBox;
-	for (int w : {200, 500, 1000, 2000})
+	for (int w : m_g.ardop() ? QList<int> {200, 500, 1000, 2000} : QList<int> {500, 2300, 2750})
 		bw->addItem(tr("%1 Hz").arg(w), w);
 	bw->setCurrentIndex(1);
 	auto *form = new QFormLayout;

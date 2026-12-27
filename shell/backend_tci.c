@@ -71,6 +71,7 @@ struct ardop_tci_backend {
 	bool primed;           /**< TX_PRIME reached in this over. */
 	bool flushing;         /**< Unkeying: pad requests out with silence. */
 	bool rx_started;
+	bool no_audio;
 	unsigned tail_ms;
 	uint64_t last_rx_ms;
 	uint64_t opened_ms;
@@ -246,7 +247,7 @@ static void on_binary(ardop_tci_backend *b, const uint8_t *p, size_t len)
 						len - ARDOP_TCI_HEADER_LEN,
 						pcm, TX_VALUES_MAX);
 		(void)ardop_ring_write(&b->rx, pcm, n);
-	} else if (h.type == ARDOP_TCI_TX_CHRONO && b->keyed) {
+	} else if (h.type == ARDOP_TCI_TX_CHRONO && b->keyed && !b->no_audio) {
 		if (h.sample_rate != RATE || h.length == 0
 		    || h.length > TX_VALUES_MAX || h.length % h.channels
 		    || h.length / h.channels > TX_RING) {
@@ -346,7 +347,7 @@ static void pump(ardop_tci_backend *b, int timeout_ms)
 		if (fill(b) == 0)
 			break;
 	}
-	if (b->keyed)
+	if (b->keyed && !b->no_audio)
 		serve_pending(b);
 }
 
@@ -527,6 +528,7 @@ ardop_tci_backend *ardop_backend_tci_open(const ardop_tci_config *cfg,
 	if (!b)
 		return NULL;
 	b->tail_ms = cfg->tail_ms;
+	b->no_audio = cfg->no_audio;
 	b->mask = (uint32_t)ardop_wall_ms();
 	(void)ardop_ring_init(&b->rx, b->rx_store, RX_RING);
 	(void)ardop_ring_init(&b->tx, b->tx_store, TX_RING);
@@ -551,12 +553,15 @@ ardop_tci_backend *ardop_backend_tci_open(const ardop_tci_config *cfg,
 		pump(b, 100);
 	}
 
-	(void)send_text(b, "audio_samplerate:%u;", (unsigned)RATE);
-	(void)send_text(b, "audio_stream_sample_type:float32;");
-	(void)send_text(b, "audio_stream_channels:1;");
-	(void)send_text(b, "audio_stream_samples:%u;", PACKET);
-	(void)send_text(b, "tx_stream_audio_buffering:%u;", TX_BUFFER_MS);
-	(void)send_text(b, "audio_start:0;");
+	if (!b->no_audio) {
+		(void)send_text(b, "audio_samplerate:%u;", (unsigned)RATE);
+		(void)send_text(b, "audio_stream_sample_type:float32;");
+		(void)send_text(b, "audio_stream_channels:1;");
+		(void)send_text(b, "audio_stream_samples:%u;", PACKET);
+		(void)send_text(b, "tx_stream_audio_buffering:%u;",
+				TX_BUFFER_MS);
+		(void)send_text(b, "audio_start:0;");
+	}
 	/* Asked for outright, because sending it on connect is an option in
 	 * Thetis that may be off. */
 	(void)send_text(b, "vfo:0,0;");
@@ -583,11 +588,14 @@ void ardop_backend_tci_close(ardop_tci_backend *b)
 {
 	if (!b)
 		return;
-	if (b->keyed)
+	if (b->no_audio)
+		ardop_backend_tci_key(b, false);
+	else if (b->keyed)
 		tci_set_ptt(b, false);
 	if (b->fault == ARDOP_FAULT_NONE) {
 		uint8_t bye[ARDOP_WS_HEADER_MAX];
-		(void)send_text(b, "audio_stop:0;");
+		if (!b->no_audio)
+			(void)send_text(b, "audio_stop:0;");
 		(void)send_frame(b, ARDOP_WS_CLOSE, bye, 0);
 	}
 	ardop_net_close(&b->sock);
@@ -616,6 +624,21 @@ bool ardop_backend_tci_set_freq(ardop_tci_backend *b, uint64_t hz)
 		return false;
 	b->freq = hz;
 	return true;
+}
+
+void ardop_backend_tci_poll(ardop_tci_backend *b, int wait_ms)
+{
+	pump(b, wait_ms);
+}
+
+void ardop_backend_tci_key(ardop_tci_backend *b, bool key)
+{
+	if (key == b->keyed)
+		return;
+	/* Without the third argument the radio transmits its usual audio
+	 * source, not audio sent over TCI. */
+	bool sent = send_text(b, "trx:0,%s;", key ? "true" : "false");
+	b->keyed = key && sent;
 }
 
 bool ardop_backend_tci_keyed(const ardop_tci_backend *b)

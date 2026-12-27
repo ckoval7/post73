@@ -12,6 +12,7 @@ namespace {
 QString g_dir;
 bool g_isolated = false;
 const QStringList kRadioKeys {"thetis", "icom", "kenwood", "yaesu", "flrig"};   /* As Settings::Radio. */
+const QStringList kModemKeys {"ardop", "mercury", "vara"};   /* As Settings::Modem. */
 }
 
 void Files::setDataDir(const QString &dir)
@@ -53,6 +54,10 @@ Settings Settings::load()
 	s.locator = o["locator"].toString();
 	const int radio = int(kRadioKeys.indexOf(o["radio"].toString()));
 	s.radio = radio < 0 ? Radio::Thetis : Radio(radio);
+	s.modem = Modem(qMax(0, int(kModemKeys.indexOf(o["modem"].toString()))));
+	s.runMercury = o["run_mercury"].toBool(s.runMercury);
+	s.modemHost = o["modem_host"].toString(s.modemHost);
+	s.modemPort = o["modem_port"].toInt(s.modemPort);
 	s.audioIn = o["audio_in"].toString();
 	s.audioOut = o["audio_out"].toString();
 	s.audioInName = o["audio_in_name"].toString();
@@ -83,6 +88,10 @@ void Settings::save() const
 		{"callsign", callsign},
 		{"locator", locator},
 		{"radio", kRadioKeys[int(radio)]},
+		{"modem", modemKey()},
+		{"run_mercury", runMercury},
+		{"modem_host", modemHost},
+		{"modem_port", modemPort},
 		{"audio_in", audioIn},
 		{"audio_out", audioOut},
 		{"audio_in_name", audioInName},
@@ -119,6 +128,18 @@ bool Settings::validLocator(const QString &s)
 	return re.match(s).hasMatch();
 }
 
+QString Settings::modemKey() const { return kModemKeys[int(modem)]; }
+
+QString Settings::modemName() const
+{
+	switch (modem) {
+	case Modem::Ardop: return QStringLiteral("ARDOP");
+	case Modem::Mercury: return QStringLiteral("Mercury");
+	case Modem::Vara: return QStringLiteral("VARA HF");
+	}
+	return {};
+}
+
 QString Settings::radioName() const
 {
 	switch (radio) {
@@ -141,6 +162,8 @@ QStringList Settings::radioArgs() const
 			: QStringLiteral("%1:%2:%3")
 				  .arg(radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)], serialPort)
 				  .arg(baud);
+	if (modem != Modem::Ardop)
+		return {"--ptt", ptt};
 	return {"--audio", audioIn, audioOut, "--ptt", ptt};
 }
 

@@ -34,6 +34,10 @@ If the other station keeps asking for repeats although it hears you well, the
 end of each transmission may be cut off: try `--tci-tail 150`. If you miss the
 start of its replies, try a smaller value.
 
+To tune and key Thetis for a different modem, use `ardopb MYCALL --rig-only --tci
+--rigctl 4532`. That modem's sound goes through VAC, not TCI. See
+[cat.md](cat.md#tuning-and-keying-for-another-modem).
+
 ## In Pat
 
 Run `pat configure` and change these entries, leaving the others alone:

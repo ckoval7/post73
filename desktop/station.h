@@ -1,4 +1,5 @@
 #pragma once
+#include <QDeadlineTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -6,11 +7,12 @@
 #include <QProcess>
 #include <QTcpSocket>
 #include <QTimer>
+#include <functional>
 
 #include "settings.h"
 
 /**
- * Runs the two programs the app is built on, the modem (ardopb) and the Winlink
+ * Runs the programs the app is built on, the modem (ardopb) and the Winlink
  * client (Pat), so that the person never has to see or configure either.
  *
  * Each run picks free ports, so an ardopb, rigctld or Pat that is already
@@ -19,10 +21,15 @@
  * The modem is started with --parent, which makes it unkey the radio and exit
  * when this program goes away for any reason, including a crash. It is never
  * killed while that has a chance to work.
+ *
+ * With Mercury or VARA in place of ARDOP, ardopb only tunes and keys the radio.
+ * Mercury is started here too unless the person runs it themselves.
  */
 class Station : public QObject {
 	Q_OBJECT
 public:
+	static constexpr int kIdMs = 12000;    /* Mercury's ID starts at about 5 s and takes 4. */
+
 	explicit Station(QObject *parent = nullptr);
 	~Station() override;
 
@@ -31,11 +38,13 @@ public:
 
 	/** The full path of a program that ships with the app. */
 	static QString program(const QString &name);
+	/** An installed Mercury, or empty. */
+	static QString mercury();
 
 	void start(const Settings &s);       /**< Also restarts with new settings. */
 	void stop();                         /**< Blocks until both have stopped. */
 
-	/** Tunes the radio, trying again for a few seconds if it is busy. */
+	/** Tunes the radio, trying again for a few seconds if it is busy. Waits for a closing ID. */
 	void tune(quint64 hz);
 
 	/** Writes Pat's settings; the caller then asks Pat to reload. */
@@ -43,8 +52,23 @@ public:
 	void setPassword(const QString &password);
 	bool hasPassword() const;
 
+	/** The radio answers, though Mercury or VARA may be missing. */
+	bool radioUp() const { return m_radioUp && m_settings.modem != Settings::Modem::Ardop; }
 	quint16 patPort() const { return m_patPort; }
-	quint16 telemetryPort() const { return m_basePort ? quint16(m_basePort + 2) : 0; }
+	quint16 telemetryPort() const
+	{
+		return m_basePort && m_settings.modem == Settings::Modem::Ardop ? quint16(m_basePort + 2) : 0;
+	}
+	/**
+	 * Tunes the radio for Mercury or VARA, once it is safe to. Pat could, but
+	 * it tunes back as soon as a session ends, and these modems send the
+	 * callsign some seconds after that: it would go out on the wrong frequency.
+	 */
+	void tune(quint64 hz, std::function<void(bool)> done);
+	/** A session with somebody is over, so an ID may still follow. */
+	void sessionEnded() { if (m_settings.modem != Settings::Modem::Ardop) m_idUntil.setRemainingTime(kIdMs); }
+	/** Look again whether Mercury or VARA is there, after a call that could not start. */
+	void recheckModem();
 	QString mailboxDir() const { return m_mailbox; }
 	QString problem() const { return m_problem; }
 
@@ -56,22 +80,33 @@ signals:
 	void patFailed(const QString &why);
 
 private:
+	void tryTune();
 	void startModem();
 	void startPat();
 	void stopModem();
 	void readModem();
 	void pollRig();
+	void startMercury();
+	void lookForModem();
+	void checkUp();
+	quint16 modemPort() const { return m_settings.startsMercury() ? quint16(m_basePort + 5) : quint16(m_settings.modemPort); }
 	bool pickPorts();
 
 	Settings m_settings;
-	QProcess m_modem, m_pat;
-	QTimer m_modemRetry, m_patRetry, m_rigTimer;
+	QProcess m_modem, m_pat, m_mercury;
+	QTimer m_modemRetry, m_patRetry, m_rigTimer, m_mercuryRetry, m_lookTimer;
+	QTcpSocket m_look;
 	QTcpSocket m_rig;
 	QByteArray m_rigBuf;
-	QFile m_log;
+	QDeadlineTimer m_idUntil {0}, m_tuneUntil {0};
+	std::function<void(bool)> m_tuned;
+	quint64 m_tuneHz = 0;
+	QTimer m_tuneTimer;
+	QFile m_log, m_mercuryLog;
 	QString m_mailbox, m_problem;
 	quint16 m_basePort = 0, m_patPort = 0;
 	bool m_wanted = false, m_up = false;
+	bool m_radioUp = false, m_externalUp = false;   /* m_up is both. */
 	int m_patFailures = 0;
 	quint64 m_tuneTo = 0;
 	int m_tuneTries = 0;

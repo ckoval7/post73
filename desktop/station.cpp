@@ -4,9 +4,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QNetworkProxy>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTcpServer>
+#include <utility>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -17,6 +20,10 @@
 
 namespace {
 constexpr int kModemRetryMs = 4000;
+constexpr int kMercuryRetryMs = 5000;
+constexpr int kLookMs = 2000;
+constexpr int kTuneMs = 8000;
+constexpr int kSettleMs = 2500;
 constexpr int kModemStopMs = 6000;   /* It may be waiting for the radio to confirm unkeying. */
 
 /* Pat must not outlive the app: nobody would know it was there. The modem gets
@@ -64,7 +71,8 @@ QString patDefaultMailbox()
 }
 }
 
-Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.log"))
+Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.log")),
+	m_mercuryLog(Files::path("mercury.log"))
 {
 	m_mailbox = Files::isolated() ? Files::path("mailbox") : patDefaultMailbox();
 
@@ -79,7 +87,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	});
 	connect(&m_modem, &QProcess::finished, this, [this] {
 		readModem();
-		m_up = false;
+		m_up = m_radioUp = false;
 		m_rig.abort();
 		m_rigTimer.stop();
 		emit frequency(0);
@@ -113,6 +121,48 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	m_patRetry.setInterval(3000);
 	connect(&m_patRetry, &QTimer::timeout, this, &Station::startPat);
 
+	tieToThisProcess(&m_mercury);
+	m_mercury.setProcessChannelMode(QProcess::MergedChannels);
+	connect(&m_mercury, &QProcess::readyRead, this, [this] {
+		while (m_mercury.canReadLine()) {
+			const QByteArray line = m_mercury.readLine();
+			m_mercuryLog.write(line);
+			if (line.contains("Audio failed to start"))
+				m_problem = tr("Mercury could not open the radio's sound device");
+		}
+		m_mercuryLog.flush();
+	});
+	connect(&m_mercury, &QProcess::finished, this, [this] {
+		if (!m_wanted)
+			return;
+		m_up = m_externalUp = false;
+		emit modemDown(m_problem.isEmpty() ? tr("Mercury stopped") : m_problem);
+		m_mercuryRetry.start();
+	});
+	m_mercuryRetry.setSingleShot(true);
+	m_mercuryRetry.setInterval(kMercuryRetryMs);
+	connect(&m_mercuryRetry, &QTimer::timeout, this, &Station::startMercury);
+
+	/* Mercury and VARA take one client, which is Pat. So this only connects
+	 * until it has found one of them, and then leaves its port alone. */
+	m_look.setProxy(QNetworkProxy::NoProxy);
+	m_lookTimer.setInterval(kLookMs);
+	connect(&m_lookTimer, &QTimer::timeout, this, &Station::lookForModem);
+	connect(&m_look, &QTcpSocket::connected, this, [this] {
+		m_look.abort();
+		m_lookTimer.stop();
+		m_externalUp = true;
+		checkUp();
+	});
+	connect(&m_look, &QTcpSocket::errorOccurred, this, [this] {
+		if (m_wanted && m_radioUp && !m_settings.startsMercury())
+			emit modemDown(tr("%1 is not running at %2:%3").arg(m_settings.modemName(), m_settings.modemHost)
+					       .arg(m_settings.modemPort));
+	});
+
+	m_tuneTimer.setInterval(500);
+	connect(&m_tuneTimer, &QTimer::timeout, this, &Station::tryTune);
+
 	m_rigTimer.setInterval(1000);
 	connect(&m_rigTimer, &QTimer::timeout, this, &Station::pollRig);
 	connect(&m_rig, &QTcpSocket::readyRead, this, [this] {
@@ -120,13 +170,19 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 		int nl;
 		while ((nl = m_rigBuf.indexOf('\n')) >= 0) {
 			bool ok = false;
-			const quint64 hz = m_rigBuf.left(nl).trimmed().toULongLong(&ok);
+			const QByteArray line = m_rigBuf.left(nl).trimmed();
+			const quint64 hz = line.toULongLong(&ok);
 			m_rigBuf.remove(0, nl + 1);
 			if (!ok)
 				continue;
 			if (hz == m_tuneTo)
 				m_tuneTo = 0;
 			emit frequency(hz);
+			if (m_tuned && hz == m_tuneHz) {
+				m_tuneTimer.stop();
+				/* Time for the modem to hear whether the new channel is in use. */
+				QTimer::singleShot(kSettleMs, this, [done = std::exchange(m_tuned, nullptr)] { done(true); });
+			}
 		}
 	});
 }
@@ -148,6 +204,44 @@ QString Station::program(const QString &name)
 		if (name == "ardopb" && QFileInfo(dir.filePath(QString(up) + '/' + exe)).isFile())
 			return dir.filePath(QString(up) + '/' + exe);
 	return QStandardPaths::findExecutable(name);
+}
+
+QString Station::mercury()
+{
+#ifdef Q_OS_WIN
+	/* Where its installer says it is, or where it goes by default. */
+	const QSettings installed("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+				  "{D3B073A1-C8A5-42E1-BC9B-5A3445C555DF}_is1", QSettings::Registry64Format);
+	for (const QString &dir : {installed.value("InstallLocation").toString(),
+				   qEnvironmentVariable("ProgramFiles") + "/MercuryHF"})
+		if (!dir.isEmpty() && QFileInfo::exists(QDir(dir).filePath("mercury.exe")))
+			return QDir(dir).filePath("mercury.exe");
+#endif
+	return QStandardPaths::findExecutable("mercury");
+}
+
+void Station::tune(quint64 hz, std::function<void(bool)> done)
+{
+	m_tuneTo = 0;
+	m_tuneHz = hz;
+	m_tuned = std::move(done);
+	m_tuneUntil.setRemainingTime(kTuneMs + qMax<qint64>(0, m_idUntil.remainingTime()));
+	m_tuneTimer.start();
+	tryTune();
+}
+
+/* The radio refuses while it transmits, so this asks until it reads back right. */
+void Station::tryTune()
+{
+	if (!m_tuned)
+		return;
+	if (m_tuneUntil.hasExpired() || !m_wanted) {
+		m_tuneTimer.stop();
+		std::exchange(m_tuned, nullptr)(false);
+		return;
+	}
+	if (m_idUntil.hasExpired() && m_rig.state() == QAbstractSocket::ConnectedState)
+		m_rig.write("\\set_freq " + QByteArray::number(m_tuneHz) + "\n\\get_freq\n");
 }
 
 bool Station::importFromPat(Settings *s) const
@@ -191,6 +285,23 @@ bool Station::writePatConfig(const Settings &s)
 	if (a["connect_requests"].toInt() < 1)
 		a["connect_requests"] = 10;
 	o["ardop"] = a;
+	if (s.modem != Settings::Modem::Ardop) {
+		const QString host = s.startsMercury() ? QStringLiteral("127.0.0.1") : s.modemHost;
+		o["varahf"] = QJsonObject {
+			{"addr", QStringLiteral("%1:%2").arg(host).arg(modemPort())},
+			{"bandwidth", 2300},
+			{"rig", "radio"},
+			{"ptt_ctrl", true}};
+	}
+	if (s.modem == Settings::Modem::Mercury) {
+		/* Mercury gateways are listed apart from the others. */
+		QJsonArray codes = o["service_codes"].toArray();
+		if (codes.isEmpty())
+			codes << "PUBLIC";
+		if (!codes.contains("MERCURY"))
+			codes << "MERCURY";
+		o["service_codes"] = codes;
+	}
 	return Files::write(file, QJsonDocument(o));
 }
 
@@ -210,15 +321,15 @@ bool Station::hasPassword() const
 	return !o["secure_login_password"].toString().isEmpty();
 }
 
-/* Four in a row for the modem (commands, data, telemetry, frequency) and one
- * for Pat. */
+/* Four in a row for the modem (commands, data, telemetry, frequency), one for
+ * Pat, and three for Mercury (commands, data, broadcast). */
 bool Station::pickPorts()
 {
 	for (int tries = 0; tries < 60; tries++) {
 		const int base = tries == 0 ? 8515 : QRandomGenerator::global()->bounded(20000, 32000);
-		QTcpServer s[5];
+		QTcpServer s[8];
 		bool ok = true;
-		for (int i = 0; ok && i < 5; i++)
+		for (int i = 0; ok && i < 8; i++)
 			ok = s[i].listen(QHostAddress::LocalHost, quint16(base + i));
 		if (ok) {
 			m_basePort = quint16(base);
@@ -233,6 +344,7 @@ void Station::start(const Settings &s)
 {
 	stop();
 	m_settings = s;
+	m_externalUp = s.modem == Settings::Modem::Ardop;
 	m_patFailures = 0;
 	if (!pickPorts()) {
 		emit patFailed(tr("No free network ports were found on this computer."));
@@ -246,6 +358,12 @@ void Station::start(const Settings &s)
 	m_wanted = true;
 	startModem();
 	startPat();
+	if (s.modem != Settings::Modem::Ardop) {
+		if (s.startsMercury())
+			startMercury();
+		else
+			m_lookTimer.start();
+	}
 	emit started();
 }
 
@@ -257,14 +375,16 @@ void Station::startModem()
 		(void)m_log.open(QIODevice::WriteOnly | QIODevice::Truncate);
 
 	m_problem.clear();
-	QStringList args {m_settings.callsign,
-			  "--host", QString::number(m_basePort),
-			  "--telemetry", QString::number(m_basePort + 2),
-			  "--rigctl", QString::number(m_basePort + 3),
-			  "--drive", QString::number(m_settings.drive),
-			  "--parent"};
+	const bool ardop = m_settings.modem == Settings::Modem::Ardop;
+	QStringList args {m_settings.callsign, "--rigctl", QString::number(m_basePort + 3), "--parent"};
+	if (ardop)
+		args << "--host" << QString::number(m_basePort)
+		     << "--telemetry" << QString::number(m_basePort + 2)
+		     << "--drive" << QString::number(m_settings.drive);
+	else
+		args << "--rig-only";
 	args += m_settings.radioArgs();
-	if (m_settings.record)
+	if (ardop && m_settings.record)
 		args << "--log" << QDir::toNativeSeparators(Files::path("recordings"));
 	m_modem.start(program("ardopb"), args);
 }
@@ -304,12 +424,85 @@ void Station::readModem()
 		else if (line.startsWith("fault:"))
 			m_problem = tr("The connection to the radio was lost");
 
-		if (!m_up && line.startsWith("host: listening")) {
-			m_up = true;
+		if (!m_radioUp && (line.startsWith("host: listening") || line.startsWith("radio: ready"))) {
+			m_radioUp = true;
 			m_rigTimer.start();
-			emit modemUp();
+			checkUp();
 		}
 	}
+}
+
+void Station::checkUp()
+{
+	if (m_up || !m_wanted || !m_radioUp || !m_externalUp)
+		return;
+	m_up = true;
+	emit modemUp();
+}
+
+void Station::startMercury()
+{
+	if (!m_wanted || m_mercury.state() != QProcess::NotRunning)
+		return;
+	const QString exe = mercury();
+	if (exe.isEmpty()) {
+		m_problem = tr("Mercury is not installed");
+		emit modemDown(m_problem);
+		m_mercuryRetry.start();
+		return;
+	}
+	if (!m_mercuryLog.isOpen())
+		(void)m_mercuryLog.open(QIODevice::WriteOnly | QIODevice::Truncate);
+	m_problem.clear();
+
+	/* A file of our own, so that a Mercury the person has set up for
+	 * something else keeps its settings. */
+	const QString ini = Files::path("mercury.ini");
+	QFile f(ini);
+	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		f.write("; Written by Better ARDOP each time it starts Mercury.\n"
+			"[main]\n"
+			"log_max_mb = 5\n"
+			"[audio]\n"
+			"; Pat passes keying on to the radio, which takes a moment.\n"
+			"tx_delay_ms = 150\n"
+			"[arq]\n"
+			"; Winlink gateways often scan several frequencies.\n"
+			"call_scanning = true\n"
+			"call_max_s = 90\n"
+			"[channel]\n"
+			"; Pat waits for a clear channel before it calls.\n"
+			"busy_detect = true\n");
+	f.close();
+#ifdef Q_OS_WIN
+	const QString sound = "wasapi";
+#else
+	const QString sound = m_settings.audioIn.contains(':') ? "alsa" : "pulse";
+#endif
+	m_lookTimer.start();
+	m_mercury.setWorkingDirectory(Files::path(QString()));
+	m_mercury.start(exe, {"-C", ini, "-x", sound, "-i", m_settings.audioIn, "-o", m_settings.audioOut,
+			      "-P", "none", "-p", QString::number(modemPort()),
+			      "-b", QString::number(modemPort() + 2)});
+}
+
+void Station::lookForModem()
+{
+	if (!m_wanted || m_externalUp || (m_settings.startsMercury() && m_mercury.state() != QProcess::Running))
+		return;
+	m_look.abort();
+	m_look.connectToHost(m_settings.startsMercury() ? QStringLiteral("127.0.0.1") : m_settings.modemHost,
+			     modemPort());
+}
+
+void Station::recheckModem()
+{
+	if (!m_wanted || m_settings.modem == Settings::Modem::Ardop || !m_externalUp)
+		return;
+	m_externalUp = m_up = false;
+	emit modemDown(tr("Looking for %1").arg(m_settings.modemName()));
+	m_lookTimer.start();
+	lookForModem();
 }
 
 void Station::tune(quint64 hz)
@@ -325,7 +518,9 @@ void Station::pollRig()
 		m_rigBuf.clear();
 		m_rig.connectToHost(QHostAddress(QHostAddress::LocalHost), quint16(m_basePort + 3));
 	} else if (m_rig.state() == QAbstractSocket::ConnectedState) {
-		if (m_tuneTo && m_tuneTries-- > 0)
+		if (m_tuneTo && !m_idUntil.hasExpired())
+			;                  /* Not yet, or the ID goes out on the wrong frequency. */
+		else if (m_tuneTo && m_tuneTries-- > 0)
 			m_rig.write("\\set_freq " + QByteArray::number(m_tuneTo) + '\n');
 		else
 			m_tuneTo = 0;
@@ -359,7 +554,22 @@ void Station::stop()
 	m_wanted = false;
 	m_modemRetry.stop();
 	m_patRetry.stop();
-	stopModem();
+	m_mercuryRetry.stop();
+	m_lookTimer.stop();
+	m_look.abort();
+	stopModem();             /* First, because it unkeys the radio. */
+	if (m_mercury.state() != QProcess::NotRunning) {
+#ifdef Q_OS_WIN
+		m_mercury.kill();
+#else
+		m_mercury.terminate();
+#endif
+		if (!m_mercury.waitForFinished(2000)) {
+			m_mercury.kill();
+			m_mercury.waitForFinished(1000);
+		}
+	}
+	m_up = m_externalUp = false;
 	if (m_pat.state() != QProcess::NotRunning) {
 #ifdef Q_OS_WIN
 		m_pat.kill();      /* It has no console to be asked through. */

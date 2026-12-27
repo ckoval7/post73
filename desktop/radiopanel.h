@@ -21,7 +21,7 @@ public:
 	void setLevel(float rms, float peak);
 	void clearLevel();
 	QString levelText() const { return m_levelText->text(); }
-	void setGateways(const GatewayLog &log);
+	void setGateways(const GatewayLog &log, const QString &modem);
 	bool currentGateway(Gateway *g) const;
 	void setHeadersFirst(bool on);
 	void setSession(Session s, bool canConnect, bool internet = false);

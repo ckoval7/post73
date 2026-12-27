@@ -26,6 +26,7 @@ private:
 	void toggleFavorite();
 
 	PatClient *m_pat;
+	QString m_modem;
 	GatewayLog *m_log;
 	bool m_canConnect;
 	QString m_here;            /* The band the radio is on; empty once used. */
@@ -42,7 +43,7 @@ private:
 class EnterGatewayDialog : public QDialog {
 	Q_OBJECT
 public:
-	explicit EnterGatewayDialog(quint64 dialHz, QWidget *parent = nullptr);
+	explicit EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent = nullptr);
 	Gateway gateway() const { return m_g; }
 
 private:

@@ -182,9 +182,9 @@ void RadioPanel::setLevel(float, float peak)
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
 }
 
-void RadioPanel::setGateways(const GatewayLog &log)
+void RadioPanel::setGateways(const GatewayLog &log, const QString &modem)
 {
-	const QList<Gateway> list = m_gateways = log.choices();
+	const QList<Gateway> list = m_gateways = log.choices(modem);
 	m_gateway->clear();
 	for (const Gateway &g : list)
 		m_gateway->addItem(log.isFavorite(g) ? QStringLiteral("\u2605 ") + g.label() : g.label());

@@ -132,7 +132,8 @@ class Radio:
             s = f"vfo:0,0,{self.freq};"
         elif name == "trx":
             on = a[1] == "true"
-            assert a[2:] == ["tci"], s
+            assert a[2:] == ["tci"] or not self.audio_on, s
+            self.tci_audio = a[2:] == ["tci"]
             if on and not self.mox:
                 self.overs += 1
                 self.key_tick = self.ticks

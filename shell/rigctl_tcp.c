@@ -32,6 +32,7 @@ struct ardop_rigctl_tcp {
 	ardop_socket listener;
 	ardop_rigctl_ops ops;
 	struct client client[MAX_CLIENTS];
+	struct client *keyer;   /**< Who keyed the radio, while it is keyed. */
 };
 
 size_t ardop_rigctl_answer(const ardop_rigctl_ops *ops, const char *line,
@@ -75,6 +76,15 @@ size_t ardop_rigctl_answer(const ardop_rigctl_ops *ops, const char *line,
 				? RPRT_OK : RPRT_EIO;
 	} else if (!strcmp(name, "t") || !strcmp(name, "\\get_ptt")) {
 		reply = ops->get_ptt(ops->ctx) ? "1\n" : "0\n";
+	} else if (ops->set_ptt
+		   && (!strcmp(name, "T") || !strcmp(name, "\\set_ptt"))) {
+		/* 2 and 3 choose the microphone or data input. Which one the
+		 * radio transmits is a setting of its own here. */
+		if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '3')
+			reply = RPRT_EINVAL;
+		else
+			reply = ops->set_ptt(ops->ctx, arg[0] != '0')
+				? RPRT_OK : RPRT_EIO;
 	} else if (!strcmp(name, "v") || !strcmp(name, "\\get_vfo")) {
 		reply = "VFOA\n";
 	} else if (!strcmp(name, "\\chk_vfo")) {
@@ -106,13 +116,22 @@ ardop_rigctl_tcp *ardop_rigctl_tcp_open(uint16_t port,
 	return r;
 }
 
+static void drop_client(ardop_rigctl_tcp *r, struct client *c)
+{
+	ardop_net_close(&c->sock);
+	if (r->keyer == c) {
+		r->keyer = NULL;
+		(void)r->ops.set_ptt(r->ops.ctx, false);
+	}
+}
+
 static void service_client(ardop_rigctl_tcp *r, struct client *c)
 {
 	char buf[256];
 	size_t got = 0;
 	ardop_net_status s = ardop_net_recv(c->sock, buf, sizeof buf, &got);
 	if (s == ARDOP_NET_CLOSED || s == ARDOP_NET_ERROR) {
-		ardop_net_close(&c->sock);
+		drop_client(r, c);
 		return;
 	}
 	for (size_t i = 0; i < got; i++) {
@@ -129,18 +148,22 @@ static void service_client(ardop_rigctl_tcp *r, struct client *c)
 		c->len = 0;
 		c->overlong = false;
 		if (!strcmp(c->line, "q") || !strcmp(c->line, "\\quit")) {
-			ardop_net_close(&c->sock);
+			drop_client(r, c);
 			return;
 		}
 		char reply[80];
 		size_t n = ardop_rigctl_answer(&r->ops, c->line, reply,
 					       sizeof reply);
+		if (!r->ops.set_ptt || !r->ops.get_ptt(r->ops.ctx))
+			r->keyer = NULL;
+		else if (c->line[0] == 'T' || !strncmp(c->line, "\\set_ptt", 8))
+			r->keyer = c;
 		size_t moved = 0;
 		/* A few bytes into an empty socket buffer. If they do not fit,
 		 * the client is not reading and is better dropped. */
 		if (ardop_net_send(c->sock, reply, n, &moved) != ARDOP_NET_OK
 		    || moved != n) {
-			ardop_net_close(&c->sock);
+			drop_client(r, c);
 			return;
 		}
 	}

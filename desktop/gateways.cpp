@@ -43,12 +43,13 @@ QString whenText(const QDateTime &t, bool withTime)
 QString Gateway::url(int calls) const
 {
 	QUrlQuery q;
-	if (dialKhz > 0)
+	if (dialKhz > 0 && ardop())        /* Station::tune() does it for the others. */
 		q.addQueryItem("freq", QString::number(dialKhz, 'f', 3));
-	q.addQueryItem("bw", QStringLiteral("%1MAX").arg(bandwidth));
-	if (calls > 0)
+	q.addQueryItem("bw", QString::number(bandwidth) + (ardop() ? "MAX" : ""));
+	if (calls > 0 && ardop())          /* The others decide that themselves. */
 		q.addQueryItem("connect_requests", QString::number(calls));
-	return QStringLiteral("ardop:///%1?%2").arg(call, q.toString());
+	/* Pat knows Mercury only as a modem with VARA's interface. */
+	return QStringLiteral("%1:///%2?%3").arg(ardop() ? "ardop" : "varahf", call, q.toString());
 }
 
 QString Gateway::frequency() const { return frequencyText(quint64(std::llround(dialKhz * 1000))); }
@@ -83,7 +84,7 @@ QString Gateway::direction() const
 
 QJsonObject Gateway::toJson() const
 {
-	return {{"call", call}, {"khz", dialKhz}, {"bw", bandwidth}, {"km", km}, {"bearing", bearing},
+	return {{"call", call}, {"modem", modem}, {"khz", dialKhz}, {"bw", bandwidth}, {"km", km}, {"bearing", bearing},
 		{"hours", double(hours)}};
 }
 
@@ -91,6 +92,7 @@ Gateway Gateway::fromJson(const QJsonObject &o)
 {
 	Gateway g;
 	g.call = o["call"].toString();
+	g.modem = o["modem"].toString(g.modem);
 	g.dialKhz = o["khz"].toDouble();
 	g.bandwidth = o["bw"].toInt(500);
 	g.km = o["km"].toDouble(-1);
@@ -149,30 +151,35 @@ QString hoursKey(const QString &call, double hz, const QString &modes)
 /* Pat's interface does not pass the hours on, but they are in the list it
  * keeps on disk, as Winlink sent it. The file is named after the kinds of
  * gateway asked for, so take the newest. */
-QHash<QString, quint32> hoursFromPatFile()
+QHash<QString, quint32> hoursFromPatFile(const QString &modem)
 {
 	QHash<QString, quint32> all;
+	const bool mercury = modem == QLatin1String("mercury");
 	const QDir dir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/pat");
-	const QFileInfoList files = dir.entryInfoList({"rmslist*.json"}, QDir::Files, QDir::Time);
+	const QFileInfoList files = dir.entryInfoList({mercury ? "rmslist*MERCURY*.json" : "rmslist*.json"}, QDir::Files, QDir::Time);
 	if (files.isEmpty())
 		return all;
 	const QJsonObject list = Files::read(files.first().filePath()).object();
 	for (const QJsonValue &g : list["Gateways"].toArray())
-		for (const QJsonValue &c : g["GatewayChannels"].toArray())
+		for (const QJsonValue &c : g["GatewayChannels"].toArray()) {
+			if (mercury && c["ServiceCode"].toString() != QLatin1String("MERCURY"))
+				continue;
 			all[hoursKey(g["Callsign"].toString(), c["Frequency"].toDouble(),
-				     c["SupportedModes"].toString())]
+				     mercury ? modem : c["SupportedModes"].toString())]
 				|= parseHours(c["OperatingHours"].toString());
+		}
 	return all;
 }
 }
 
-QList<Gateway> Gateway::listFromPat(const QByteArray &json)
+QList<Gateway> Gateway::listFromPat(const QByteArray &json, const QString &modem)
 {
-	const QHash<QString, quint32> hours = hoursFromPatFile();
+	const QHash<QString, quint32> hours = hoursFromPatFile(modem);
 	QList<Gateway> all;
 	QSet<QString> seen;
 	for (const QJsonValue &v : QJsonDocument::fromJson(json).array()) {
 		Gateway g;
+		g.modem = modem;
 		g.call = v["callsign"].toString();
 		g.km = v["distance"].toDouble(-1);
 		g.bearing = v["azimuth"].toDouble();
@@ -181,8 +188,8 @@ QList<Gateway> Gateway::listFromPat(const QByteArray &json)
 		QString bw = q.queryItemValue("bw");
 		g.bandwidth = bw.remove("MAX").remove("FORCED").toInt();
 		if (g.bandwidth <= 0)
-			g.bandwidth = 500;
-		g.hours = hours.value(hoursKey(g.call, v["freq"]["hz"].toDouble(), v["modes"].toString()), kAlways);
+			g.bandwidth = g.ardop() ? 500 : 2300;
+		g.hours = hours.value(hoursKey(g.call, v["freq"]["hz"].toDouble(), modem == QLatin1String("mercury") ? modem : v["modes"].toString()), kAlways);
 		/* One with two sets of hours is listed twice, now with both. */
 		const QString id = QStringLiteral("%1/%2").arg(g.key()).arg(g.bandwidth);
 		if (!seen.contains(id))
@@ -327,24 +334,27 @@ double GatewayLog::weight(const Gateway &g) const
 bool GatewayLog::isFavorite(const Gateway &g) const
 {
 	return std::any_of(m_favorites.begin(), m_favorites.end(),
-			   [&](const Gateway &f) { return f.call == g.call; });
+			   [&](const Gateway &f) { return f.call == g.call && f.modem == g.modem; });
 }
 
 void GatewayLog::setFavorite(const Gateway &g, bool on)
 {
 	m_favorites.erase(std::remove_if(m_favorites.begin(), m_favorites.end(),
-					 [&](const Gateway &f) { return f.call == g.call; }),
+					 [&](const Gateway &f) { return f.call == g.call && f.modem == g.modem; }),
 			  m_favorites.end());
 	if (on)
 		m_favorites << g;
 	save();
 }
 
-QList<Gateway> GatewayLog::choices() const
+QList<Gateway> GatewayLog::choices(const QString &modem) const
 {
-	QList<Gateway> all = m_recent;
+	QList<Gateway> all;
+	for (const Gateway &g : m_recent)
+		if (g.modem == modem)
+			all << g;
 	for (const Gateway &f : m_favorites)
-		if (std::none_of(all.begin(), all.end(), [&](const Gateway &g) { return g.call == f.call; }))
+		if (f.modem == modem && std::none_of(all.begin(), all.end(), [&](const Gateway &g) { return g.call == f.call; }))
 			all << f;
 	return all;
 }

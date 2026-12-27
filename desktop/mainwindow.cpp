@@ -24,6 +24,7 @@
 #include <QStatusBar>
 #include <QStyledItemDelegate>
 #include <QPainter>
+#include <QTimer>
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -116,7 +117,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	connectStation();
 
 	m_panel->setHeadersFirst(m_settings.headersFirst);
-	m_panel->setGateways(m_log);
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, tr("Starting the modem"));
 	m_folders->setCurrentRow(Inbox);
 	updateActions();
@@ -237,6 +238,8 @@ void MainWindow::about()
 		   "<a href='https://github.com/rfb/ardopb'>ardopb</a> by Ryan Barber, which comes from "
 		   "<a href='https://github.com/pflarue/ardop'>ardopcf</a> by Peter LaRue AI7YN and "
 		   "ardopc by John Wiseman G8BPQ.</p>"
+		   "<p><b>Mercury</b>, which can be used in place of ARDOP, is by Rhizomatica and is installed "
+		   "separately. <a href='https://github.com/Rhizomatica/mercury'>github.com/Rhizomatica/mercury</a></p>"
 		   "<p>The window uses <b>Qt</b> %1, \u00a9 The Qt Company Ltd. and other contributors, "
 		   "under the GNU LGPL version 3. <a href='https://www.qt.io'>qt.io</a></p>"
 		   "<p>Pat, the ARDOP modems and Better ARDOP use the MIT License. Better ARDOP is not made "
@@ -425,7 +428,8 @@ void MainWindow::connectStation()
 
 	connect(m_station, &Station::started, this, [this] {
 		m_pat->start(m_station->patPort());
-		m_telemetry->start("127.0.0.1", m_station->telemetryPort());
+		if (m_station->telemetryPort())
+			m_telemetry->start("127.0.0.1", m_station->telemetryPort());
 	});
 	connect(m_station, &Station::modemUp, this, [this] {
 		setModem(true, {});
@@ -542,7 +546,10 @@ void MainWindow::useSettings(const SettingsDialog &d)
 void MainWindow::applySettings()
 {
 	setWindowTitle(tr("Better ARDOP: %1").arg(m_settings.callsign));
-	m_panel->setRadio(m_settings.radioName());
+	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
+				  ? m_settings.radioName()
+				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
@@ -985,9 +992,14 @@ void MainWindow::setModem(bool up, const QString &why)
 		q.drawEllipse(QRectF(12, 4.5, 9, 9));
 		return p;
 	}());
-	m_stRadio->setText(up ? tr("Radio connected") : tr("Radio not connected"));
+	m_stRadio->setText(up ? tr("Radio connected")
+			   : m_station->radioUp() ? tr("%1 not running").arg(m_settings.modemName())
+						  : tr("Radio not connected"));
 	m_stChannel->clear();
-	m_panel->waterfall()->setMessage(up ? tr("Waiting for receive audio") : why);
+	m_panel->waterfall()->setMessage(
+		!up ? why
+		: m_settings.modem == Settings::Modem::Ardop ? tr("Waiting for receive audio")
+			: tr("No signal display with %1").arg(m_settings.modemName()));
 	m_panel->clearLevel();
 	updateSession();
 }
@@ -1059,21 +1071,21 @@ void MainWindow::findGateway()
 	GatewayDialog d(m_pat, &m_log, m_settings, canConnect(), m_settings.anyBand ? QString() : here.band(), this);
 	Gateway g;
 	const bool go = d.exec() == QDialog::Accepted && d.chosen(&g);
-	m_panel->setGateways(m_log);         /* Favorites may have changed. */
+	m_panel->setGateways(m_log, m_settings.modemKey());         /* Favorites may have changed. */
 	if (!go)
 		return;
 	m_log.use(g);
-	m_panel->setGateways(m_log);
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	connectNow();
 }
 
 void MainWindow::enterGateway()
 {
-	EnterGatewayDialog d(m_hz, this);
+	EnterGatewayDialog d(m_settings.modemKey(), m_hz, this);
 	if (d.exec() != QDialog::Accepted)
 		return;
 	m_log.use(d.gateway());
-	m_panel->setGateways(m_log);
+	m_panel->setGateways(m_log, m_settings.modemKey());
 }
 
 void MainWindow::connectNow()
@@ -1085,7 +1097,7 @@ void MainWindow::connectNow()
 		return;
 	}
 	m_log.use(m_gateway);
-	m_panel->setGateways(m_log);
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	m_session = RadioPanel::Session::Calling;
 	m_answered = m_stopped = m_internet = false;
 	/* A station typed in by hand was called for itself, not for its mail. */
@@ -1129,9 +1141,30 @@ void MainWindow::call()
 	m_called++;
 	updateSession();
 	const quint64 run = ++m_run;
-	m_pat->connectTo(m_gateway.url(m_trying ? m_settings.tryCalls : 0), [this, run](bool ok, const QByteArray &why) {
+	dial([this, run](bool ok, const QByteArray &why) {
 		if (run == m_run)
 			sessionOver(ok, why);
+	});
+}
+
+/* Call m_gateway. Pat tunes the radio for ARDOP, and the app for other modems. */
+void MainWindow::dial(PatClient::Reply done)
+{
+	const QString url = m_gateway.url(m_trying ? m_settings.tryCalls : 0);
+	if (m_gateway.ardop() || m_gateway.dialKhz <= 0) {
+		m_pat->connectTo(url, done);
+		return;
+	}
+	const quint64 run = m_run;
+	m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)), [this, run, url, done](bool ok) {
+		if (run != m_run)
+			return;
+		if (m_stopped)
+			done(false, {});
+		else if (!ok)
+			done(false, tr("The radio did not tune to %1.").arg(m_gateway.frequency()).toUtf8());
+		else
+			m_pat->connectTo(url, done);
 	});
 }
 
@@ -1142,10 +1175,10 @@ void MainWindow::prepareToTry()
 	m_called = m_total = m_busy = m_closed = 0;
 	m_homeHz = m_hz;
 	const Gateway from = m_gateway;
-	m_pat->gateways(false, [this, from](bool ok, const QByteArray &list) {
+	m_pat->gateways(m_gateway.modem, false, [this, from](bool ok, const QByteArray &list) {
 		if (!ok || !m_trying || m_gateway.key() != from.key())
 			return;
-		m_queue = gatewaysToTry(Gateway::listFromPat(list), from, m_settings, m_log,
+		m_queue = gatewaysToTry(Gateway::listFromPat(list, from.modem), from, m_settings, m_log,
 					QDateTime::currentDateTime(), &m_closed);
 		m_total = int(m_queue.size()) + 1;
 		updateSession();
@@ -1176,6 +1209,10 @@ bool MainWindow::tryNext(bool noAnswer)
  * keeps the radio from going back and forth between bands. */
 void MainWindow::tuneAndCall()
 {
+	if (!m_gateway.ardop()) {          /* dial() waits for the radio itself. */
+		call();
+		return;
+	}
 	if (m_gateway.dialKhz > 0)
 		m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)));
 	m_settle.start();
@@ -1222,7 +1259,7 @@ void MainWindow::onStatus(bool dialing, bool connected)
 		m_log.record(m_gateway, true);
 	if (m_trying) {
 		m_log.use(m_gateway);
-		m_panel->setGateways(m_log);
+		m_panel->setGateways(m_log, m_settings.modemKey());
 	}
 	if (m_session == RadioPanel::Session::Calling)
 		m_session = RadioPanel::Session::Connected;
@@ -1232,12 +1269,15 @@ void MainWindow::onStatus(bool dialing, bool connected)
 void MainWindow::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_stopped, answered = m_answered;
-	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection");
+	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection")
+			      && !m_lastLog.contains("modem closed");
 	if (noAnswer && !stopped && !m_busySkip && !m_internet)
 		m_log.record(m_gateway, false);
 	if (m_trying && !answered && !stopped && tryNext(noAnswer))
 		return;
 	const bool triedAll = m_trying && !answered && (noAnswer || m_busySkip) && canConnect();
+	if (answered && !m_internet)
+		m_station->sessionEnded();       /* Before it is tuned back. */
 	endTrying();
 	m_session = RadioPanel::Session::None;
 	m_progress.clear();
@@ -1245,6 +1285,13 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 		reloadPat({});
 	refresh();
 	updateSession();
+	/* The modem itself may be gone. After a session, leave it alone until it has
+	 * sent its closing station ID. */
+	if (!ok && !stopped && !noAnswer && !m_internet)
+		QTimer::singleShot(answered ? Station::kIdMs : 0, this, [this] {
+			if (m_session == RadioPanel::Session::None)
+				m_station->recheckModem();
+		});
 	if (ok || stopped)
 		return;
 

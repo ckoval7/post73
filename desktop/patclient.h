@@ -51,7 +51,7 @@ public:
 	void move(const QString &from, const QString &mid, const QString &to, Reply done);
 	void setRead(const QString &box, const QString &mid, bool read, Reply done);
 	void post(const MailMessage &m, Reply done);
-	void gateways(bool download, Reply done);
+	void gateways(const QString &modem, bool download, Reply done);
 	void reload(Reply done);
 
 	void connectTo(const QString &url, Reply done);  /**< Answers when the session is over. */
