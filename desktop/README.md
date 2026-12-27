@@ -31,8 +31,9 @@ Print is left out if Qt was built without its PrintSupport module.
 - Windows: `tools/build-desktop-windows.sh` cross-builds the app on Linux with the
   Qt from `tools/build-qt-windows.sh` and,
   with `nsis` installed, makes a setup program. It asks whether to install
-  for one user, which needs no administrator, or for everyone on the PC. It is not signed, so Windows warns about it. Releases
-  are signed: a `v*` tag builds, signs and publishes one (`docs/signing.md`).
+  for one user, which needs no administrator, or for everyone on the PC. It is
+  not signed, so Windows warns about it. Releases are signed: a `v*` tag builds,
+  signs and publishes one (`docs/signing.md`).
 - Linux: `tools/build-linux-packages.sh` makes both downloads in a Debian 12
   container, for the kind of processor it runs on. `tools/check-linux-package.sh`
   tries one on a clean system.
