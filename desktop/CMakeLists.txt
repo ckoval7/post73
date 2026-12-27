@@ -33,6 +33,7 @@ add_executable(post73
     formsdialog.cpp
     gateways.cpp
     gatewaydialog.cpp
+    gatewaymap.cpp
     heard.cpp
     livelog.cpp
     logdialog.cpp
@@ -85,7 +86,7 @@ option(BUILD_TESTING "Build desktop/test" OFF)
 if(BUILD_TESTING)
     enable_testing()
     add_executable(mailtest test/mailtest.cpp
-        addressbook.cpp heard.cpp mailfolders.cpp patclient.cpp requestdialog.cpp settings.cpp signalreport.cpp websocket.cpp
+        addressbook.cpp heard.cpp mailfolders.cpp patclient.cpp propagation.cpp requestdialog.cpp settings.cpp signalreport.cpp websocket.cpp
         ${ARDOP_ROOT}/core/link/quality.c)
     target_include_directories(mailtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)

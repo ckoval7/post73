@@ -62,6 +62,7 @@ Pat, the Winlink client inside this app ...... Martin Hebnes Pedersen LA5NTA
                                                and contributors
 Reed-Solomon coding in the modem ............. after Simon Rockliff, 1991
 miniaudio, sound in the modem ................ David Reid
+Natural Earth, the map's outlines ............ public domain, naturalearthdata.com
 Qt, the windows and buttons .................. The Qt Company and contributors
 
 Winlink is a service of the Amateur Radio Safety Foundation. Post73 is not

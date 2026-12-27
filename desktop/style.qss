@@ -84,4 +84,9 @@ QDateTimeEdit::drop-down { border: 0; width: 26px; }
 QDateTimeEdit::down-arrow { image: url(:/icons/down.svg); width: 14px; height: 14px; }
 QDateTimeEdit:focus { border: 1px solid #1b5a9e; }
 
+#mapButton { background: #ffffff; border: 1px solid #aab4be; padding: 0 8px; }
+#mapButton:hover { background: #f4f8fc; border-color: #7d8a96; }
+#mapButton:focus { border: 1px solid #1b5a9e; }
+QSplitter#gateways::handle { background: transparent; }
+
 #warning { background: #fdf3dc; border: 1px solid #d9a441; border-radius: 4px; }

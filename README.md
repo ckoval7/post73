@@ -17,6 +17,7 @@ everything else it needs are included, and there is no .NET to install.
 - **Mail** with folders, contacts, address groups, attachments and smaller copies of photos
 - **Finds a gateway** that is likely to be in reach, and calls the next one if it does not answer
 - **Winlink forms** such as ICS-213, weather (GRIB) and bulletin requests, position reports and an ICS-309 log
+- **A map of the gateways,** with true distances and directions from your station, that needs no internet
 - **Mail over the internet** when you have it, with no radio needed
 - **Answers calls** from other stations, if you turn that on
 - **Shows what is going on:** who is on the frequency, signal reports, and a live log of the modem and the app
@@ -59,6 +60,7 @@ As of December 2026:
 |---|---|
 | Thetis on Windows, with a real radio | Works: sound, tuning and keying |
 | Winlink gateways over the air, with ARDOP | Sessions with a few gateways, and a message sent. Receiving a message failed once; a likely fix is in but not yet confirmed on the air. |
+| Kenwood CAT, on Windows | Works with Thetis's Kenwood CAT over com0com virtual ports. Not tried with a Kenwood radio. |
 | Icom, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
 | Answering calls | Simulated radios only |
@@ -82,6 +84,7 @@ Post73 is mostly other people's work:
   ardopc by John Wiseman G8BPQ
 - ARDOP itself, created by Rick Muething KN6KB
 - [Qt](https://www.qt.io) and [miniaudio](https://miniaud.io)
+- [Natural Earth](https://www.naturalearthdata.com), the outlines on the gateway map
 
 Help > About in the app shows every license. Post73 is not made or endorsed by any of these
 projects, or by Winlink.
