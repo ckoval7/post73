@@ -16,6 +16,7 @@
   <file>icons/attach.svg</file>
   <file>icons/folder.svg</file>
   <file>icons/form.svg</file>
+  <file>map/world.bin</file>
   <file>style.qss</file>
 </qresource>
 </RCC>

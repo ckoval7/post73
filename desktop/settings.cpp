@@ -89,6 +89,7 @@ Settings Settings::load()
 	s.miles = o["miles"].toBool(s.miles);
 	s.headersFirst = o["headers_first"].toBool();
 	s.record = o["record"].toBool();
+	s.showMap = o["show_map"].toBool(s.showMap);
 	s.cms = o["cms"].toString(s.cms);
 	s.tryNext = o["try_next"].toBool(s.tryNext);
 	s.anyBand = o["any_band"].toBool();
@@ -123,6 +124,7 @@ void Settings::save() const
 		{"miles", miles},
 		{"headers_first", headersFirst},
 		{"record", record},
+		{"show_map", showMap},
 		{"cms", cms},
 		{"try_next", tryNext},
 		{"any_band", anyBand},

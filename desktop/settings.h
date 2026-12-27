@@ -49,6 +49,7 @@ struct Settings {
 	int tryCalls = 3;           /**< Calls to each gateway. */
 	double tryKm = 1609;        /**< No farther than this; 0 for any distance. */
 	QString cms = QStringLiteral("cms.winlink.org:8772");   /**< For mail over the internet. */
+	bool showMap = true;        /**< In Find a gateway. */
 	bool record = false;        /**< Have the modem record each session. */
 
 	static Settings load();

@@ -12,6 +12,7 @@
 #include "redact.h"
 #include "signalreport.h"
 #include "mailfolders.h"
+#include "projection.h"
 #include "requestdialog.h"
 #include "settings.h"
 
@@ -162,6 +163,23 @@ int main(int argc, char **argv)
 	h.clear();
 	hear(0, 0x30, 0xff, "N0CCC");
 	CHECK(says(0) == "Heard at 14:30: N0CCC");
+
+	/* Grid squares, and distance and direction on the map. */
+	const Propagation::Place hartford = Propagation::fromLocator("FN31pr");
+	CHECK(std::abs(hartford.lat - 41.729) < 0.001 && std::abs(hartford.lon + 72.708) < 0.001);
+	CHECK(Propagation::fromLocator("FN31").lat == 41.5 && Propagation::fromLocator("FN31").lon == -73);
+	CHECK(!Propagation::fromLocator("ZZ99").valid);
+	const auto near = [](const QPointF &a, const QPointF &b) { return std::hypot(a.x() - b.x(), a.y() - b.y()) < 1; };
+	const Projection map({40, -75, true});
+	const double degree = Projection::kFarthest / 180;
+	CHECK(near(map(40, -75), {0, 0}));
+	CHECK(near(map(50, -75), {0, -10 * degree}));
+	CHECK(near(map(90, 12), {0, -50 * degree}));
+	/* The far side of the world is the edge, on every side. */
+	CHECK(std::abs(std::hypot(map(-40, 104.99).x(), map(-40, 104.99).y()) - Projection::kFarthest) < 2);
+	/* London, worked out by hand. */
+	CHECK(near(map(51.5, 0), Projection::at(50.485, 5694.2)));
+	CHECK(near(Projection({0, 0, true})(0, 30), Projection::at(90, 30 * degree)));
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

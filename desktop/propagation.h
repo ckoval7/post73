@@ -16,6 +16,7 @@ struct Place {
 	double lat = 0, lon = 0;   /**< Degrees. */
 	bool valid = false;
 };
+/** The middle of a square such as FN31 or FN31pr. */
 Place fromLocator(const QString &grid);
 
 /** 0 (hopeless) to 1 (likely). */

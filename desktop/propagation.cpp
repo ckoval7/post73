@@ -52,6 +52,10 @@ Propagation::Place Propagation::fromLocator(const QString &grid)
 		return p;
 	p.lon = (g[0] - 'A') * 20 - 180 + (g[2] - '0') * 2 + 1;
 	p.lat = (g[1] - 'A') * 10 - 90 + (g[3] - '0') + 0.5;
+	if (g.size() >= 6 && g[4] >= 'A' && g[4] <= 'X' && g[5] >= 'A' && g[5] <= 'X') {
+		p.lon += -1 + (g[4] - 'A' + 0.5) / 12;
+		p.lat += -0.5 + (g[5] - 'A' + 0.5) / 24;
+	}
 	p.valid = true;
 	return p;
 }

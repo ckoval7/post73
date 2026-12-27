@@ -8,6 +8,7 @@
 
 struct Gateway {
 	QString call;
+	QString grid;              /**< Only in the list from Pat. */
 	QString modem = QStringLiteral("ardop");   /**< Settings::modemKey() to call it with. */
 	double dialKhz = 0;
 	int bandwidth = 500;
