@@ -3,9 +3,10 @@
 <!-- The tagline is also in desktop/CMakeLists.txt. -->
 **The modern Winlink-compatible email client.**
 
-Send and receive [Winlink](https://winlink.org) mail over HF radio, from one window, on
-Windows and Linux. Open the app, connect your radio, enter your callsign. The modem and
-everything else it needs are included, and there is no .NET to install.
+With Post73, you can send and receive [Winlink](https://winlink.org) mail over HF
+from one window on Windows or Linux. Open Post73, connect your radio and enter
+your callsign. Post73 comes with the modem and the other software you need.
+You don't need to install .NET.
 
 ![Post73: folders, messages and a reading pane, with the radio along the bottom](docs/post73.png)
 
@@ -14,27 +15,28 @@ everything else it needs are included, and there is no .NET to install.
 
 ## What it does
 
-- **Mail** with folders, contacts, address groups, attachments and smaller copies of photos
-- **Finds a gateway** that is likely to be in reach, and calls the next one if it does not answer
-- **Winlink forms** such as ICS-213, weather (GRIB) and bulletin requests, position reports and an ICS-309 log
-- **A map of the gateways,** with true distances and directions from your station, that needs no internet
-- **Mail over the internet** when you have it, with no radio needed
-- **Answers calls** from other stations, if you turn that on
-- **Shows what is going on:** who is on the frequency, signal reports, and a live log of the modem and the app
+- **Organize your mail** in folders, keep contacts and address groups, and send attachments and smaller copies of photos.
+- **Find a gateway** you're likely to reach. If it doesn't answer, Post73 can try the next one.
+- **Fill out Winlink forms** such as ICS-213, request weather data (GRIB) and bulletins, send position reports and keep an ICS-309 log.
+- **Check the gateway map** for accurate distances and bearings from your station, even when you're offline.
+- **Send and receive mail over the internet** without a radio.
+- **Answer calls** from other stations automatically if you turn this on.
+- **See who's on the frequency**, check signal reports and follow the live log for Post73 and the modem.
 
-Not there yet: tactical addresses, several callsigns, receipts, packet and PACTOR,
-radio-only mail, scheduled connections, and spelling.
+Post73 doesn't yet support tactical addresses, multiple callsigns, message receipts,
+packet, PACTOR, radio-only mail, scheduled connections or spell checking.
 
 ## Radios
 
 | Radio | Connection |
 |---|---|
-| Radios run by [Thetis](https://github.com/ramdor/Thetis) | TCI: sound and control together, no virtual audio cables |
+| Radios run by [Thetis](https://github.com/ramdor/Thetis) | TCI carries both audio and radio control. You don't need virtual audio cables. |
 | Icom, Kenwood, Yaesu | USB or serial, and a sound device |
 | Most others | Through [flrig](http://www.w1hkj.com), and a sound device |
 
-The modem is ARDOP. An installed [Mercury](https://github.com/Rhizomatica/mercury) can be
-used instead. VARA HF can be chosen too, but it is untested and not supported.
+Post73 uses ARDOP by default. You can switch to [Mercury](https://github.com/Rhizomatica/mercury)
+if you've installed it. You can also select VARA HF, but we haven't tested it
+and don't support it.
 
 You need an amateur radio license to transmit, and a Winlink account to get your mail.
 
@@ -42,21 +44,24 @@ You need an amateur radio license to transmit, and a Winlink account to get your
 
 Download Post73 from the [releases page](../../releases). So far these are all test releases.
 
-- **Windows:** run the `-setup.exe`. You don't need admin rights to install it just for
-  yourself.
+- **Windows:** Run the `-setup.exe` file. Choose Just me to install
+  without admin rights. You need admin rights to install or
+  remove a copy for everyone on this PC.
 - **Ubuntu 24.04, Debian 12 or later, and 64-bit Raspberry Pi OS:** install the `.deb`,
   `amd64` for a PC or `arm64` for a Raspberry Pi.
 - **Other Linux:** use the `.AppImage`. Mark it as executable, then open it.
 
 You can also [build it yourself](desktop/README.md#build).
 
-On the first start it asks for your callsign, grid square and radio, and then shows whether
-the radio answers. If you already use [Pat](https://getpat.io), its mailbox and settings
-are picked up.
+The first time you open Post73, enter your callsign and grid square and choose
+your radio. Post73 then checks whether it can connect to the radio. If you already
+use [Pat](https://getpat.io), Post73 uses your mailbox and copies settings such as
+your callsign and grid square.
 
 **Before you transmit with Thetis,** set its MOX time-out (Setup > General > Options >
-Options-2). Thetis may otherwise stay keyed if a program that uses it crashes. More in
-[docs/thetis.md](docs/thetis.md) and [docs/cat.md](docs/cat.md).
+Options-2). Without a time-out, your radio may stay keyed if a program connected
+to Thetis crashes. For setup details, see [docs/thetis.md](docs/thetis.md)
+and [docs/cat.md](docs/cat.md).
 
 ## What has been tested
 
@@ -64,17 +69,18 @@ As of December 2026:
 
 | | |
 |---|---|
-| Thetis on Windows, with a real radio | Works: sound, tuning and keying |
-| Winlink gateways over the air, with ARDOP | Works: we've connected to a few gateways, and both sent and received mail through one of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
-| Kenwood CAT, on Windows | Works with Thetis's Kenwood CAT over com0com virtual ports. Not tried with a Kenwood radio. |
+| Thetis on Windows, with a real radio | Audio, tuning and keying all worked. |
+| Winlink gateways over the air, with ARDOP | We connected to a few gateways and sent and received mail through one of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
+| Kenwood CAT, on Windows | We tested Kenwood CAT with Thetis over com0com virtual ports. It worked, but we haven't tried it with a Kenwood radio. |
 | Icom, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
 | Linux downloads | They install and start on Debian, Ubuntu and Fedora. We haven't tried them on a real Raspberry Pi. |
 
-Reports are welcome as [issues](../../issues). Please attach `modem.log`, from the app's
-[data folder](desktop/README.md#files). It holds callsigns, so look through it first.
+Please report problems in [issues](../../issues) and attach `modem.log` from
+the [data folder](desktop/README.md#files). Check the log before you share it
+because it contains callsigns.
 
 ## Build it, or look inside
 
@@ -93,8 +99,8 @@ Post73 is mostly other people's work:
 - [Qt](https://www.qt.io) and [miniaudio](https://miniaud.io)
 - [Natural Earth](https://www.naturalearthdata.com), the outlines on the gateway map
 
-Help > About in the app shows every license. Post73 is not made or endorsed by any of these
-projects, or by Winlink.
+You can read all the licenses in Help > About. Neither Winlink nor any of these
+projects makes or endorses Post73.
 
 Post73's own code and the modem are under the [MIT License](LICENSE). Much of the code,
 here and in ardopb, was written with AI (Claude).

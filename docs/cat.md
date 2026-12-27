@@ -1,11 +1,11 @@
 # Using ardopb with a sound card and CAT
 
 For a radio connected by USB or a sound card interface, `ardopb` uses the sound
-card for audio and the radio's own CAT commands to key and tune it. It needs no
-Hamlib.
+card for audio and the radio's own CAT commands to key and tune it. You don't
+need Hamlib.
 
-It has been tested against simulated radios (`make test-cat`), on Linux only. It
-has not yet been run with a real one.
+We've run `make test-cat` only on Linux with simulated radios. We haven't
+tested CAT with a real radio yet.
 
 ## Icom IC-7300 and IC-7300MK2
 
@@ -13,10 +13,10 @@ has not yet been run with a real one.
 
 1. `ardopb --list-devices` shows the names to use for `--audio`. The radio is
    usually called "USB Audio CODEC".
-2. Give the speed the radio's CI-V USB port is set to. Without one, 19200 is
-   used.
-3. The CI-V address is found by asking. If that fails, add it: `@94` for an
-   IC-7300, `@b6` for an IC-7300MK2, as in `civ:COM5:115200@b6`.
+2. Match the speed of the radio's CI-V USB port. If you leave out the speed,
+   the modem uses 19200.
+3. The modem tries to detect the CI-V address. If that fails, append `@94` for an
+   IC-7300 or `@b6` for an IC-7300MK2, as in `civ:COM5:115200@b6`.
 
 When Pat tunes the radio through `--rigctl`, the modem also selects USB with data
 mode (USB-D), because in plain USB the radio transmits its microphone.
@@ -34,9 +34,9 @@ leave flrig running, and use:
     ardopb MYCALL --audio CAPTURE PLAYBACK --ptt flrig --host 8515 --rigctl 4532
 
 - In flrig's transceiver setup, choose how it keys the radio (PTT via CAT, RTS or
-  DTR). If none is chosen, flrig accepts the modem's command and the radio does
-  not transmit. The modem cannot tell.
-- flrig on another computer or port is `--ptt flrig:HOST:PORT`. The default is
+  DTR). If you don't choose a method, flrig accepts the command but the radio
+  won't transmit. The modem can't detect this.
+- For flrig on another computer or port, use `--ptt flrig:HOST:PORT`. The default is
   127.0.0.1:12345.
 - When Pat tunes the radio, the modem also selects its USB data mode if flrig
   lists one under a name the modem knows, such as USB-D, DATA-U or PKT-U.

@@ -243,12 +243,12 @@ void RadioPanel::setSignals(const QString &received, const QString &reported, bo
 	m_reportedName->setText(talking ? tr("They hear you") : QString());
 	m_reported->setText(!talking ? QString() : reported.isEmpty() ? unknown : reported);
 	const QString here = !any ? QString()
-		: tr("How far the signal is above the noise, in a 3 kHz channel, and how cleanly the last "
-		     "data was read.\nOther programs measure this differently, so the dB figure does not "
-		     "compare with an FT8 report.");
+		: tr("This shows how far the signal is above the noise in a 3 kHz channel and how well "
+		     "the modem decoded the last data.\nOther programs measure this differently. "
+		     "You can't compare this dB reading with an FT8 report.");
 	const QString there = !talking ? QString()
-		: tr("How cleanly the other station read what you sent last, as it reports itself.\n"
-		     "It is known once you have sent some mail.");
+		: tr("The other station reports how well it decoded your last data frame.\n"
+		     "You'll see its report after you send some mail.");
 	for (QLabel *l : {m_receivedName, m_received})
 		l->setToolTip(here);
 	for (QLabel *l : {m_reportedName, m_reported})

@@ -74,7 +74,7 @@ PhotoDialog::Result PhotoDialog::shrink(const QString &path, Attachment *out, QW
 	}
 	if (made.isEmpty())
 		return AsIs;
-	auto *asIs = new QRadioButton(tr("As it is, %1").arg(sizeText(info.size())));
+	auto *asIs = new QRadioButton(tr("Original, %1").arg(sizeText(info.size())));
 	group->addButton(asIs, int(made.size()));
 	l->addWidget(asIs);
 	group->button(0)->setChecked(true);

@@ -47,9 +47,9 @@ LiveLog::LiveLog()
 		connect(c, &QCheckBox::toggled, this, &LiveLog::rebuild);
 		return c;
 	};
-	m_modem = source(tr("&Modem"), tr("What goes over the air, and the radio"));
-	m_pat = source(tr("&Pat"), tr("The program that exchanges the mail"));
-	m_app = source(tr("&App"), tr("What this program itself does"));
+	m_modem = source(tr("&Modem"), tr("Radio control and activity on the air"));
+	m_pat = source(tr("&Pat"), tr("Mail transfers through Pat"));
+	m_app = source(tr("&App"), tr("Post73 activity"));
 	m_find = new QLineEdit;
 	m_find->setPlaceholderText(tr("Show only lines containing"));
 	m_find->setClearButtonEnabled(true);
@@ -75,7 +75,7 @@ LiveLog::LiveLog()
 	connect(m_view->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int v) {
 		m_follow->setChecked(v >= m_view->verticalScrollBar()->maximum());
 	});
-	auto *note = new QLabel(tr("Your password is never shown here. Callsigns and message subjects are."));
+	auto *note = new QLabel(tr("The log shows callsigns and message subjects. It never shows your password."));
 	note->setProperty("role", "caption");
 	auto button = [this](const QString &text, auto what) {
 		auto *b = new QPushButton(text);
@@ -185,7 +185,7 @@ void LiveLog::save()
 		return;
 	QSaveFile f(path);
 	if (!f.open(QIODevice::WriteOnly | QIODevice::Text) || f.write(text().toUtf8()) < 0 || !f.commit())
-		QMessageBox::warning(this, windowTitle(), tr("The log could not be saved. %1").arg(f.errorString()));
+		QMessageBox::warning(this, windowTitle(), tr("Couldn't save the log. Try another folder. %1").arg(f.errorString()));
 }
 
 void LiveLog::showEvent(QShowEvent *e)
