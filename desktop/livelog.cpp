@@ -36,8 +36,8 @@ LiveLog::LiveLog()
 	m_view->setAccessibleName(tr("Log lines"));
 	m_view->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
 	QFont fixed = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-	/* A style sheet sets the font of everything else. */
-	m_view->setStyleSheet(QStringLiteral("QPlainTextEdit { font-family: \"%1\"; font-size: 13px; }")
+	/* A style sheet sets the font of everything else. Consolas is on every Windows. */
+	m_view->setStyleSheet(QStringLiteral("QPlainTextEdit { font-family: Consolas, \"%1\", monospace; font-size: 13px; }")
 				      .arg(fixed.family()));
 
 	auto source = [this](const QString &name, const QString &tip) {
