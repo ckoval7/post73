@@ -1,5 +1,6 @@
 #pragma once
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -75,6 +76,9 @@ public:
 	QString mailboxDir() const { return m_mailbox; }
 	QString problem() const { return m_problem; }
 
+	/** Adds a line to modem.log. */
+	void note(const QByteArray &line);
+
 signals:
 	void started();
 	void frequency(quint64 hz);          /**< 0 when unknown. */
@@ -92,6 +96,8 @@ private:
 	void startMercury();
 	void lookForModem();
 	void checkUp();
+	void rigIsUp();
+	void checkSilence();
 	quint16 modemPort() const { return m_settings.startsMercury() ? quint16(m_basePort + 5) : quint16(m_settings.modemPort); }
 	bool pickPorts();
 
@@ -110,6 +116,8 @@ private:
 	quint16 m_basePort = 0, m_patPort = 0;
 	bool m_answering = false;    /* Never saved: each start of the app begins without. */
 	bool m_wanted = false, m_up = false;
+	QElapsedTimer m_modemSince;  /* Since it was started. */
+	bool m_modemHeard = false;   /* It has printed something. */
 	bool m_radioUp = false, m_externalUp = false;   /* m_up is both. */
 	int m_patFailures = 0;
 	quint64 m_tuneTo = 0;

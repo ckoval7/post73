@@ -24,6 +24,7 @@ constexpr int kMercuryRetryMs = 5000;
 constexpr int kLookMs = 2000;
 constexpr int kTuneMs = 8000;
 constexpr int kSettleMs = 2500;
+constexpr int kModemSilentMs = 20000;
 constexpr int kModemStopMs = 6000;   /* It may be waiting for the radio to confirm unkeying. */
 
 /* Pat must not outlive the app: nobody would know it was there. The modem gets
@@ -164,7 +165,11 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connect(&m_tuneTimer, &QTimer::timeout, this, &Station::tryTune);
 
 	m_rigTimer.setInterval(1000);
-	connect(&m_rigTimer, &QTimer::timeout, this, &Station::pollRig);
+	connect(&m_rigTimer, &QTimer::timeout, this, [this] {
+		if (!m_radioUp)
+			checkSilence();
+		pollRig();
+	});
 	connect(&m_rig, &QTcpSocket::readyRead, this, [this] {
 		m_rigBuf += m_rig.readAll();
 		int nl;
@@ -175,6 +180,8 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			m_rigBuf.remove(0, nl + 1);
 			if (!ok)
 				continue;
+			if (hz > 0)
+				rigIsUp();
 			if (hz == m_tuneTo)
 				m_tuneTo = 0;
 			emit frequency(hz);
@@ -390,7 +397,37 @@ void Station::startModem()
 	args += m_settings.radioArgs();
 	if (ardop && m_settings.record)
 		args << "--log" << QDir::toNativeSeparators(Files::path("recordings"));
+	m_modemHeard = false;
+	m_modemSince.start();
 	m_modem.start(program("ardopb"), args);
+	m_rigTimer.start();
+}
+
+/* The modem says when it is ready. It is also asked for the frequency, and an
+ * answer counts as well, so that a lost line cannot leave the app waiting. */
+void Station::rigIsUp()
+{
+	if (m_radioUp || m_modem.state() != QProcess::Running)
+		return;
+	m_radioUp = true;
+	if (!m_modemHeard) {
+		m_log.write("app: the modem answers, but nothing it printed has arrived\n");
+		m_log.flush();
+	}
+	checkUp();
+}
+
+void Station::checkSilence()
+{
+	if (m_modemHeard || m_modem.state() != QProcess::Running)
+		return;
+	(void)m_modem.waitForReadyRead(0);       /* Looks in the pipe itself. */
+	if (m_modemHeard || m_radioUp || m_modemSince.elapsed() < kModemSilentMs)
+		return;
+	m_log.write("app: the modem neither printed nor answered anything; starting it again\n");
+	m_log.flush();
+	m_problem = tr("The modem did not start properly");
+	stopModem();                             /* finished() starts it again. */
 }
 
 void Station::readModem()
@@ -398,6 +435,7 @@ void Station::readModem()
 	while (m_modem.canReadLine() || (m_modem.state() == QProcess::NotRunning
 					 && m_modem.bytesAvailable())) {
 		const QByteArray raw = m_modem.readLine();
+		m_modemHeard = true;
 		m_log.write(raw);
 		m_log.flush();
 		const QString line = QString::fromLocal8Bit(raw).trimmed();
@@ -428,12 +466,17 @@ void Station::readModem()
 		else if (line.startsWith("fault:"))
 			m_problem = tr("The connection to the radio was lost");
 
-		if (!m_radioUp && (line.startsWith("host: listening") || line.startsWith("radio: ready"))) {
-			m_radioUp = true;
-			m_rigTimer.start();
-			checkUp();
-		}
+		if (line.startsWith("host: listening") || line.startsWith("radio: ready"))
+			rigIsUp();
 	}
+}
+
+void Station::note(const QByteArray &line)
+{
+	if (!m_log.isOpen())
+		return;
+	m_log.write("app: " + line + '\n');
+	m_log.flush();
 }
 
 void Station::checkUp()
@@ -441,6 +484,7 @@ void Station::checkUp()
 	if (m_up || !m_wanted || !m_radioUp || !m_externalUp)
 		return;
 	m_up = true;
+	note("the radio is connected");
 	emit modemUp();
 }
 

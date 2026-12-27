@@ -18,6 +18,7 @@
 #include "telemetryclient.h"
 
 class ComposeWindow;
+class GatewayDialog;
 class SettingsDialog;
 
 class MainWindow : public QMainWindow {
@@ -138,6 +139,9 @@ private:
 	MailMessage m_open;         /* The one in the reading pane, with its text. */
 	quint64 m_hz = 0;
 	bool m_modemUp = false;
+	bool m_patUp = false;
+	QString m_modemWhy;         /* Why not. */
+	QPointer<GatewayDialog> m_finder;
 	int m_waiting = 0;
 
 	/* The session in progress. */

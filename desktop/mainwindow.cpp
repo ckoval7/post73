@@ -518,6 +518,8 @@ void MainWindow::connectStation()
 	connect(m_telemetry, &PanelSource::status, this, &MainWindow::onLink);
 
 	connect(m_pat, &PatClient::readyChanged, this, [this](bool ready) {
+		if (std::exchange(m_patUp, ready) != ready)
+			m_station->note(ready ? "Pat is ready" : "Pat is restarting");
 		if (ready) {
 			refresh();
 		} else {
@@ -581,7 +583,7 @@ void MainWindow::begin()
 
 void MainWindow::editSettings(bool guided)
 {
-	SettingsDialog d(m_settings, m_station->hasPassword(), guided, this);
+	SettingsDialog d(m_settings, m_station->hasPassword(), guided, m_finder ? static_cast<QWidget *>(m_finder) : this);
 	connect(&d, &SettingsDialog::tryRadio, this, [this, &d] { useSettings(d); });
 	connect(m_station, &Station::modemUp, &d, [&d] { d.showModem(true, {}); });
 	connect(m_station, &Station::modemDown, &d, [&d](const QString &why) { d.showModem(false, why); });
@@ -1425,6 +1427,7 @@ bool MainWindow::canConnect() const { return m_modemUp && m_pat->ready(); }
 void MainWindow::setModem(bool up, const QString &why)
 {
 	m_modemUp = up;
+	m_modemWhy = why;
 	m_dot->setPixmap([up] {
 		QPixmap p(26, 18);
 		p.fill(Qt::transparent);
@@ -1457,6 +1460,8 @@ void MainWindow::updateSession()
 	using S = RadioPanel::Session;
 	m_panel->setSession(m_session, canConnect(), m_internet);
 	const bool idle = m_session == S::None;
+	if (m_finder)
+		m_finder->setRadio(canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". The app keeps trying."));
 	m_connectAct->setEnabled(idle && canConnect());
 	m_stopAct->setEnabled(!idle);
 	m_internetAct->setEnabled(idle && m_pat->ready());
@@ -1520,7 +1525,19 @@ void MainWindow::findGateway()
 	Gateway here;
 	here.dialKhz = double(m_hz) / 1000;
 	/* Not everyone's antenna can follow the radio to another band. */
-	GatewayDialog d(m_pat, &m_log, m_settings, canConnect(), m_settings.anyBand ? QString() : here.band(), this);
+	GatewayDialog d(m_pat, &m_log, m_settings, m_settings.anyBand ? QString() : here.band(), this);
+	m_finder = &d;
+	updateSession();
+	connect(&d, &GatewayDialog::tryAgain, this, [this] {
+		if (m_session == RadioPanel::Session::None)
+			applySettings();
+	});
+	connect(&d, &GatewayDialog::settingsWanted, this, [this, &d] {
+		const QString modem = m_settings.modemKey();
+		editSettings(false);
+		if (m_settings.modemKey() != modem)
+			d.reject();             /* This list is for the other modem. */
+	});
 	Gateway g;
 	const bool go = d.exec() == QDialog::Accepted && d.chosen(&g);
 	m_panel->setGateways(m_log, m_settings.modemKey());         /* Favorites may have changed. */

@@ -121,8 +121,9 @@ private:
 class GatewayFilter : public QSortFilterProxyModel {
 public:
 	using QSortFilterProxyModel::QSortFilterProxyModel;
-	void set(const QString &band, double km, const GatewayLog *favorites)
+	void set(const QString &band, double km, const GatewayLog *favorites, const QString &call)
 	{
+		m_call = call;
 		m_favorites = favorites;
 		m_band = band;
 		m_km = km;
@@ -133,21 +134,26 @@ protected:
 	bool filterAcceptsRow(int r, const QModelIndex &) const override
 	{
 		const Gateway &g = static_cast<GatewayModel *>(sourceModel())->at(r);
-		return (!m_favorites || m_favorites->isFavorite(g)) && (m_band.isEmpty() || g.band() == m_band) && (m_km <= 0 || (g.km >= 0 && g.km <= m_km));
+		if (m_favorites && !m_favorites->isFavorite(g))
+			return false;
+		/* Someone who types a callsign wants that station, wherever it is. */
+		if (!m_call.isEmpty())
+			return g.call.contains(m_call, Qt::CaseInsensitive);
+		return (m_band.isEmpty() || g.band() == m_band) && (m_km <= 0 || (g.km >= 0 && g.km <= m_km));
 	}
 
 private:
 	const GatewayLog *m_favorites = nullptr;   /* Set to show only those. */
-	QString m_band;
+	QString m_band, m_call;
 	double m_km = 0;
 };
 
 GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
-			     bool canConnect, const QString &band, QWidget *parent)
-	: QDialog(parent), m_pat(pat), m_modem(s.modemKey()), m_log(log), m_canConnect(canConnect), m_here(band)
+			     const QString &band, QWidget *parent)
+	: QDialog(parent), m_pat(pat), m_modem(s.modemKey()), m_log(log), m_here(band)
 {
 	setWindowTitle(tr("Find a gateway"));
-	resize(1060, 560);
+	resize(1100, 600);
 
 	m_band = new QComboBox;
 	m_band->addItem(tr("All bands"), QString());
@@ -170,7 +176,12 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	m_favorite->setAutoDefault(false);
 	m_favorite->setMinimumWidth(190);
 
-	auto field = [](const QString &caption, QComboBox *c) {
+	m_search = new QLineEdit;
+	m_search->setPlaceholderText(tr("Callsign"));
+	m_search->setClearButtonEnabled(true);
+	m_search->setToolTip(tr("Searches every band and distance"));
+
+	auto field = [](const QString &caption, QWidget *c) {
 		c->setFixedWidth(150);
 		auto *l = new QVBoxLayout;
 		auto *t = new QLabel(caption);
@@ -183,6 +194,7 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	};
 	auto *top = new QHBoxLayout;
 	top->setSpacing(14);
+	top->addLayout(field(tr("&Search"), m_search));
 	top->addLayout(field(tr("&Band"), m_band));
 	top->addLayout(field(tr("&Within"), m_within));
 	top->addWidget(m_onlyFavorites, 0, Qt::AlignBottom);
@@ -212,6 +224,24 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 		h->resizeSection(i, widths[i]);
 	h->setStretchLastSection(true);
 
+	m_warning = new QWidget;
+	m_warning->setObjectName("warning");
+	m_warning->setAttribute(Qt::WA_StyledBackground);
+	auto *warning = new QHBoxLayout(m_warning);
+	warning->setContentsMargins(14, 8, 8, 8);
+	warning->setSpacing(10);
+	m_why = new QLabel;
+	m_why->setWordWrap(true);
+	auto *again = new QPushButton(tr("Try again"));
+	auto *settings = new QPushButton(tr("Radio settings\u2026"));
+	again->setAutoDefault(false);
+	settings->setAutoDefault(false);
+	warning->addWidget(m_why, 1);
+	warning->addWidget(again);
+	warning->addWidget(settings);
+	connect(again, &QPushButton::clicked, this, &GatewayDialog::tryAgain);
+	connect(settings, &QPushButton::clicked, this, &GatewayDialog::settingsWanted);
+
 	m_note = new QLabel;
 	m_note->setProperty("role", "caption");
 	m_note->setWordWrap(true);
@@ -231,15 +261,22 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	auto *all = new QVBoxLayout(this);
 	all->setContentsMargins(20, 16, 20, 16);
 	all->setSpacing(12);
+	all->addWidget(m_warning);
 	all->addLayout(top);
 	all->addWidget(m_table, 1);
 	all->addLayout(bottom);
 
 	auto refilter = [this] {
 		m_filter->set(m_band->currentData().toString(), m_within->currentData().toDouble(),
-			      m_onlyFavorites->isChecked() ? m_log : nullptr);
+			      m_onlyFavorites->isChecked() ? m_log : nullptr, m_search->text().trimmed());
+		const bool searching = !m_search->text().trimmed().isEmpty();
+		m_band->setEnabled(!searching);
+		m_within->setEnabled(!searching);
+		if (searching && m_table->selectionModel()->selectedRows().isEmpty())
+			m_table->selectRow(0);
 		selectionChanged();
 	};
+	connect(m_search, &QLineEdit::textChanged, this, refilter);
 	connect(m_band, &QComboBox::currentIndexChanged, this, refilter);
 	connect(m_within, &QComboBox::currentIndexChanged, this, refilter);
 	connect(m_onlyFavorites, &QCheckBox::toggled, this, refilter);
@@ -270,6 +307,19 @@ bool GatewayDialog::chosen(Gateway *g) const
 	return true;
 }
 
+void GatewayDialog::setRadio(bool canConnect, const QString &why)
+{
+	m_canConnect = canConnect;
+	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>")
+				     : tr("<b>The radio is not connected.</b> %1").arg(why.toHtmlEscaped()));
+	m_warning->setVisible(!canConnect);
+	/* A message about the list itself stays. */
+	if (m_model->rowCount() > 0)
+		selectionChanged();
+	else
+		m_ok->setEnabled(false);
+}
+
 void GatewayDialog::toggleFavorite()
 {
 	Gateway g;
@@ -291,11 +341,14 @@ void GatewayDialog::selectionChanged()
 		m_note->setText(m_model->rowCount() == 0 ? QString()
 				: m_filter->rowCount() == 0 && m_onlyFavorites->isChecked()
 					? tr("No favorite matches. Choose a gateway, then Add to favorites.")
+				: m_filter->rowCount() == 0 && !m_search->text().trimmed().isEmpty()
+					? tr("No gateway with that callsign is in the list. For any other station, "
+					     "use Radio > Enter a station.")
 				: m_filter->rowCount() == 0
 					? tr("No gateway matches. Try another band or a longer distance.")
 					: tr("The list shows registered gateways, which may not be on the air."));
 	else if (!m_canConnect)
-		m_note->setText(tr("Connect the radio first."));
+		m_note->setText(tr("%1 can be called once the radio is connected.").arg(g.call));
 	else if (!g.openAt(QDateTime::currentDateTime()))
 		m_note->setText(tr("%1 is usually off the air at this hour.").arg(g.call));
 	else

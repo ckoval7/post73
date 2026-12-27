@@ -80,3 +80,5 @@ QDateTimeEdit { min-height: 32px; padding: 0 9px; background: #ffffff; color: #1
 QDateTimeEdit::drop-down { border: 0; width: 26px; }
 QDateTimeEdit::down-arrow { image: url(:/icons/down.svg); width: 14px; height: 14px; }
 QDateTimeEdit:focus { border: 1px solid #1b5a9e; }
+
+#warning { background: #fdf3dc; border: 1px solid #d9a441; border-radius: 4px; }

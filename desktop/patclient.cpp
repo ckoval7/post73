@@ -7,6 +7,9 @@
 #include <QUrl>
 
 namespace {
+constexpr int kRetryMs = 400;
+constexpr int kOpenMs = 5000;
+
 /* Pat writes addresses as {"Proto": "", "Addr": "N0CALL"}. */
 QString address(const QJsonValue &v)
 {
@@ -93,17 +96,21 @@ MailMessage MailMessage::fromJson(const QJsonObject &o)
 PatClient::PatClient(QObject *parent) : QObject(parent)
 {
 	m_net.setProxy(QNetworkProxy::NoProxy);
-	m_retry.setInterval(400);
+	/* Once it is trying, it gets a while to answer and then a fresh start. */
 	connect(&m_retry, &QTimer::timeout, this, [this] {
-		m_retry.stop();
-		if (m_port)
+		if (m_port) {
+			m_retry.start(kOpenMs);
 			m_ws.open(m_port, "/ws");
+		}
 	});
-	connect(&m_ws, &WebSocket::opened, this, [this] { emit readyChanged(true); });
+	connect(&m_ws, &WebSocket::opened, this, [this] {
+		m_retry.stop();
+		emit readyChanged(true);
+	});
 	connect(&m_ws, &WebSocket::closed, this, [this] {
 		emit readyChanged(false);
 		if (m_port)
-			m_retry.start();
+			m_retry.start(kRetryMs);
 	});
 	connect(&m_ws, &WebSocket::message, this, &PatClient::onMessage);
 }
@@ -111,7 +118,7 @@ PatClient::PatClient(QObject *parent) : QObject(parent)
 void PatClient::start(quint16 port)
 {
 	m_port = port;
-	m_retry.start();
+	m_retry.start(kRetryMs);
 }
 
 void PatClient::stop()
