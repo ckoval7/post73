@@ -52,7 +52,7 @@
 typedef enum {
 	ARDOP_CAT_CIV = 0,   /**< Icom, and every Xiegu, which emulates it. */
 	ARDOP_CAT_KENWOOD,   /**< `TX;` / `RX;`. No reply. */
-	ARDOP_CAT_YAESU,     /**< `TX1;` / `TX0;`. */
+	ARDOP_CAT_YAESU,     /**< `TX1;` / `TX0;`. Replies only to refuse. */
 } ardop_cat_family;
 
 /** @brief The CI-V address a radio answers on when none is given. */
@@ -95,7 +95,48 @@ ardop_cat_reply ardop_cat_parse_reply(ardop_cat_family family, uint8_t addr,
 				      const uint8_t *buf, size_t n,
 				      size_t *consumed);
 
-/** @brief Whether @p family answers at all. Kenwood does not. */
+/* --- frequency ------------------------------------------------------------- */
+
+/** @brief Build the command that asks for the operating frequency. */
+size_t ardop_cat_get_freq_frame(ardop_cat_family family, uint8_t addr,
+				uint8_t *out, size_t cap);
+
+/**
+ * @brief Build the command that sets the operating frequency.
+ *
+ * @param digits Digits the radio uses for a frequency, as its own answer
+ *               reported them: Yaesu models differ. Ignored for CI-V.
+ */
+size_t ardop_cat_set_freq_frame(ardop_cat_family family, uint8_t addr,
+				uint64_t hz, unsigned digits, uint8_t *out,
+				size_t cap);
+
+/**
+ * @brief Build the command for USB with data mode on, or return 0 if the family
+ *        has none that is common to its radios.
+ *
+ * An IC-7300 in plain USB transmits its microphone; only data mode takes audio
+ * from the USB cable by default.
+ */
+size_t ardop_cat_usb_data_frame(ardop_cat_family family, uint8_t addr,
+				uint8_t *out, size_t cap);
+
+/** @brief What a frequency answer said. */
+typedef struct {
+	uint64_t hz;
+	uint8_t addr;      /**< CI-V: the radio that answered. */
+	unsigned digits;   /**< Kenwood, Yaesu: digits it used. */
+} ardop_cat_freq;
+
+/**
+ * @brief Look for a frequency answer in @p n bytes; as ardop_cat_parse_reply(),
+ *        with ::ARDOP_CAT_ACK meaning @p f is filled in.
+ */
+ardop_cat_reply ardop_cat_parse_freq(ardop_cat_family family, uint8_t addr,
+				     const uint8_t *buf, size_t n,
+				     size_t *consumed, ardop_cat_freq *f);
+
+/** @brief Whether @p family confirms a keying command. Only CI-V does. */
 bool ardop_cat_is_acknowledged(ardop_cat_family family);
 
 /** @brief The spec keyword for @p family: "civ", "kenwood", "yaesu". */

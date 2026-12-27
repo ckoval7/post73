@@ -279,7 +279,7 @@ static void test_cat_replies(void **state)
 	 * silently treated as confirmation. */
 	assert_false(ardop_cat_is_acknowledged(ARDOP_CAT_KENWOOD));
 	assert_true(ardop_cat_is_acknowledged(ARDOP_CAT_CIV));
-	assert_true(ardop_cat_is_acknowledged(ARDOP_CAT_YAESU));
+	assert_false(ardop_cat_is_acknowledged(ARDOP_CAT_YAESU));
 
 	/* Yaesu complains only on failure. */
 	assert_int_equal(ardop_cat_parse_reply(ARDOP_CAT_YAESU, 0,
@@ -298,6 +298,58 @@ static void test_cat_replies(void **state)
  * like we need 4." Every interface in the field has been tested against that,
  * and with no hardware here, preferring the datasheet would be a guess.
  */
+static void test_cat_frequency(void **state)
+{
+	(void)state;
+	uint8_t f[ARDOP_CAT_FRAME_MAX];
+
+	/* CI-V: ten BCD digits, least significant pair first. */
+	const uint8_t set[] = {0xFE, 0xFE, 0xB6, 0xE0, 0x05,
+			       0x00, 0x35, 0x10, 0x07, 0x00, 0xFD};
+	assert_int_equal(ardop_cat_set_freq_frame(ARDOP_CAT_CIV, 0xB6, 7103500,
+						  0, f, sizeof f), sizeof set);
+	assert_memory_equal(f, set, sizeof set);
+
+	/* The echo of the question, then the answer. */
+	const uint8_t in[] = {0xFE, 0xFE, 0xB6, 0xE0, 0x03, 0xFD,
+			      0xFE, 0xFE, 0xE0, 0xB6, 0x03,
+			      0x21, 0x43, 0x07, 0x14, 0x00, 0xFD};
+	size_t used = 0;
+	ardop_cat_freq got;
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_CIV, 0xB6, in, sizeof in,
+					      &used, &got), ARDOP_CAT_IGNORE);
+	assert_int_equal(used, 6);
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_CIV, 0, in + 6,
+					      sizeof in - 6, &used, &got),
+			 ARDOP_CAT_ACK);
+	assert_int_equal(got.hz, 14074321);
+	assert_int_equal(got.addr, 0xB6);
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_CIV, 0x94, in + 6,
+					      sizeof in - 6, &used, &got),
+			 ARDOP_CAT_IGNORE);
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_CIV, 0xB6, in + 6,
+					      sizeof in - 7, &used, &got),
+			 ARDOP_CAT_INCOMPLETE);
+
+	/* Kenwood and Yaesu differ only in digits. */
+	assert_int_equal(ardop_cat_set_freq_frame(ARDOP_CAT_KENWOOD, 0, 7103500,
+						  11, f, sizeof f), 14);
+	assert_memory_equal(f, "FA00007103500;", 14);
+	assert_int_equal(ardop_cat_set_freq_frame(ARDOP_CAT_YAESU, 0, 7103500, 9,
+						  f, sizeof f), 12);
+	assert_memory_equal(f, "FA007103500;", 12);
+	assert_int_equal(ardop_cat_set_freq_frame(ARDOP_CAT_YAESU, 0, 144000000,
+						  8, f, sizeof f), 0);
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_YAESU, 0,
+					      (const uint8_t *)"FA014074321;",
+					      12, &used, &got), ARDOP_CAT_ACK);
+	assert_int_equal(got.hz, 14074321);
+	assert_int_equal(got.digits, 9);
+	assert_int_equal(ardop_cat_parse_freq(ARDOP_CAT_YAESU, 0,
+					      (const uint8_t *)"?;", 2, &used,
+					      &got), ARDOP_CAT_NAK);
+}
+
 static void test_cm108_report_bytes(void **state)
 {
 	(void)state;
@@ -495,6 +547,7 @@ int main(void)
 		cmocka_unit_test(test_parse_cm108),
 		cmocka_unit_test(test_cat_frames),
 		cmocka_unit_test(test_cat_replies),
+		cmocka_unit_test(test_cat_frequency),
 		cmocka_unit_test(test_cm108_report_bytes),
 		cmocka_unit_test(test_cm108_chip_table),
 		cmocka_unit_test(test_cm108_auto_policy),

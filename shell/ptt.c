@@ -48,6 +48,8 @@ struct ardop_ptt {
 #else
 	int serial_fd;
 #endif
+	uint64_t freq_hz;       /* CAT: last known frequency. */
+	unsigned freq_digits;   /* CAT: digits in the radio's own answer. */
 	ardop_socket rig;   /* rigctld, or ARDOP_SOCKET_INVALID. */
 	ardop_cm108 *hid;   /* CM108, or NULL. */
 };
@@ -547,6 +549,13 @@ static void serial_close(ardop_ptt *p)
 #endif
 }
 
+static void serial_discard(ardop_ptt *p)
+{
+	uint8_t junk[64];
+	for (int i = 0; i < 64 && serial_read(p, junk, sizeof junk) > 0; i++)
+		;
+}
+
 /* --- native CAT ------------------------------------------------------------ */
 
 /*
@@ -554,9 +563,9 @@ static void serial_close(ardop_ptt *p)
  *
  * The reply is waited for, on the same 200 ms budget the rigctld path uses and
  * for the same reason: a CAT link that has died must become a fault rather than
- * a silent no-transmission. Kenwood answers nothing, so there is nothing to wait
- * for and ardop_cat_is_acknowledged says so rather than treating silence as
- * success.
+ * a silent no-transmission. Kenwood and Yaesu answer nothing when all is well, so
+ * there is nothing to wait for; ardop_ptt_open proves those links by asking for
+ * the frequency instead.
  */
 static void cat_set(ardop_ptt *p, bool key)
 {
@@ -569,6 +578,8 @@ static void cat_set(ardop_ptt *p, bool key)
 		return;
 	}
 
+	/* A late answer to an earlier command must not pass for this one's. */
+	serial_discard(p);
 	if (!serial_write(p, frame, n)) {
 		fprintf(stderr, "ptt: %s write failed\n",
 			ardop_cat_family_str(fam));
@@ -583,34 +594,28 @@ static void cat_set(ardop_ptt *p, bool key)
 	uint8_t buf[64];
 	size_t len = 0;
 	for (;;) {
-		size_t got = serial_read(p, buf + len, sizeof buf - len);
-		if (got > 0) {
-			len += got;
-			size_t consumed = 0;
-			ardop_cat_reply r = ardop_cat_parse_reply(
-				fam, p->cfg.civ_addr, buf, len, &consumed);
-			if (r == ARDOP_CAT_ACK)
-				return;
-			if (r == ARDOP_CAT_NAK) {
-				fprintf(stderr, "ptt: the radio refused the "
-					"%s keying command\n",
-					ardop_cat_family_str(fam));
-				p->fault = ARDOP_FAULT_PTT_LOST;
-				return;
-			}
-			if (r == ARDOP_CAT_IGNORE && consumed > 0 &&
-			    consumed <= len) {
-				/* A rig with CI-V transceive enabled echoes our
-				 * own command back before answering it. Skip it
-				 * and keep reading, rather than reporting
-				 * success the radio has not given. */
-				memmove(buf, buf + consumed, len - consumed);
-				len -= consumed;
-				continue;
-			}
-			if (len >= sizeof buf)
-				len = 0;   /* resynchronise */
+		len += serial_read(p, buf + len, sizeof buf - len);
+		size_t consumed = 0;
+		ardop_cat_reply r;
+		/* A radio with CI-V echo on sends our own command back before
+		 * answering it, often in the same read. Skip it, rather than
+		 * reporting success the radio has not given. */
+		while ((r = ardop_cat_parse_reply(fam, p->cfg.civ_addr, buf, len,
+						  &consumed))
+		       == ARDOP_CAT_IGNORE && consumed > 0) {
+			memmove(buf, buf + consumed, len - consumed);
+			len -= consumed;
 		}
+		if (r == ARDOP_CAT_ACK)
+			return;
+		if (r == ARDOP_CAT_NAK) {
+			fprintf(stderr, "ptt: the radio refused the %s keying "
+				"command\n", ardop_cat_family_str(fam));
+			p->fault = ARDOP_FAULT_PTT_LOST;
+			return;
+		}
+		if (len >= sizeof buf)
+			len = 0;   /* resynchronise */
 		if (ardop_mono_ms() > deadline) {
 			fprintf(stderr, "ptt: the radio did not answer the %s "
 				"keying command within 200 ms\n",
@@ -620,6 +625,120 @@ static void cat_set(ardop_ptt *p, bool key)
 		}
 		ardop_sleep_ms(2);
 	}
+}
+
+/*
+ * Ask the radio its frequency. Unlike a keying command, no answer is not a
+ * fault: the radio may be busy, and nothing on the air depends on it.
+ */
+static bool cat_read_freq(ardop_ptt *p, uint8_t addr, uint64_t wait_ms,
+			  ardop_cat_freq *f)
+{
+	ardop_cat_family fam = (ardop_cat_family)p->cfg.cat_family;
+	uint8_t frame[ARDOP_CAT_FRAME_MAX];
+	size_t n = ardop_cat_get_freq_frame(fam, addr, frame, sizeof frame);
+
+	serial_discard(p);
+	if (n == 0 || !serial_write(p, frame, n))
+		return false;
+
+	uint64_t deadline = ardop_mono_ms() + wait_ms;
+	uint8_t buf[64];
+	size_t len = 0;
+	while (ardop_mono_ms() <= deadline) {
+		len += serial_read(p, buf + len, sizeof buf - len);
+		size_t used = 0;
+		ardop_cat_reply r;
+		while ((r = ardop_cat_parse_freq(fam, addr, buf, len, &used, f))
+		       == ARDOP_CAT_IGNORE && used > 0) {
+			memmove(buf, buf + used, len - used);
+			len -= used;
+		}
+		if (r == ARDOP_CAT_ACK)
+			return true;
+		if (r == ARDOP_CAT_NAK)
+			return false;
+		if (len == sizeof buf)
+			len = 0;   /* noise; resynchronise */
+		ardop_sleep_ms(2);
+	}
+	return false;
+}
+
+/*
+ * Find the CI-V address of a radio the operator did not give one for. A radio
+ * does not have to answer the broadcast address, so the likely ones are tried
+ * too. Leaves the address alone if nothing answers.
+ */
+static void civ_find_address(ardop_ptt *p)
+{
+	static const uint8_t kTry[] = {
+		ARDOP_CIV_DEFAULT_ADDR,
+		0x94,   /* IC-7300 */
+		0xB6,   /* IC-7300MK2 */
+		0xA4,   /* IC-705, Xiegu */
+		0x98,   /* IC-7610 */
+		0xA2,   /* IC-9700 */
+		0x88,   /* IC-7100 */
+	};
+	for (size_t i = 0; i < sizeof kTry; i++) {
+		ardop_cat_freq f;
+		if (cat_read_freq(p, kTry[i], 150, &f)) {
+			p->cfg.civ_addr = f.addr;
+			return;
+		}
+	}
+}
+
+bool ardop_ptt_has_freq(const ardop_ptt *p)
+{
+	return p && p->cfg.method == ARDOP_PTT_CAT;
+}
+
+uint64_t ardop_ptt_get_freq(ardop_ptt *p)
+{
+	if (!ardop_ptt_has_freq(p))
+		return 0;
+	if (p->keyed)
+		return p->freq_hz;
+
+	ardop_cat_freq f;
+	if (!cat_read_freq(p, p->cfg.civ_addr, 200, &f))
+		return 0;
+	p->freq_hz = f.hz;
+	p->freq_digits = f.digits;
+	return f.hz;
+}
+
+bool ardop_ptt_set_freq(ardop_ptt *p, uint64_t hz)
+{
+	/* The read first is what tells a Yaesu's digit count. */
+	if (!ardop_ptt_has_freq(p) || p->keyed || ardop_ptt_get_freq(p) == 0)
+		return false;
+
+	ardop_cat_family fam = (ardop_cat_family)p->cfg.cat_family;
+	uint8_t frame[ARDOP_CAT_FRAME_MAX];
+	size_t n = ardop_cat_set_freq_frame(fam, p->cfg.civ_addr, hz,
+					    p->freq_digits, frame, sizeof frame);
+	if (n == 0 || !serial_write(p, frame, n))
+		return false;
+
+	/* Reading it back is the one check every family offers. Radios need a
+	 * moment to act, and some round to 10 Hz. */
+	bool tuned = false;
+	for (int i = 0; i < 3 && !tuned; i++) {
+		ardop_sleep_ms(20);
+		uint64_t now = ardop_ptt_get_freq(p);
+		uint64_t off = now > hz ? now - hz : hz - now;
+		tuned = now != 0 && off < 10;
+	}
+
+	/* Not every CI-V radio has this command. One that refuses is left in the
+	 * mode the operator chose. */
+	n = ardop_cat_usb_data_frame(fam, p->cfg.civ_addr, frame, sizeof frame);
+	if (tuned && n > 0)
+		(void)serial_write(p, frame, n);
+	return tuned;
 }
 
 /* --- lifecycle ------------------------------------------------------------- */
@@ -684,12 +803,25 @@ ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg)
 			free(p);
 			return NULL;
 		}
+		if (cfg->cat_family == ARDOP_CAT_CIV
+		    && cfg->civ_addr == ARDOP_CIV_DEFAULT_ADDR)
+			civ_find_address(p);
 		snprintf(p->describe, sizeof(p->describe), "%s:%s@%02x",
 			 ardop_cat_family_str((ardop_cat_family)cfg->cat_family),
-			 cfg->target, cfg->civ_addr);
+			 cfg->target, p->cfg.civ_addr);
 		/* Prove the link now rather than at the first transmission, the
 		 * same way the rigctld path does. */
 		cat_set(p, false);
+		if (!ardop_cat_is_acknowledged((ardop_cat_family)cfg->cat_family)
+		    && p->fault == ARDOP_FAULT_NONE
+		    && ardop_ptt_get_freq(p) == 0) {
+			fprintf(stderr, "ptt: no answer from a %s radio on %s; "
+				"check the port and its speed\n",
+				ardop_cat_family_str(
+					(ardop_cat_family)cfg->cat_family),
+				cfg->target);
+			p->fault = ARDOP_FAULT_PTT_LOST;
+		}
 		if (p->fault != ARDOP_FAULT_NONE) {
 			serial_close(p);
 			free(p);

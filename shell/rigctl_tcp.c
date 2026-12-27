@@ -80,7 +80,7 @@ size_t ardop_rigctl_answer(const ardop_rigctl_ops *ops, const char *line,
 	} else if (!strcmp(name, "\\chk_vfo")) {
 		reply = "0\n";
 	} else if (!strcmp(name, "dump_caps") || !strcmp(name, "\\dump_caps")) {
-		reply = "Model name: ardopb TCI bridge\n";
+		reply = "Model name: ardopb\n";
 	}
 
 	int w = snprintf(out, cap, "%s", reply);

@@ -187,7 +187,9 @@ static void usage(const char *me)
 		"  --audio-backend  force one audio API: alsa, pulseaudio,\n"
 		"                   jack, wasapi, coreaudio ... Auto-selected\n"
 		"                   otherwise; use alsa to bypass PulseAudio.\n"
-		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT\n"
+		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT |\n"
+		"                   civ:DEV[:BAUD][@ADDR] | kenwood:DEV[:BAUD] |\n"
+		"                   yaesu:DEV[:BAUD] | cm108\n"
 		"                   (a bare device path means rts:).\n"
 		"  --tci            a radio over TCI, such as Thetis: audio,\n"
 		"                   keying and tuning on one connection, with\n"
@@ -196,8 +198,9 @@ static void usage(const char *me)
 		"  --tci-tail MS    how long to stay keyed after the last\n"
 		"                   sample (default 80). Raise it if the far\n"
 		"                   end misses the end of transmissions.\n"
-		"  --rigctl PORT    with --tci: let Pat tune the radio through\n"
-		"                   the modem, as if it were rigctld.\n"
+		"  --rigctl PORT    with --tci or CAT keying: let Pat tune\n"
+		"                   the radio through the modem, as if it were\n"
+		"                   rigctld.\n"
 		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
 		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
@@ -219,6 +222,22 @@ static void usage(const char *me)
 
 /* Which backend --null / --audio selected. */
 enum backend_kind { BACKEND_NULL, BACKEND_MA, BACKEND_TCI };
+
+/* rigctl_tcp.h's view of a radio on a CAT link. */
+static uint64_t cat_get_freq(void *ctx)
+{
+	return ardop_ptt_get_freq(ctx);
+}
+
+static bool cat_set_freq(void *ctx, uint64_t hz)
+{
+	return ardop_ptt_set_freq(ctx, hz);
+}
+
+static bool cat_get_ptt(void *ctx)
+{
+	return ardop_ptt_keyed(ctx);
+}
 
 /* rigctl_tcp.h's view of the TCI backend. */
 static uint64_t rig_get_freq(void *ctx)
@@ -382,11 +401,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "--tci keys the radio itself; leave out --ptt\n");
 		return 2;
 	}
-	if (rigctl_port != 0 && kind != BACKEND_TCI) {
-		fprintf(stderr, "--rigctl needs --tci\n");
-		return 2;
-	}
-
 	/* --log DIR is sugar for --capture/--record sharing one timestamp, so
 	 * the two files can never drift apart the way a hand-picked pair of
 	 * names can (a session recorded under one callsign's filename that
@@ -453,6 +467,12 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
+	if (rigctl_port != 0 && kind != BACKEND_TCI && !ardop_ptt_has_freq(ptt)) {
+		fprintf(stderr, "--rigctl needs --tci, or --ptt with civ:, "
+			"kenwood: or yaesu:\n");
+		ardop_ptt_close(ptt);
+		return 2;
+	}
 
 	/* Build the backend and its ops. */
 	ardop_platform_ops ops;
@@ -500,8 +520,18 @@ int main(int argc, char **argv)
 			.set_freq = rig_set_freq,
 			.get_ptt = rig_get_ptt,
 		};
+		if (kind != BACKEND_TCI)
+			ro = (ardop_rigctl_ops){
+				.ctx = ptt,
+				.get_freq = cat_get_freq,
+				.set_freq = cat_set_freq,
+				.get_ptt = cat_get_ptt,
+			};
 		rig = ardop_rigctl_tcp_open(rigctl_port, &ro);
 		if (!rig) {
+			if (mb)
+				ardop_backend_ma_close(mb);
+			ardop_ptt_close(ptt);
 			ardop_backend_tci_close(tb);
 			return 1;
 		}
