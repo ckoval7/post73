@@ -18,6 +18,13 @@ bool write(const QString &file, const QJsonDocument &doc);
 struct Settings {
 	QString callsign;
 	QString locator;
+	/** Ardop is this app's own. The others are separate programs that speak
+	 *  VARA's interface, and have the radio's audio; the app tunes and keys. */
+	enum class Modem { Ardop, Mercury, Vara };
+	Modem modem = Modem::Ardop;
+	bool runMercury = true;             /**< Start it, rather than find it at modemHost. */
+	QString modemHost = QStringLiteral("127.0.0.1");
+	int modemPort = 8300;
 	enum class Radio { Thetis, Icom, Kenwood, Yaesu, Flrig };
 	Radio radio = Radio::Thetis;
 	QString audioIn, audioOut;          /**< Sound device ids, unless Thetis. */
@@ -42,6 +49,11 @@ struct Settings {
 	QString distance(double km) const;
 
 	bool usesSerial() const { return radio == Radio::Icom || radio == Radio::Kenwood || radio == Radio::Yaesu; }
+	bool startsMercury() const { return modem == Modem::Mercury && runMercury; }
+	/** A sound card is chosen here, for whichever modem this app starts. */
+	bool usesSound() const { return modem == Modem::Ardop ? radio != Radio::Thetis : startsMercury(); }
+	QString modemName() const;
+	QString modemKey() const;          /**< "ardop", "mercury" or "vara". */
 	QString radioName() const;          /**< "Icom over USB" and so on. */
 	QStringList radioArgs() const;      /**< The modem's options for it. */
 };

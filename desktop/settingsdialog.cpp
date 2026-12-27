@@ -105,6 +105,23 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_drive->setSuffix(" %");
 	m_drive->setButtonSymbols(QAbstractSpinBox::NoButtons);
 	m_drive->setValue(s.drive);
+	m_modem = new QComboBox;             /* In the order of Settings::Modem. */
+	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("VARA HF (untested, not supported)")});
+	m_modem->setCurrentIndex(int(s.modem));
+	m_mercury = new QComboBox;
+	m_mercury->addItems({tr("Started by this app"), tr("Already running")});
+	m_mercury->setCurrentIndex(s.runMercury ? 0 : 1);
+	m_modemHost = new QLineEdit(s.modemHost);
+	m_modemPort = new QSpinBox;
+	m_modemPort->setRange(1, 65534);
+	m_modemPort->setValue(s.modemPort);
+	m_modemPort->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	m_modemAddress = new QWidget;
+	auto *modemAddress = new QHBoxLayout(m_modemAddress);
+	modemAddress->setContentsMargins(0, 0, 0, 0);
+	modemAddress->addWidget(m_modemHost, 3);
+	modemAddress->addWidget(m_modemPort, 1);
+	m_modemAddress->setMinimumHeight(m_modemHost->sizeHint().height());
 	m_units = new QComboBox;
 	m_units->addItems({tr("Miles"), tr("Kilometers")});
 	m_units->setCurrentIndex(s.miles ? 0 : 1);
@@ -145,6 +162,15 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_address->setMinimumHeight(m_host->sizeHint().height());
 	form->addRow(m_hint);
 	const int otherRow = form->rowCount();
+	form->addRow(heading(tr("Modem")));
+	form->addRow(tr("&Modem"), m_modem);
+	form->addRow(tr("Mercury is"), m_mercury);
+	form->addRow(tr("Modem's address and port"), m_modemAddress);
+	m_modemHint = hint(QString());
+	m_modemHint->setMinimumHeight(56);
+	m_modemHint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	m_modemHint->setOpenExternalLinks(true);
+	form->addRow(m_modemHint);
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
@@ -202,6 +228,8 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 		}
 		showRadio();
 	});
+	connect(m_modem, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
+	connect(m_mercury, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(&m_list, &QProcess::finished, this, [this] {
 		const Devices::Audio a = Devices::parseAudio(QString::fromUtf8(m_list.readAllStandardOutput()));
 		fill(m_in, a.inputs, m_base.audioIn, m_base.audioInName);
@@ -270,16 +298,46 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 }
 
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
-void SettingsDialog::showLevel(const QString &words) { m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words); }
+void SettingsDialog::showLevel(const QString &words)
+{
+	m_levelText->setText(modem() != Settings::Modem::Ardop ? tr("Not shown with %1").arg(settings().modemName())
+			     : words.isEmpty() ? tr("Nothing heard yet") : words);
+}
+
+void SettingsDialog::showModemChoice()
+{
+	const bool all = m_step == Everything, ardop = modem() == Settings::Modem::Ardop;
+	m_form->setRowVisible(m_mercury, all && modem() == Settings::Modem::Mercury);
+	m_form->setRowVisible(m_modemAddress, all && !ardop && !runsMercury());
+	m_form->setRowVisible(m_modemHint, all && !ardop);
+	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
+	m_form->setRowVisible(m_record, all && ardop);
+	const QString common = radio() == Settings::Radio::Thetis
+		? tr(" In Thetis, turn on VAC 1, because the sound does not go over TCI.") : QString();
+	if (runsMercury())
+		m_modemHint->setText((Station::mercury().isEmpty()
+			? tr("Mercury is not installed on this computer. Get it from "
+			     "<a href='https://github.com/Rhizomatica/mercury/releases'>its download page</a>.")
+			: tr("Mercury reaches only stations that also run Mercury. It uses the sound devices above."))
+			+ common);
+	else if (modem() == Settings::Modem::Mercury)
+		m_modemHint->setText(tr("In Mercury, choose the radio's sound devices and set PTT to None: "
+					"this app keys the radio.") + common);
+	else if (!ardop)
+		m_modemHint->setText(tr("Nobody has tested this. Start VARA HF yourself, choose the radio's sound "
+					"devices in it, and leave its PTT off: this app keys the radio.") + common);
+}
 
 void SettingsDialog::showRadio()
 {
+	showModemChoice();
+	const bool sound = modem() == Settings::Modem::Ardop ? radio() != Settings::Radio::Thetis : runsMercury();
 	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
 	m_form->setRowVisible(m_address, thetis || flrig);
 	m_form->setRowVisible(m_serial, !thetis && !flrig);
 	m_form->setRowVisible(m_baud, !thetis && !flrig);
-	m_form->setRowVisible(m_in, !thetis);
-	m_form->setRowVisible(m_out, !thetis);
+	m_form->setRowVisible(m_in, sound);
+	m_form->setRowVisible(m_out, sound);
 	switch (radio()) {
 	case Settings::Radio::Thetis:
 		m_hint->setText(tr("In Thetis, turn on Setup > Serial/Network/Midi CAT > Network > TCI "
@@ -299,7 +357,7 @@ void SettingsDialog::showRadio()
 		m_hint->setText(tr("Set the CAT speed to match the radio's menu, and put the radio in its data "
 				   "mode. Its own sound devices are usually called USB Audio CODEC."));
 	}
-	if (!thetis)
+	if (sound)
 		findDevices();
 	adjustSize();
 }
@@ -318,13 +376,15 @@ Settings SettingsDialog::settings() const
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.modem = modem();
+	s.runMercury = m_mercury->currentIndex() == 0;
+	s.modemHost = m_modemHost->text().trimmed();
+	s.modemPort = m_modemPort->value();
 	s.radio = radio();
 	if (s.radio == Settings::Radio::Thetis) {
 		s.tciHost = m_host->text().trimmed();
 		s.tciPort = m_port->value();
-		return s;
-	}
-	if (s.radio == Settings::Radio::Flrig) {
+	} else if (s.radio == Settings::Radio::Flrig) {
 		s.flrigHost = m_host->text().trimmed();
 		s.flrigPort = m_port->value();
 	} else {
@@ -364,12 +424,20 @@ bool SettingsDialog::check()
 	} else if (rig && s.usesSerial() && s.serialPort.isEmpty()) {
 		wrong = tr("Choose the CAT port the radio is connected to.");
 		where = m_serial;
-	} else if (rig && s.radio != Settings::Radio::Thetis && s.audioIn.isEmpty()) {
+	} else if (rig && s.usesSound() && s.audioIn.isEmpty()) {
 		wrong = tr("Choose the sound device that carries sound from the radio.");
 		where = m_in;
-	} else if (rig && s.radio != Settings::Radio::Thetis && s.audioOut.isEmpty()) {
+	} else if (rig && s.usesSound() && s.audioOut.isEmpty()) {
 		wrong = tr("Choose the sound device that carries sound to the radio.");
 		where = m_out;
+	} else if (rig && m_form->isRowVisible(m_modemAddress)
+		   && (s.modemHost.isEmpty() || s.modemHost.contains(' '))) {
+		wrong = tr("Enter the address of the computer running %1. "
+			   "It is 127.0.0.1 if that is this computer.").arg(s.modemName());
+		where = m_modemHost;
+	} else if (rig && s.startsMercury() && Station::mercury().isEmpty()) {
+		wrong = tr("Mercury is not installed. Install it first, or choose ARDOP.");
+		where = m_modem;
 	}
 	if (where) {
 		QMessageBox::information(this, windowTitle(), wrong);

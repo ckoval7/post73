@@ -112,7 +112,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	connectStation();
 
 	m_panel->setHeadersFirst(m_settings.headersFirst);
-	m_panel->setGateways(m_log.recent());
+	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
 	setModem(false, tr("Starting the modem"));
 	m_folders->setCurrentRow(Inbox);
 	updateActions();
@@ -357,7 +357,8 @@ void MainWindow::connectStation()
 {
 	connect(m_station, &Station::started, this, [this] {
 		m_pat->start(m_station->patPort());
-		m_telemetry->start("127.0.0.1", m_station->telemetryPort());
+		if (m_station->telemetryPort())
+			m_telemetry->start("127.0.0.1", m_station->telemetryPort());
 	});
 	connect(m_station, &Station::modemUp, this, [this] {
 		setModem(true, {});
@@ -473,7 +474,10 @@ void MainWindow::useSettings(const SettingsDialog &d)
 void MainWindow::applySettings()
 {
 	setWindowTitle(tr("Better ARDOP: %1").arg(m_settings.callsign));
-	m_panel->setRadio(m_settings.radioName());
+	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
+				  ? m_settings.radioName()
+				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));
+	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
 	setModem(false, tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
@@ -917,7 +921,10 @@ void MainWindow::setModem(bool up, const QString &why)
 	}());
 	m_stRadio->setText(up ? tr("Radio connected") : tr("Radio not connected"));
 	m_stChannel->clear();
-	m_panel->waterfall()->setMessage(up ? tr("Waiting for receive audio") : why);
+	m_panel->waterfall()->setMessage(
+		!up ? why
+		: m_settings.modem == Settings::Modem::Ardop ? tr("Waiting for receive audio")
+			: tr("No signal display with %1").arg(m_settings.modemName()));
 	m_panel->clearLevel();
 	updateSession();
 }
@@ -976,17 +983,17 @@ void MainWindow::findGateway()
 	if (d.exec() != QDialog::Accepted || !d.chosen(&g))
 		return;
 	m_log.use(g);
-	m_panel->setGateways(m_log.recent());
+	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
 	connectNow();
 }
 
 void MainWindow::enterGateway()
 {
-	EnterGatewayDialog d(m_hz, this);
+	EnterGatewayDialog d(m_settings.modemKey(), m_hz, this);
 	if (d.exec() != QDialog::Accepted)
 		return;
 	m_log.use(d.gateway());
-	m_panel->setGateways(m_log.recent());
+	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
 }
 
 void MainWindow::connectNow()
@@ -998,16 +1005,36 @@ void MainWindow::connectNow()
 		return;
 	}
 	m_log.use(m_gateway);
-	m_panel->setGateways(m_log.recent());
+	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
 	m_session = RadioPanel::Session::Calling;
 	m_answered = m_stopped = false;
 	m_progress.clear();
 	m_lastLog.clear();
 	updateSession();
 	const quint64 run = ++m_run;
-	m_pat->connectTo(m_gateway.url(), [this, run](bool ok, const QByteArray &why) {
+	dial([this, run](bool ok, const QByteArray &why) {
 		if (run == m_run)
 			sessionOver(ok, why);
+	});
+}
+
+/* Call m_gateway. Pat tunes the radio for ARDOP, and the app for other modems. */
+void MainWindow::dial(PatClient::Reply done)
+{
+	if (m_gateway.ardop() || m_gateway.dialKhz <= 0) {
+		m_pat->connectTo(m_gateway.url(), done);
+		return;
+	}
+	const quint64 run = m_run;
+	m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)), [this, run, done](bool ok) {
+		if (run != m_run)
+			return;
+		if (m_stopped)
+			done(false, {});
+		else if (!ok)
+			done(false, tr("The radio did not tune to %1.").arg(m_gateway.frequency()).toUtf8());
+		else
+			m_pat->connectTo(m_gateway.url(), done);
 	});
 }
 
@@ -1043,10 +1070,14 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection");
 	m_session = RadioPanel::Session::None;
 	m_progress.clear();
+	if (answered)
+		m_station->sessionEnded();
 	if (noAnswer && !stopped)
 		m_log.record(m_gateway, false);
 	refresh();
 	updateSession();
+	if (!ok && !stopped && !answered && !noAnswer)
+		m_station->recheckModem();
 	if (ok || stopped)
 		return;
 

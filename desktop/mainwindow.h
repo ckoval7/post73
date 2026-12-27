@@ -67,6 +67,7 @@ private:
 	void findGateway();
 	void enterGateway();
 	void connectNow();
+	void dial(PatClient::Reply done);
 	void stopSession();
 	void sessionOver(bool ok, const QByteArray &why);
 	void onStatus(bool dialing, bool connected);

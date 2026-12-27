@@ -37,10 +37,11 @@ QString whenText(const QDateTime &t, bool withTime)
 QString Gateway::url() const
 {
 	QUrlQuery q;
-	if (dialKhz > 0)
+	if (dialKhz > 0 && ardop())        /* Station::tune() does it for the others. */
 		q.addQueryItem("freq", QString::number(dialKhz, 'f', 3));
-	q.addQueryItem("bw", QStringLiteral("%1MAX").arg(bandwidth));
-	return QStringLiteral("ardop:///%1?%2").arg(call, q.toString());
+	q.addQueryItem("bw", QString::number(bandwidth) + (ardop() ? "MAX" : ""));
+	/* Pat knows Mercury only as a modem with VARA's interface. */
+	return QStringLiteral("%1:///%2?%3").arg(ardop() ? "ardop" : "varahf", call, q.toString());
 }
 
 QString Gateway::frequency() const { return frequencyText(quint64(std::llround(dialKhz * 1000))); }
@@ -75,13 +76,14 @@ QString Gateway::direction() const
 
 QJsonObject Gateway::toJson() const
 {
-	return {{"call", call}, {"khz", dialKhz}, {"bw", bandwidth}, {"km", km}, {"bearing", bearing}};
+	return {{"call", call}, {"modem", modem}, {"khz", dialKhz}, {"bw", bandwidth}, {"km", km}, {"bearing", bearing}};
 }
 
 Gateway Gateway::fromJson(const QJsonObject &o)
 {
 	Gateway g;
 	g.call = o["call"].toString();
+	g.modem = o["modem"].toString(g.modem);
 	g.dialKhz = o["khz"].toDouble();
 	g.bandwidth = o["bw"].toInt(500);
 	g.km = o["km"].toDouble(-1);
@@ -89,9 +91,10 @@ Gateway Gateway::fromJson(const QJsonObject &o)
 	return g;
 }
 
-Gateway Gateway::fromPat(const QJsonObject &o)
+Gateway Gateway::fromPat(const QJsonObject &o, const QString &modem)
 {
 	Gateway g;
+	g.modem = modem;
 	g.call = o["callsign"].toString();
 	g.km = o["distance"].toDouble(-1);
 	g.bearing = o["azimuth"].toDouble();
@@ -100,7 +103,7 @@ Gateway Gateway::fromPat(const QJsonObject &o)
 	QString bw = q.queryItemValue("bw");
 	g.bandwidth = bw.remove("MAX").remove("FORCED").toInt();
 	if (g.bandwidth <= 0)
-		g.bandwidth = 500;
+		g.bandwidth = g.ardop() ? 500 : 2300;
 	return g;
 }
 
@@ -121,6 +124,15 @@ void GatewayLog::save() const
 	Files::write(Files::path("gateways.json"), QJsonDocument(QJsonObject {
 		{"recent", r}, {"tries", m_tries},
 		{"last_connected", m_lastConnected.toUTC().toString(Qt::ISODate)}}));
+}
+
+QList<Gateway> GatewayLog::recent(const QString &modem) const
+{
+	QList<Gateway> l;
+	for (const Gateway &g : m_recent)
+		if (g.modem == modem)
+			l << g;
+	return l;
 }
 
 void GatewayLog::use(const Gateway &g)

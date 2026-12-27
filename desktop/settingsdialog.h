@@ -36,16 +36,19 @@ private:
 	void next();
 	void showStep(Step s);
 	bool check();                        /**< Says what is wrong with what is on show. */
+	void showModemChoice();              /**< Only the rows this modem uses. */
 	void showRadio();                    /**< Only the rows this radio uses. */
 	void findDevices();
 	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
+	Settings::Modem modem() const { return Settings::Modem(m_modem->currentIndex()); }
+	bool runsMercury() const { return modem() == Settings::Modem::Mercury && m_mercury->currentIndex() == 0; }
 	Settings m_base;
-	QLineEdit *m_call, *m_locator, *m_password, *m_host;
-	QSpinBox *m_port, *m_drive;
+	QLineEdit *m_call, *m_locator, *m_password, *m_host, *m_modemHost;
+	QSpinBox *m_port, *m_drive, *m_modemPort;
 	QFormLayout *m_form;
-	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out;
-	QWidget *m_address;
-	QLabel *m_hint, *m_stateText, *m_freqText, *m_levelText, *m_checkHint;
+	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_modem, *m_mercury;
+	QWidget *m_address, *m_modemAddress;
+	QLabel *m_hint, *m_modemHint, *m_stateText, *m_freqText, *m_levelText, *m_checkHint;
 	QWidget *m_checkPage;
 	QPushButton *m_ok, *m_back, *m_cancel;
 	QList<int> m_youRows, m_radioRows, m_otherRows;

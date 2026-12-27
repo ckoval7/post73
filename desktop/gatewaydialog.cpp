@@ -108,7 +108,7 @@ private:
 
 GatewayDialog::GatewayDialog(PatClient *pat, const GatewayLog *log, const Settings &s,
 			     bool canConnect, QWidget *parent)
-	: QDialog(parent), m_pat(pat), m_canConnect(canConnect)
+	: QDialog(parent), m_pat(pat), m_modem(s.modemKey()), m_canConnect(canConnect)
 {
 	setWindowTitle(tr("Find a gateway"));
 	resize(860, 540);
@@ -240,7 +240,7 @@ void GatewayDialog::load(bool download)
 	m_update->setEnabled(false);
 	m_note->setText(tr("Getting the list of gateways\u2026"));
 	const QPointer<GatewayDialog> self(this);
-	m_pat->gateways(download, [self](bool ok, const QByteArray &b) {
+	m_pat->gateways(m_modem, download, [self](bool ok, const QByteArray &b) {
 		if (!self)
 			return;
 		self->m_update->setEnabled(true);
@@ -251,14 +251,15 @@ void GatewayDialog::load(bool download)
 		}
 		QList<Gateway> l;
 		for (const QJsonValue &v : QJsonDocument::fromJson(b).array())
-			l << Gateway::fromPat(v.toObject());
+			l << Gateway::fromPat(v.toObject(), self->m_modem);
 		self->m_model->set(l);
 		self->selectionChanged();
 	});
 }
 
-EnterGatewayDialog::EnterGatewayDialog(quint64 dialHz, QWidget *parent) : QDialog(parent)
+EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent) : QDialog(parent)
 {
+	m_g.modem = modem;
 	setWindowTitle(tr("Enter a station"));
 	setMinimumWidth(420);
 	auto *call = new QLineEdit;
@@ -267,7 +268,7 @@ EnterGatewayDialog::EnterGatewayDialog(quint64 dialHz, QWidget *parent) : QDialo
 	if (dialHz)
 		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
 	auto *bw = new QComboBox;
-	for (int w : {200, 500, 1000, 2000})
+	for (int w : m_g.ardop() ? QList<int> {200, 500, 1000, 2000} : QList<int> {500, 2300, 2750})
 		bw->addItem(tr("%1 Hz").arg(w), w);
 	bw->setCurrentIndex(1);
 	auto *form = new QFormLayout;

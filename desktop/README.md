@@ -40,6 +40,31 @@ modem's options; `docs/thetis.md` and `docs/cat.md` explain those. The first run
 asks for the same settings one step at a time and then shows whether the radio
 answers.
 
+## Other modems
+
+File > Settings > Modem offers Mercury and VARA HF in place of ARDOP. ARDOP is the
+default, and the first-run setup does not mention the others.
+
+- [Mercury](https://github.com/Rhizomatica/mercury) is not included. If it is
+  installed, the app starts its console version out of sight, with the sound
+  devices chosen in Settings and a settings file of its own
+  (`mercury.ini` in the app's folder, rewritten each time). Or the app can use a
+  Mercury that is already running.
+- VARA HF has to be running already. Nobody has tested it with this app, and it is
+  not supported.
+
+Both have VARA's interface, which Pat calls `varahf`. The app still tunes and
+keys the radio, through `ardopb --rig-only`, so their own PTT must be off. With
+Thetis, their sound goes through VAC, not TCI. Three things differ from ARDOP:
+
+- Mercury reaches only stations that run Mercury, in a release that connects to
+  this one. Find a gateway lists those registered with the service code
+  `MERCURY`.
+- The app tunes the radio itself (`Station::tune()`) and leaves it on the
+  gateway's frequency. Pat would tune it back before Mercury sends its closing
+  station ID.
+- There is no waterfall or receive level.
+
 ## Files
 
 Settings, drafts, the address book, gateway history and logs are in

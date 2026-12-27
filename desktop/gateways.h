@@ -6,12 +6,18 @@
 
 struct Gateway {
 	QString call;
+	QString modem = QStringLiteral("ardop");   /**< Settings::modemKey() to call it with. */
 	double dialKhz = 0;
 	int bandwidth = 500;
 	double km = -1;            /**< -1 if unknown. */
 	double bearing = 0;
 
-	QString key() const { return QStringLiteral("%1@%2").arg(call).arg(dialKhz, 0, 'f', 3); }
+	bool ardop() const { return modem == QLatin1String("ardop"); }
+	QString key() const
+	{
+		return QStringLiteral("%1@%2").arg(call).arg(dialKhz, 0, 'f', 3)
+		       + (ardop() ? QString() : '/' + modem);
+	}
 	QString url() const;       /**< The form Pat dials. */
 	QString frequency() const; /**< As a radio shows it: 7.103.500 */
 	QString label() const;
@@ -19,7 +25,7 @@ struct Gateway {
 	QString direction() const;
 	QJsonObject toJson() const;
 	static Gateway fromJson(const QJsonObject &o);
-	static Gateway fromPat(const QJsonObject &o);
+	static Gateway fromPat(const QJsonObject &o, const QString &modem);
 };
 
 QString frequencyText(quint64 hz);
@@ -30,7 +36,7 @@ QString whenText(const QDateTime &t, bool withTime = true);
 class GatewayLog {
 public:
 	GatewayLog();
-	QList<Gateway> recent() const { return m_recent; }
+	QList<Gateway> recent(const QString &modem) const;
 	void use(const Gateway &g);
 	void record(const Gateway &g, bool answered);
 	QString lastTry(const Gateway &g) const;

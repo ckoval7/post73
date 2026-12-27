@@ -224,10 +224,10 @@ void PatClient::post(const MailMessage &m, Reply done)
 	finish(r, done);
 }
 
-void PatClient::gateways(bool download, Reply done)
+void PatClient::gateways(const QString &modem, bool download, Reply done)
 {
-	finish(m_net.get(request(download ? "rmslist?mode=ardop&force-download=true"
-					  : "rmslist?mode=ardop")), done);
+	finish(m_net.get(request("rmslist?mode=" + (modem == "vara" ? QStringLiteral("varahf") : modem)
+				 + (download ? "&force-download=true" : ""))), done);
 }
 
 void PatClient::reload(Reply done)

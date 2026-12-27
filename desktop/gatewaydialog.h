@@ -24,6 +24,7 @@ private:
 	void selectionChanged();
 
 	PatClient *m_pat;
+	QString m_modem;
 	bool m_canConnect;
 	GatewayModel *m_model;
 	GatewayFilter *m_filter;
@@ -37,7 +38,7 @@ private:
 class EnterGatewayDialog : public QDialog {
 	Q_OBJECT
 public:
-	explicit EnterGatewayDialog(quint64 dialHz, QWidget *parent = nullptr);
+	explicit EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent = nullptr);
 	Gateway gateway() const { return m_g; }
 
 private:
