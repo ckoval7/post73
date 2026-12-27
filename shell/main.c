@@ -189,7 +189,7 @@ static void usage(const char *me)
 		"                   otherwise; use alsa to bypass PulseAudio.\n"
 		"  --ptt SPEC       none | rts:DEV | dtr:DEV | rigctld:HOST:PORT |\n"
 		"                   civ:DEV[:BAUD][@ADDR] | kenwood:DEV[:BAUD] |\n"
-		"                   yaesu:DEV[:BAUD] | cm108\n"
+		"                   yaesu:DEV[:BAUD] | cm108 | flrig[:HOST:PORT]\n"
 		"                   (a bare device path means rts:).\n"
 		"  --tci            a radio over TCI, such as Thetis: audio,\n"
 		"                   keying and tuning on one connection, with\n"
@@ -198,7 +198,7 @@ static void usage(const char *me)
 		"  --tci-tail MS    how long to stay keyed after the last\n"
 		"                   sample (default 80). Raise it if the far\n"
 		"                   end misses the end of transmissions.\n"
-		"  --rigctl PORT    with --tci or CAT keying: let Pat tune\n"
+		"  --rigctl PORT    with --tci, CAT or flrig: let Pat tune\n"
 		"                   the radio through the modem, as if it were\n"
 		"                   rigctld.\n"
 		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
@@ -225,7 +225,7 @@ static void usage(const char *me)
 /* Which backend --null / --audio selected. */
 enum backend_kind { BACKEND_NULL, BACKEND_MA, BACKEND_TCI };
 
-/* rigctl_tcp.h's view of a radio on a CAT link. */
+/* rigctl_tcp.h's view of a radio on a CAT link or behind flrig. */
 static uint64_t cat_get_freq(void *ctx)
 {
 	return ardop_ptt_get_freq(ctx);
@@ -488,7 +488,7 @@ int main(int argc, char **argv)
 	}
 	if (rigctl_port != 0 && kind != BACKEND_TCI && !ardop_ptt_has_freq(ptt)) {
 		fprintf(stderr, "--rigctl needs --tci, or --ptt with civ:, "
-			"kenwood: or yaesu:\n");
+			"kenwood:, yaesu: or flrig\n");
 		ardop_ptt_close(ptt);
 		return 2;
 	}

@@ -3,12 +3,14 @@
 #include <stdint.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <cmocka.h>
 
 #include "setup.h"
 
 #include "shell/net.h"
+#include "shell/flrig.h"
 #include "shell/ptt.h"
 #include "shell/ptt_cat.h"
 #include "shell/ptt_cm108.h"
@@ -537,6 +539,101 @@ static void test_opening_a_missing_serial_port_fails(void **state)
 	assert_null(ardop_ptt_open(&c));
 }
 
+/* --- flrig ----------------------------------------------------------------- */
+
+static void test_parse_flrig(void **state)
+{
+	(void)state;
+	ardop_ptt_config c;
+
+	assert_true(ardop_ptt_parse("flrig", &c));
+	assert_int_equal(c.method, ARDOP_PTT_FLRIG);
+	assert_string_equal(c.target, "127.0.0.1");
+	assert_int_equal(c.port, 12345);
+
+	assert_true(ardop_ptt_parse("flrig:shack", &c));
+	assert_string_equal(c.target, "shack");
+	assert_int_equal(c.port, 12345);
+
+	assert_true(ardop_ptt_parse("flrig:shack:12346", &c));
+	assert_string_equal(c.target, "shack");
+	assert_int_equal(c.port, 12346);
+}
+
+static void test_flrig_request(void **state)
+{
+	(void)state;
+	char buf[768];
+	size_t n = ardop_flrig_request("rig.set_ptt", "i4", "1", buf, sizeof buf);
+	assert_int_equal(n, strlen(buf));
+	assert_int_equal(strncmp(buf, "POST /RPC2 HTTP/1.1\r\n", 21), 0);
+	assert_non_null(strstr(buf, "<methodName>rig.set_ptt</methodName>"));
+	assert_non_null(strstr(buf, "<value><i4>1</i4></value>"));
+
+	const char *len = strstr(buf, "Content-length: ");
+	const char *xml = strstr(buf, "\r\n\r\n");
+	assert_non_null(len);
+	assert_non_null(xml);
+	assert_int_equal(strtoul(len + 16, NULL, 10), strlen(xml + 4));
+
+	assert_int_equal(ardop_flrig_request("rig.get_vfo", NULL, NULL, buf, 40),
+			 0);
+}
+
+static void test_flrig_response(void **state)
+{
+	(void)state;
+	static const char kOk[] =
+		"HTTP/1.1 200 OK\r\nServer: XMLRPC++ 0.8\r\n"
+		"Content-length: 47\r\n\r\n"
+		"<params><param><value>14105000</value></param>\r\n";
+	const char *body = NULL;
+	char v[32];
+
+	/* However TCP splits it, the answer is complete only at the end. */
+	for (size_t n = 0; n < sizeof kOk - 2; n++) {
+		char part[sizeof kOk];
+		memcpy(part, kOk, n);
+		part[n] = '\0';
+		assert_int_equal(ardop_flrig_response(part, n, &body),
+				 ARDOP_FLRIG_INCOMPLETE);
+	}
+	assert_int_equal(ardop_flrig_response(kOk, sizeof kOk - 1, &body),
+			 ARDOP_FLRIG_OK);
+	assert_true(ardop_flrig_next_value(&body, v, sizeof v));
+	assert_string_equal(v, "14105000");
+	assert_false(ardop_flrig_next_value(&body, v, sizeof v));
+
+	static const char kFault[] =
+		"HTTP/1.1 200 OK\r\nContent-length: 15\r\n\r\n<fault></fault>";
+	assert_int_equal(ardop_flrig_response(kFault, sizeof kFault - 1, &body),
+			 ARDOP_FLRIG_BAD);
+	static const char kNotFound[] = "HTTP/1.1 404 Not Found\r\n\r\n";
+	assert_int_equal(ardop_flrig_response(kNotFound, sizeof kNotFound - 1,
+					      &body), ARDOP_FLRIG_BAD);
+	assert_int_equal(ardop_flrig_response("\r\n\r\n", 4, &body),
+			 ARDOP_FLRIG_BAD);
+}
+
+static void test_flrig_values(void **state)
+{
+	(void)state;
+	const char *xml = "<value><array><data><value>USB</value>"
+			  "<value><string>USB-D</string></value>"
+			  "<value></value><value><i4>1</i4></value>"
+			  "</data></array></value>";
+	char v[4];
+	assert_true(ardop_flrig_next_value(&xml, v, sizeof v));
+	assert_string_equal(v, "USB");
+	assert_true(ardop_flrig_next_value(&xml, v, sizeof v));
+	assert_string_equal(v, "USB");   /* cut to fit. */
+	assert_true(ardop_flrig_next_value(&xml, v, sizeof v));
+	assert_string_equal(v, "");
+	assert_true(ardop_flrig_next_value(&xml, v, sizeof v));
+	assert_string_equal(v, "1");
+	assert_false(ardop_flrig_next_value(&xml, v, sizeof v));
+}
+
 int main(void)
 {
 	ardop_test_setup();
@@ -555,6 +652,10 @@ int main(void)
 		cmocka_unit_test(test_rigctld_absent_fails_open),
 		cmocka_unit_test(test_none_is_always_openable),
 		cmocka_unit_test(test_opening_a_missing_serial_port_fails),
+		cmocka_unit_test(test_parse_flrig),
+		cmocka_unit_test(test_flrig_request),
+		cmocka_unit_test(test_flrig_response),
+		cmocka_unit_test(test_flrig_values),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
