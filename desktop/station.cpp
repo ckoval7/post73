@@ -328,7 +328,9 @@ bool Station::hasPassword() const
 bool Station::pickPorts()
 {
 	for (int tries = 0; tries < 60; tries++) {
-		const int base = tries == 0 ? 8515 : QRandomGenerator::global()->bounded(20000, 32000);
+		/* Not ARDOP's usual 8515: other programs look for things there, and the
+		 * modem takes only one visitor at a time. */
+		const int base = QRandomGenerator::global()->bounded(20000, 32000);
 		QTcpServer s[8];
 		bool ok = true;
 		for (int i = 0; ok && i < 8; i++)

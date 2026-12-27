@@ -141,16 +141,14 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	addressLabel->setBuddy(m_host);
 
 	/* One form for everything, so that the fields line up. */
-	auto *form = m_form = new QFormLayout;
+	auto *form = m_form = new FormLayout;
 	form->setHorizontalSpacing(16);
 	form->setVerticalSpacing(8);
-	form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-	form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
 	form->addRow(heading(tr("You")));
 	form->addRow(tr("&Callsign"), m_call);
 	form->addRow(tr("&Grid square"), m_locator);
 	form->addRow(tr("Winlink &password"), m_password);
-	const int radioRow = form->rowCount();
+	const int radioRow = form->rows();
 	form->addRow(heading(tr("Radio")));
 	form->addRow(tr("&Radio"), m_radio);
 	form->addRow(addressLabel, m_address);
@@ -164,7 +162,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 	m_address->setMinimumHeight(m_host->sizeHint().height());
 	form->addRow(m_hint);
-	const int otherRow = form->rowCount();
+	const int otherRow = form->rows();
 	form->addRow(heading(tr("Modem")));
 	form->addRow(tr("&Modem"), m_modem);
 	form->addRow(tr("Mercury is"), m_mercury);
@@ -177,11 +175,11 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
-	for (int i = 0; i < form->rowCount(); i++)
+	for (int i = 0; i < form->rows(); i++)
 		(i < radioRow ? m_youRows : i < otherRow ? m_radioRows : m_otherRows) << i;
 
 	m_checkPage = new QWidget;
-	auto *checks = new QFormLayout(m_checkPage);
+	auto *checks = new FormLayout(m_checkPage);
 	checks->setContentsMargins(0, 0, 0, 0);
 	checks->setHorizontalSpacing(16);
 	checks->setVerticalSpacing(12);
@@ -290,11 +288,9 @@ QWidget *SettingsDialog::callingPage()
 	m_tryCalls->setButtonSymbols(QAbstractSpinBox::NoButtons);
 
 	auto *page = new QWidget;
-	auto *f = new QFormLayout(page);
+	auto *f = new FormLayout(page);
 	f->setHorizontalSpacing(16);
 	f->setVerticalSpacing(10);
-	f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-	f->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
 	f->addRow(m_tryNext);
 	f->addRow(tr("&Bands"), m_anyBand);
 	f->addRow(tr("Meters"), m_bandBox);

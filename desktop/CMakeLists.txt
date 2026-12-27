@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(better-ardop VERSION 0.4.0 LANGUAGES C CXX)   # The installers read this version.
+project(better-ardop VERSION 0.4.1 LANGUAGES C CXX)   # The installers read this version.
 
 #
 # The Better ARDOP desktop app: Winlink mail over ARDOP in one window.
