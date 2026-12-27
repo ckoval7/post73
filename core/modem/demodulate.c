@@ -1292,6 +1292,9 @@ static void deliver_content_control(ardop_demod *d, ardop_event *events,
 void ardop_demod_memarq_reset(ardop_demod *d)
 {
 	memset(d->marq_count, 0, sizeof(d->marq_count));
+	/* Also the carriers already recovered: left set, one from the abandoned
+	 * frame would be taken as part of the frame now arriving. */
+	memset(d->carrier_ok, 0, sizeof(d->carrier_ok));
 	d->marq_type = -1;
 	d->marq_len = 0;
 	d->marq_tone_len = 0;
