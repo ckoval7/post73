@@ -8,12 +8,14 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
@@ -26,6 +28,8 @@
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <cmath>
+#include <utility>
 
 #include "addressbook.h"
 #include "composewindow.h"
@@ -113,7 +117,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	connectStation();
 
 	m_panel->setHeadersFirst(m_settings.headersFirst);
-	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, tr("Starting the modem"));
 	m_folders->setCurrentRow(Inbox);
 	updateActions();
@@ -173,6 +177,12 @@ void MainWindow::buildMenus()
 	m_findAct = add(radio, tr("&Find a gateway\u2026"), [this] { findGateway(); }, QKeySequence("Ctrl+G"));
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
 
+	radio->addSeparator();
+	m_internetAct = add(radio, tr("Get mail over the &internet"), [this] { connectInternet(); }, QKeySequence("Shift+F9"));
+	m_internetAct->setIcon(icon("internet"));
+	m_internetAct->setIconText(tr("Internet mail"));
+	m_internetAct->setToolTip(tr("Send and receive over the internet, without the radio"));
+
 	QMenu *tools = menuBar()->addMenu(tr("&Tools"));
 	m_guideAct = add(tools, tr("&Guided setup\u2026"), [this] { editSettings(true); });
 	QAction *book = add(tools, tr("&Address book"), [this] { openAddressBook(); }, QKeySequence("Ctrl+B"));
@@ -181,14 +191,7 @@ void MainWindow::buildMenus()
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
-	add(help, tr("&About Better ARDOP"), [this] {
-		QMessageBox::about(this, tr("About Better ARDOP"),
-			tr("<h3>Better ARDOP %2</h3><p>Winlink mail over HF radio.</p>"
-			   "<p>The modem is based on <a href='https://github.com/rfb/ardopb'>ardopb</a>. "
-			   "Winlink messaging is by <a href='https://getpat.io'>Pat</a>, "
-			   "\u00a9 Martin Hebnes Pedersen LA5NTA. Both use the MIT License. "
-			   "The window uses Qt %1, under the LGPL.</p>").arg(QLatin1String(qVersion()), QStringLiteral(APP_VERSION)));
-	});
+	add(help, tr("&About Better ARDOP"), [this] { about(); });
 
 	auto *bar = new QToolBar(tr("Toolbar"));
 	bar->setMovable(false);
@@ -202,6 +205,7 @@ void MainWindow::buildMenus()
 	bar->addAction(m_delete);
 	bar->addSeparator();
 	bar->addAction(book);
+	bar->addAction(m_internetAct);
 	auto *gap = new QWidget;
 	gap->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 	bar->addWidget(gap);
@@ -216,6 +220,54 @@ void MainWindow::buildMenus()
 	/* Mnemonics are for the menus only. */
 	for (QAction *a : {write, m_reply, m_forward, m_delete, book})
 		a->setIconText(a->text().remove('&'));
+}
+
+void MainWindow::about()
+{
+	QMessageBox b(this);
+	b.setWindowTitle(tr("About Better ARDOP"));
+	b.setIconPixmap(windowIcon().pixmap(64, 64));
+	b.setTextFormat(Qt::RichText);
+	b.setText(tr("<h3>Better ARDOP %1</h3><p>Winlink mail over HF radio, built on the work of others:</p>")
+			  .arg(QStringLiteral(APP_VERSION)));
+	b.setInformativeText(
+		tr("<p><b>Pat</b>, which handles the Winlink mail, is by Martin Hebnes Pedersen LA5NTA and "
+		   "contributors. <a href='https://getpat.io'>getpat.io</a></p>"
+		   "<p><b>ARDOP</b> was created by Rick Muething KN6KB. The modem here is based on "
+		   "<a href='https://github.com/rfb/ardopb'>ardopb</a> by Ryan Barber, which comes from "
+		   "<a href='https://github.com/pflarue/ardop'>ardopcf</a> by Peter LaRue AI7YN and "
+		   "ardopc by John Wiseman G8BPQ.</p>"
+		   "<p><b>Mercury</b>, which can be used in place of ARDOP, is by Rhizomatica and is installed "
+		   "separately. <a href='https://github.com/Rhizomatica/mercury'>github.com/Rhizomatica/mercury</a></p>"
+		   "<p>The window uses <b>Qt</b> %1, \u00a9 The Qt Company Ltd. and other contributors, "
+		   "under the GNU LGPL version 3. <a href='https://www.qt.io'>qt.io</a></p>"
+		   "<p>Pat, the ARDOP modems and Better ARDOP use the MIT License. Better ARDOP is not made "
+		   "or endorsed by any of these projects, or by Winlink.</p>").arg(QLatin1String(qVersion())));
+	auto *licenses = b.addButton(tr("Licenses"), QMessageBox::ActionRole);
+	b.addButton(QMessageBox::Close);
+	b.setDefaultButton(QMessageBox::Close);
+	b.exec();
+	if (b.clickedButton() != licenses)
+		return;
+
+	QFile f(QCoreApplication::applicationDirPath() + "/licenses/licenses.txt");
+	QDialog d(this);
+	d.setWindowTitle(tr("Credits and licenses"));
+	d.resize(760, 600);
+	auto *text = new QPlainTextEdit;
+	text->setReadOnly(true);
+	text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+	text->setPlainText(f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll())
+						       : tr("The license file is missing. It is part of every "
+							    "release: github.com/ckoval7/better-ardop"));
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+	connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+	auto *l = new QVBoxLayout(&d);
+	l->setContentsMargins(20, 16, 20, 16);
+	l->setSpacing(12);
+	l->addWidget(text);
+	l->addWidget(buttons);
+	d.exec();
 }
 
 void MainWindow::buildCentre()
@@ -356,6 +408,23 @@ void MainWindow::buildCentre()
 
 void MainWindow::connectStation()
 {
+	m_settle.setSingleShot(true);
+	m_settle.setInterval(3000);
+	connect(&m_settle, &QTimer::timeout, this, [this] {
+		if (canConnect())
+			call();
+		else
+			sessionOver(false, {});
+	});
+	m_busyWait.setSingleShot(true);
+	m_busyWait.setInterval(15000);
+	connect(&m_busyWait, &QTimer::timeout, this, [this] {
+		if (!m_trying || m_promptId.isEmpty())
+			return;
+		m_busySkip = true;
+		m_pat->answerPrompt(m_promptId, "abort");
+	});
+
 	connect(m_station, &Station::started, this, [this] {
 		m_pat->start(m_station->patPort());
 		if (m_station->telemetryPort())
@@ -418,6 +487,7 @@ void MainWindow::connectStation()
 		if (id != m_promptId)
 			return;
 		m_promptId.clear();
+		m_busyWait.stop();
 		if (m_prompt)
 			m_prompt->reject();
 		updateSession();
@@ -478,7 +548,7 @@ void MainWindow::applySettings()
 	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
 				  ? m_settings.radioName()
 				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));
-	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
@@ -491,6 +561,7 @@ void MainWindow::applySettings()
 void MainWindow::reloadPat(std::function<void(bool)> then)
 {
 	if (m_session != RadioPanel::Session::None || !m_settings.complete()) {
+		m_reloadLater = m_session != RadioPanel::Session::None;
 		if (then)
 			then(false);
 		return;
@@ -938,10 +1009,11 @@ void MainWindow::onLink(const LinkStatus &s)
 void MainWindow::updateSession()
 {
 	using S = RadioPanel::Session;
-	m_panel->setSession(m_session, canConnect());
+	m_panel->setSession(m_session, canConnect(), m_internet);
 	const bool idle = m_session == S::None;
 	m_connectAct->setEnabled(idle && canConnect());
 	m_stopAct->setEnabled(!idle);
+	m_internetAct->setEnabled(idle && m_pat->ready());
 	m_findAct->setEnabled(idle && m_pat->ready());
 	m_enterAct->setEnabled(idle);
 	m_settingsAct->setEnabled(idle);
@@ -956,16 +1028,27 @@ void MainWindow::updateSession()
 			note = tr("%1 messages waiting to send").arg(m_waiting);
 		break;
 	case S::Calling:
+		if (m_internet) {
+			session = tr("Connecting to Winlink over the internet");
+			note = session + tr("\u2026");
+			break;
+		}
 		session = tr("Calling %1").arg(m_gateway.call);
 		note = m_promptId.isEmpty() ? tr("Calling %1\u2026").arg(m_gateway.call)
 					    : tr("Waiting for a clear channel\u2026");
+		if (m_trying && m_total > 1)
+			session += tr(", %1 of %2").arg(m_called + (m_settle.isActive() ? 1 : 0)).arg(m_total);
+		if (m_settle.isActive())
+			note = (m_called ? tr("Next is %1\u2026") : tr("Tuning to %1\u2026")).arg(m_gateway.label());
+		else if (m_trying && m_promptId.isEmpty())
+			note = tr("Calling %1\u2026").arg(m_gateway.label());
 		break;
 	case S::Connected:
-		session = tr("Connected to %1").arg(m_gateway.call);
-		note = m_progress.isEmpty() ? tr("Connected to %1").arg(m_gateway.call) : m_progress;
+		session = m_internet ? tr("Connected to Winlink over the internet") : tr("Connected to %1").arg(m_gateway.call);
+		note = m_progress.isEmpty() ? session : m_progress;
 		break;
 	case S::Ending:
-		session = m_answered ? tr("Ending the session") : tr("Stopping the call");
+		session = m_answered || m_internet ? tr("Ending the session") : tr("Stopping the call");
 		note = session + tr("\u2026");
 		break;
 	}
@@ -979,12 +1062,17 @@ void MainWindow::updateSession()
 
 void MainWindow::findGateway()
 {
-	GatewayDialog d(m_pat, &m_log, m_settings, canConnect(), this);
+	Gateway here;
+	here.dialKhz = double(m_hz) / 1000;
+	/* Not everyone's antenna can follow the radio to another band. */
+	GatewayDialog d(m_pat, &m_log, m_settings, canConnect(), m_settings.anyBand ? QString() : here.band(), this);
 	Gateway g;
-	if (d.exec() != QDialog::Accepted || !d.chosen(&g))
+	const bool go = d.exec() == QDialog::Accepted && d.chosen(&g);
+	m_panel->setGateways(m_log, m_settings.modemKey());         /* Favorites may have changed. */
+	if (!go)
 		return;
 	m_log.use(g);
-	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	connectNow();
 }
 
@@ -994,7 +1082,7 @@ void MainWindow::enterGateway()
 	if (d.exec() != QDialog::Accepted)
 		return;
 	m_log.use(d.gateway());
-	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 }
 
 void MainWindow::connectNow()
@@ -1006,11 +1094,48 @@ void MainWindow::connectNow()
 		return;
 	}
 	m_log.use(m_gateway);
-	m_panel->setGateways(m_log.recent(m_settings.modemKey()));
+	m_panel->setGateways(m_log, m_settings.modemKey());
 	m_session = RadioPanel::Session::Calling;
-	m_answered = m_stopped = false;
+	m_answered = m_stopped = m_internet = false;
+	/* A station typed in by hand was called for itself, not for its mail. */
+	m_trying = m_settings.tryNext && m_gateway.km >= 0;
+	if (!m_trying) {
+		call();
+		return;
+	}
+	prepareToTry();
+	tuneAndCall();
+}
+
+/* The same mail, straight from Winlink's servers. Needs no modem and no radio. */
+void MainWindow::connectInternet()
+{
+	if (m_session != RadioPanel::Session::None || !m_pat->ready())
+		return;
+	m_gateway = Gateway();
+	m_gateway.call = tr("Winlink");
+	m_session = RadioPanel::Session::Calling;
+	m_internet = true;
+	m_answered = m_stopped = m_trying = m_busySkip = false;
 	m_progress.clear();
 	m_lastLog.clear();
+	updateSession();
+	const quint64 run = ++m_run;
+	/* The password here is the same for everyone. The account's own is asked
+	 * for, and never sent as it is, once the session has started. */
+	m_pat->connectTo(QStringLiteral("telnet://{mycall}:CMSTelnet@%1/wl2k").arg(m_settings.cms),
+			 [this, run](bool ok, const QByteArray &why) {
+				 if (run == m_run)
+					 sessionOver(ok, why);
+			 });
+}
+
+void MainWindow::call()
+{
+	m_progress.clear();
+	m_lastLog.clear();
+	m_busySkip = false;
+	m_called++;
 	updateSession();
 	const quint64 run = ++m_run;
 	dial([this, run](bool ok, const QByteArray &why) {
@@ -1022,12 +1147,13 @@ void MainWindow::connectNow()
 /* Call m_gateway. Pat tunes the radio for ARDOP, and the app for other modems. */
 void MainWindow::dial(PatClient::Reply done)
 {
+	const QString url = m_gateway.url(m_trying ? m_settings.tryCalls : 0);
 	if (m_gateway.ardop() || m_gateway.dialKhz <= 0) {
-		m_pat->connectTo(m_gateway.url(), done);
+		m_pat->connectTo(url, done);
 		return;
 	}
 	const quint64 run = m_run;
-	m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)), [this, run, done](bool ok) {
+	m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)), [this, run, url, done](bool ok) {
 		if (run != m_run)
 			return;
 		if (m_stopped)
@@ -1035,8 +1161,69 @@ void MainWindow::dial(PatClient::Reply done)
 		else if (!ok)
 			done(false, tr("The radio did not tune to %1.").arg(m_gateway.frequency()).toUtf8());
 		else
-			m_pat->connectTo(m_gateway.url(), done);
+			m_pat->connectTo(url, done);
 	});
+}
+
+/* Gets the list ready while the first gateway is being called. */
+void MainWindow::prepareToTry()
+{
+	m_queue.clear();
+	m_called = m_total = m_busy = m_closed = 0;
+	m_homeHz = m_hz;
+	const Gateway from = m_gateway;
+	m_pat->gateways(m_gateway.modem, false, [this, from](bool ok, const QByteArray &list) {
+		if (!ok || !m_trying || m_gateway.key() != from.key())
+			return;
+		m_queue = gatewaysToTry(Gateway::listFromPat(list, from.modem), from, m_settings, m_log,
+					QDateTime::currentDateTime(), &m_closed);
+		m_total = int(m_queue.size()) + 1;
+		updateSession();
+	});
+}
+
+/* After a call nobody answered. False when there is nobody left to call. */
+bool MainWindow::tryNext(bool noAnswer)
+{
+	if (m_busySkip)
+		m_busy++;
+	else if (!noAnswer)
+		return false;              /* Something is wrong here, not there. */
+	/* The list can be long enough for one to have closed since. */
+	while (!m_queue.isEmpty() && !m_queue.first().openAt(QDateTime::currentDateTime())) {
+		m_queue.removeFirst();
+		m_closed++;
+		m_total--;
+	}
+	if (m_queue.isEmpty() || !canConnect())
+		return false;
+	m_gateway = m_queue.takeFirst();
+	tuneAndCall();
+	return true;
+}
+
+/* Pat tunes the radio too, but puts it back after every call. Tuning first
+ * keeps the radio from going back and forth between bands. */
+void MainWindow::tuneAndCall()
+{
+	if (!m_gateway.ardop()) {          /* dial() waits for the radio itself. */
+		call();
+		return;
+	}
+	if (m_gateway.dialKhz > 0)
+		m_station->tune(quint64(std::llround(m_gateway.dialKhz * 1000)));
+	m_settle.start();
+	updateSession();
+}
+
+void MainWindow::endTrying()
+{
+	m_settle.stop();
+	m_busyWait.stop();
+	m_queue.clear();
+	if (m_trying && m_homeHz)
+		m_station->tune(m_homeHz);
+	m_trying = false;
 }
 
 void MainWindow::stopSession()
@@ -1045,10 +1232,14 @@ void MainWindow::stopSession()
 		return;
 	const bool again = m_session == RadioPanel::Session::Ending;
 	m_stopped = true;
+	if (m_settle.isActive()) {         /* Between two calls, so nothing to stop. */
+		sessionOver(false, {});
+		return;
+	}
 	if (!m_promptId.isEmpty())
 		m_pat->answerPrompt(m_promptId, "abort");
 	else
-		m_pat->disconnectNow(again || !m_answered);   /* Nobody to say goodbye to before an answer. */
+		m_pat->disconnectNow(!m_internet && (again || !m_answered));   /* Nobody to say goodbye to before an answer. */
 	m_session = RadioPanel::Session::Ending;
 	updateSession();
 }
@@ -1059,7 +1250,14 @@ void MainWindow::onStatus(bool dialing, bool connected)
 	if (!connected || m_answered || m_session == RadioPanel::Session::None)
 		return;
 	m_answered = true;
-	m_log.record(m_gateway, true);
+	if (m_internet)
+		m_log.connectedNow();
+	else
+		m_log.record(m_gateway, true);
+	if (m_trying) {
+		m_log.use(m_gateway);
+		m_panel->setGateways(m_log, m_settings.modemKey());
+	}
 	if (m_session == RadioPanel::Session::Calling)
 		m_session = RadioPanel::Session::Connected;
 	updateSession();
@@ -1068,18 +1266,25 @@ void MainWindow::onStatus(bool dialing, bool connected)
 void MainWindow::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_stopped, answered = m_answered;
-	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection");
+	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection")
+			      && !m_lastLog.contains("modem closed");
+	if (noAnswer && !stopped && !m_busySkip && !m_internet)
+		m_log.record(m_gateway, false);
+	if (m_trying && !answered && !stopped && tryNext(noAnswer))
+		return;
+	const bool triedAll = m_trying && !answered && (noAnswer || m_busySkip) && canConnect();
+	if (answered && !m_internet)
+		m_station->sessionEnded();       /* Before it is tuned back. */
+	endTrying();
 	m_session = RadioPanel::Session::None;
 	m_progress.clear();
-	if (answered)
-		m_station->sessionEnded();
-	if (noAnswer && !stopped)
-		m_log.record(m_gateway, false);
+	if (std::exchange(m_reloadLater, false))
+		reloadPat({});
 	refresh();
 	updateSession();
 	/* The modem itself may be gone. After a session, leave it alone until it has
 	 * sent its closing station ID. */
-	if (!ok && !stopped && !noAnswer)
+	if (!ok && !stopped && !noAnswer && !m_internet)
 		QTimer::singleShot(answered ? Station::kIdMs : 0, this, [this] {
 			if (m_session == RadioPanel::Session::None)
 				m_station->recheckModem();
@@ -1094,7 +1299,20 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 		reason = QString::fromUtf8(why);
 	auto *b = new QMessageBox(QMessageBox::Information, windowTitle(), QString(), QMessageBox::Ok, this);
 	b->setAttribute(Qt::WA_DeleteOnClose);
-	if (noAnswer) {
+	if (triedAll) {
+		QStringList about;
+		if (m_busy)
+			about << tr("Passed over because the channel stayed busy: %1.").arg(m_busy);
+		if (m_closed)
+			about << tr("Left out because they are off the air at this hour: %1.").arg(m_closed);
+		about << tr("You can change which gateways are tried in File > Settings.");
+		b->setText(m_called == 1 ? tr("%1 did not answer, and there is no other gateway to try.").arg(m_gateway.call)
+					 : tr("None of the %1 gateways answered.").arg(m_called));
+		b->setInformativeText(about.join(' '));
+	} else if (m_internet && !answered) {
+		b->setText(tr("Winlink could not be reached over the internet."));
+		b->setInformativeText(tr("Check the internet connection, then try again.\n\n%1").arg(reason));
+	} else if (noAnswer) {
 		b->setText(tr("%1 did not answer.").arg(m_gateway.call));
 		b->setInformativeText(tr("It may be off the air, busy, or out of range on this band."));
 	} else if (answered) {
@@ -1114,6 +1332,8 @@ void MainWindow::onPrompt(const QJsonObject &p)
 	const QString id = p["id"].toString(), kind = p["kind"].toString();
 	m_promptId = id;
 	if (kind == "busy-channel") {
+		if (m_trying)
+			m_busyWait.start();
 		updateSession();      /* Shown in the panel; Stop answers it. */
 		return;
 	}

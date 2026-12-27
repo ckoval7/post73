@@ -38,6 +38,12 @@ struct Settings {
 	int drive = 100;            /**< Transmit audio level, percent. */
 	bool miles = true;
 	bool headersFirst = false;  /**< Ask which messages to download. */
+	bool tryNext = true;        /**< Call the next gateway when one does not answer. */
+	bool anyBand = false;       /**< Then also on tryBands, not only the first one's band. */
+	QStringList tryBands {"80", "40", "30", "20"};
+	int tryCalls = 3;           /**< Calls to each gateway. */
+	double tryKm = 1609;        /**< No farther than this; 0 for any distance. */
+	QString cms = QStringLiteral("cms.winlink.org:8772");   /**< For mail over the internet. */
 	bool record = false;        /**< Have the modem record each session. */
 
 	static Settings load();

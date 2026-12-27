@@ -44,6 +44,9 @@ public:
 	void start(const Settings &s);       /**< Also restarts with new settings. */
 	void stop();                         /**< Blocks until both have stopped. */
 
+	/** Tunes the radio, trying again for a few seconds if it is busy. Waits for a closing ID. */
+	void tune(quint64 hz);
+
 	/** Writes Pat's settings; the caller then asks Pat to reload. */
 	bool writePatConfig(const Settings &s);
 	void setPassword(const QString &password);
@@ -61,7 +64,7 @@ public:
 	 */
 	void tune(quint64 hz, std::function<void(bool)> done);
 	/** A session with somebody is over, so an ID may still follow. */
-	void sessionEnded() { m_idUntil.setRemainingTime(kIdMs); }
+	void sessionEnded() { if (m_settings.modem != Settings::Modem::Ardop) m_idUntil.setRemainingTime(kIdMs); }
 	/** Look again whether Mercury or VARA is there, after a call that could not start. */
 	void recheckModem();
 	QString mailboxDir() const { return m_mailbox; }
@@ -103,4 +106,6 @@ private:
 	bool m_wanted = false, m_up = false;
 	bool m_radioUp = false, m_externalUp = false;   /* m_up is both. */
 	int m_patFailures = 0;
+	quint64 m_tuneTo = 0;
+	int m_tuneTries = 0;
 };

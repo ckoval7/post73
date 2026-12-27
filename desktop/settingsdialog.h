@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTabWidget>
 
 #include "settings.h"
 
@@ -39,12 +40,17 @@ private:
 	void showModemChoice();              /**< Only the rows this modem uses. */
 	void showRadio();                    /**< Only the rows this radio uses. */
 	void findDevices();
+	QWidget *callingPage();
 	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
 	Settings::Modem modem() const { return Settings::Modem(m_modem->currentIndex()); }
 	bool runsMercury() const { return modem() == Settings::Modem::Mercury && m_mercury->currentIndex() == 0; }
 	Settings m_base;
 	QLineEdit *m_call, *m_locator, *m_password, *m_host, *m_modemHost;
-	QSpinBox *m_port, *m_drive, *m_modemPort;
+	QSpinBox *m_port, *m_drive, *m_tryCalls, *m_tryFar, *m_modemPort;
+	QTabWidget *m_tabs;
+	QList<QCheckBox *> m_bands;
+	QComboBox *m_anyBand;
+	QWidget *m_bandBox;
 	QFormLayout *m_form;
 	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_modem, *m_mercury;
 	QWidget *m_address, *m_modemAddress;
@@ -55,5 +61,5 @@ private:
 	Step m_step = Everything;
 	bool m_up = false;
 	QProcess m_list;
-	QCheckBox *m_record;
+	QCheckBox *m_record, *m_tryNext;
 };

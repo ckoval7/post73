@@ -164,6 +164,19 @@ async def unanswered():
     await a.stop()
 
 
+async def busy_channel():
+    """The host is told, because Pat waits for a clear channel only if it is."""
+    ra, rb = Radio("A"), Radio("B")
+    await serve(ra, rb, BASE + 8, BASE + 9)
+    a = await Modem().start("N0AAA", BASE + 8, BASE + 32)
+    await asyncio.sleep(2)
+    ra.carrier = True
+    check(await until(lambda: "BUSY TRUE" in a.lines, 8), "a busy channel is reported")
+    ra.carrier = False
+    check(await until(lambda: a.lines and "BUSY FALSE" in a.lines, 15), "and that it is clear again")
+    await a.stop()
+
+
 async def silent_radio():
     """A radio that keys but never asks for audio has to be unkeyed."""
     ra, rb = Radio("A"), Radio("B")
@@ -197,14 +210,14 @@ async def power_off():
 async def rig_only():
     """Tuning and keying for another modem, which has the radio's audio."""
     ra, rb = Radio("A"), Radio("B")
-    await serve(ra, rb, BASE + 8, BASE + 9)
+    await serve(ra, rb, BASE + 40, BASE + 41)
     p = await asyncio.create_subprocess_exec(
-        ARDOPB, "N0AAA", "--rig-only", "--tci", f"127.0.0.1:{BASE + 8}",
-        "--rigctl", str(BASE + 32), "--parent", stdin=asyncio.subprocess.PIPE,
+        ARDOPB, "N0AAA", "--rig-only", "--tci", f"127.0.0.1:{BASE + 40}",
+        "--rigctl", str(BASE + 43), "--parent", stdin=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL)
     for _ in range(100):
         try:
-            r, w = await asyncio.open_connection("127.0.0.1", BASE + 32)
+            r, w = await asyncio.open_connection("127.0.0.1", BASE + 43)
             break
         except OSError:
             await asyncio.sleep(0.05)
@@ -226,12 +239,12 @@ async def rig_only():
           and await until(lambda: not ra.mox, 1), "rig only: unkeys")
     await ask("\\set_ptt 1")
     await until(lambda: ra.mox, 1)
-    await rig(BASE + 32, "t")
+    await rig(BASE + 43, "t")
     check(ra.mox, "rig only: another client leaving changes nothing")
     w.close()
     check(await until(lambda: not ra.mox, 1),
           "rig only: unkeys when the client that keyed goes away")
-    r, w = await asyncio.open_connection("127.0.0.1", BASE + 32)
+    r, w = await asyncio.open_connection("127.0.0.1", BASE + 43)
     await ask("\\set_ptt 1")
     await until(lambda: ra.mox, 1)
     p.stdin.close()
@@ -241,7 +254,8 @@ async def rig_only():
 
 
 async def main():
-    await asyncio.gather(session(), unanswered(), silent_radio(), power_off(), rig_only())
+    await asyncio.gather(session(), unanswered(), busy_channel(), silent_radio(), power_off(),
+                         rig_only())
     print(f"{check.failed} failed")
     return 1 if check.failed else 0
 

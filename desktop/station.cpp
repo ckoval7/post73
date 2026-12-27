@@ -175,6 +175,8 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			m_rigBuf.remove(0, nl + 1);
 			if (!ok)
 				continue;
+			if (hz == m_tuneTo)
+				m_tuneTo = 0;
 			emit frequency(hz);
 			if (m_tuned && hz == m_tuneHz) {
 				m_tuneTimer.stop();
@@ -220,6 +222,7 @@ QString Station::mercury()
 
 void Station::tune(quint64 hz, std::function<void(bool)> done)
 {
+	m_tuneTo = 0;
 	m_tuneHz = hz;
 	m_tuned = std::move(done);
 	m_tuneUntil.setRemainingTime(kTuneMs + qMax<qint64>(0, m_idUntil.remainingTime()));
@@ -502,12 +505,25 @@ void Station::recheckModem()
 	lookForModem();
 }
 
+void Station::tune(quint64 hz)
+{
+	m_tuneTo = hz;
+	m_tuneTries = 5;
+	pollRig();
+}
+
 void Station::pollRig()
 {
 	if (m_rig.state() == QAbstractSocket::UnconnectedState) {
 		m_rigBuf.clear();
 		m_rig.connectToHost(QHostAddress(QHostAddress::LocalHost), quint16(m_basePort + 3));
 	} else if (m_rig.state() == QAbstractSocket::ConnectedState) {
+		if (m_tuneTo && !m_idUntil.hasExpired())
+			;                  /* Not yet, or the ID goes out on the wrong frequency. */
+		else if (m_tuneTo && m_tuneTries-- > 0)
+			m_rig.write("\\set_freq " + QByteArray::number(m_tuneTo) + '\n');
+		else
+			m_tuneTo = 0;
 		m_rig.write("\\get_freq\n");
 	}
 }
