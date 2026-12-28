@@ -156,6 +156,25 @@ static ardop_link_input host_send_data(const uint8_t *data, size_t len)
 	return in;
 }
 
+enum { ROUNDS = 5, BLOCK = 800, REPLY = 18 };
+
+/* What a station has handed to its host so far. */
+struct inbox {
+	uint8_t data[2 * ROUNDS * BLOCK];
+	size_t len;
+};
+
+static void collect(struct inbox *in, const ardop_action *acts, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		if (acts[i].kind != ARDOP_ACT_DELIVER_DATA)
+			continue;
+		assert_true(in->len + acts[i].data_len <= sizeof in->data);
+		memcpy(in->data + in->len, acts[i].data, acts[i].data_len);
+		in->len += acts[i].data_len;
+	}
+}
+
 /*
  * Nothing is lost across a turnover, and nothing arrives twice.
  *
@@ -181,7 +200,6 @@ static void test_loopback_turnover_loses_nothing(void **state)
 
 	/* What A sends, patterned so that a mis-ordered or repeated frame is
 	 * visible and not merely a length mismatch. */
-	enum { ROUNDS = 5, BLOCK = 800, REPLY = 18 };
 	static uint8_t payload[ROUNDS * BLOCK];
 	for (size_t i = 0; i < sizeof payload; i++)
 		payload[i] = (uint8_t)(i * 31u + (i >> 8) * 7u);
@@ -189,8 +207,10 @@ static void test_loopback_turnover_loses_nothing(void **state)
 
 	/* Follow the single frame in flight, whichever way it is going, and
 	 * collect everything either station hands to its host. */
-	static uint8_t at_a[2 * ROUNDS * REPLY], at_b[2 * sizeof payload];
-	size_t len_a = 0, len_b = 0, blocks = 0, replies = 0;
+	static struct inbox at_a;
+	static struct inbox at_b;
+	size_t blocks = 0;
+	size_t replies = 0;
 	int turnovers = 0;
 	struct station *rx = &b;
 
@@ -199,43 +219,34 @@ static void test_loopback_turnover_loses_nothing(void **state)
 		 * B's has a reply in the middle of each block, so A goes idle
 		 * with B wanting the link, and the other way round. */
 		ardop_action queued[4];
-		if (blocks < ROUNDS && len_a == blocks * REPLY) {
+		if (blocks < ROUNDS && at_a.len == blocks * REPLY) {
 			ardop_link_input in = host_send_data(
 				payload + blocks++ * BLOCK, BLOCK);
 			(void)ardop_link_step(&a.link, &in, g_now, queued, 4);
 		}
-		if (replies < blocks && len_b > replies * BLOCK) {
+		if (replies < blocks && at_b.len > replies * BLOCK) {
 			ardop_link_input in = host_send_data(reply, REPLY);
 			(void)ardop_link_step(&b.link, &in, g_now, queued, 4);
 			replies++;
 		}
 
 		size_t n = hop(rx, send, acts, 16);
-		for (size_t i = 0; i < n; i++) {
-			if (acts[i].kind != ARDOP_ACT_DELIVER_DATA)
-				continue;
-			uint8_t *to = rx == &b ? at_b : at_a;
-			size_t *len = rx == &b ? &len_b : &len_a;
-			assert_true(*len + acts[i].data_len <=
-				    (rx == &b ? sizeof at_b : sizeof at_a));
-			memcpy(to + *len, acts[i].data, acts[i].data_len);
-			*len += acts[i].data_len;
-		}
+		collect(rx == &b ? &at_b : &at_a, acts, n);
 
 		send = find_send(acts, n);
 		turnovers += send && send->frame_type == ARDOP_FT_BREAK;
 		rx = (rx == &a) ? &b : &a;
 
-		if (len_a >= ROUNDS * REPLY && a.link.tx_len == 0
+		if (at_a.len >= ROUNDS * REPLY && a.link.tx_len == 0
 		    && b.link.tx_len == 0)
 			break;
 	}
 
-	assert_int_equal(len_b, sizeof payload);
-	assert_memory_equal(at_b, payload, sizeof payload);
-	assert_int_equal(len_a, ROUNDS * REPLY);
+	assert_int_equal(at_b.len, sizeof payload);
+	assert_memory_equal(at_b.data, payload, sizeof payload);
+	assert_int_equal(at_a.len, ROUNDS * REPLY);
 	for (size_t i = 0; i < ROUNDS; i++)
-		assert_memory_equal(at_a + i * REPLY, reply, REPLY);
+		assert_memory_equal(at_a.data + i * REPLY, reply, REPLY);
 	/* The link did go back and forth every time. */
 	assert_int_equal(turnovers, 2 * ROUNDS - 1);
 }

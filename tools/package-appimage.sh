@@ -40,7 +40,8 @@ mkdir "$WORK/tools"
 cd "$WORK/tools"
 get() {
 	local name=$1 repo=$2 tag=$3
-	curl -sSfL --retry 3 -o "$name" "https://github.com/$repo/releases/download/$tag/$name-$ARCH.AppImage"
+	curl -sSfL --proto '=https' --retry 3 -o "$name" \
+		"https://github.com/$repo/releases/download/$tag/$name-$ARCH.AppImage"
 }
 get linuxdeploy linuxdeploy/linuxdeploy 1-alpha-20251107-1
 get linuxdeploy-plugin-qt linuxdeploy/linuxdeploy-plugin-qt 1-alpha-20250213-1
