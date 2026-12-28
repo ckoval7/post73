@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "modem/busy.h"
 
 #include <math.h>

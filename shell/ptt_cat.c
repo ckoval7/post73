@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/ptt_cat.h"
 
 #include <inttypes.h>

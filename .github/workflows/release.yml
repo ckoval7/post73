@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 # Builds the Windows setup program and the Linux downloads. A v* tag also signs the
 # Windows programs, uploads the signed setup program to VirusTotal and publishes a
 # release with both. Nothing else is ever signed: not main, and not a run started by

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/ptt.h"
 
 #include "shell/flrig.h"

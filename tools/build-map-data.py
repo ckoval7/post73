@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 """Pack the outlines for the gateway map into desktop/map/world.bin.
 
   build-map-data.py DIR

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 """Tuning and keying over CAT and flrig, against simulated radios on
 pseudo-terminals and a simulated flrig.
 

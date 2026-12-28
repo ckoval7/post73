@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #define _DEFAULT_SOURCE /* localtime_r, for --log's timestamped filenames. */
 
 #include <stdbool.h>

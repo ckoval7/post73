@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * shell_decode_wav -- decode a WAV through the assembled rebuilt *shell*.
  *

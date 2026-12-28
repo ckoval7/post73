@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Build ardopb and run the full verification sweep on Linux and Windows. Nothing
 # here makes a download; release.yml does that.
 #

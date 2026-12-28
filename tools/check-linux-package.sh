@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # Check that a Linux download works on a clean system: a .deb installs, runs and
 # uninstalls, and an AppImage runs. For a new container, as root, because that

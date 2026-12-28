@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef ARDOP_SHELL_RUNTIME_H_
 #define ARDOP_SHELL_RUNTIME_H_
 

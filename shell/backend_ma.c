@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/backend_ma.h"
 
 #include <stdatomic.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/build.h"
 #include "shell/host.h"
 

@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ryan Barber and the ardopb contributors
+ * SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #ifndef TEST_GOLDEN_GOLDEN_WAV_H_
 #define TEST_GOLDEN_GOLDEN_WAV_H_
 

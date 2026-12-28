@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/capture.h"
 
 #include <stdio.h>

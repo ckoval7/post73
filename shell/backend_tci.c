@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "shell/backend_tci.h"
 
 #include <inttypes.h>

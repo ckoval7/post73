@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # check-miniaudio.sh -- is there a newer miniaudio than the one in third_party/?
 #

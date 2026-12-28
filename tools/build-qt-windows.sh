@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # Build the Qt that tools/build-desktop-windows.sh links the Windows app with.
 #

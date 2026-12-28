@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include <winver.h>
 1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/windows/post73.ico"
 1 VERSIONINFO

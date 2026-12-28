@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef ARDOP_SHELL_NET_H_
 #define ARDOP_SHELL_NET_H_
 

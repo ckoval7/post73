@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #ifndef ARDOP_SHELL_TCI_PROTO_H_
 #define ARDOP_SHELL_TCI_PROTO_H_
 

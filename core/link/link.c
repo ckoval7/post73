@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "link/link.h"
 
 #include <stdio.h>

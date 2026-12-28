@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef ARDOP_MODEM_DEMODULATE_H_
 #define ARDOP_MODEM_DEMODULATE_H_
 

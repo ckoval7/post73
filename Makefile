@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # ardopb -- a rebuilt ARDOP HF data modem (see README.md).
 #
 # Build requirements (Debian/Ubuntu):

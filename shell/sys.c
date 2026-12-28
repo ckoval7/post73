@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/sys.h"
 
 #include <errno.h>

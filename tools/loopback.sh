@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 #
 # loopback.sh -- a virtual-audio-cable harness for on-air interop testing.
 #
@@ -198,5 +199,5 @@ case "${1:-}" in
 	down)  cmd_down ;;
 	demo)  cmd_demo ;;
 	check) cmd_check ;;
-	*)     grep '^#' "$0" | sed 's/^# \{0,1\}//' | head -40; exit 2 ;;
+	*)     grep '^#' "$0" | grep -v SPDX | sed 's/^# \{0,1\}//' | head -40; exit 2 ;;
 esac

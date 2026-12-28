@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * resample_decode_wav -- decode the golden corpus the way a 48 kHz sound card
  * would deliver it.

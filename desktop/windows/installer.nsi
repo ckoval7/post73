@@ -1,3 +1,5 @@
+; SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+; SPDX-License-Identifier: MIT
 ; The Windows installer. tools/build-desktop-windows.sh runs it:
 ;   makensis -DVERSION=0.1.0 -DFILES=folder -DOUTFILE=setup.exe installer.nsi
 ;

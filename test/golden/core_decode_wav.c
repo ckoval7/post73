@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /*
  * core_decode_wav -- decode a WAV through the rebuilt core demodulator.
  *

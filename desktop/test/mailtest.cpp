@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 /* Checks the parts of the app that work without Pat or a window.
  * cmake -DBUILD_TESTING=ON, then ctest. */
 #include <QCoreApplication>

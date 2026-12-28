@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # Make an AppImage of the desktop app: one file that runs on most Linux systems
 # without being installed. Run from the repository root after building the app, as

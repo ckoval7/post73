@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/serialports.h"
 
 #include <stdio.h>
