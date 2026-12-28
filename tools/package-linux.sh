@@ -35,7 +35,7 @@ OUT="${1:-dist}"
 ARCH=$(uname -m)
 NAME="ardopb-linux-$ARCH"
 
-if [ ! -f ardopb ]; then
+if [[ ! -f ardopb ]]; then
 	echo "package-linux: ardopb not found -- run make first" >&2
 	exit 1
 fi

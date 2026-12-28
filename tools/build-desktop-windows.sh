@@ -107,7 +107,7 @@ if command -v makensis >/dev/null; then
 		-DUNINSTALL_LIST="$WORK/uninstall.nsh" \
 		-DKEEP_UNINSTALLER="$WORK/uninstall.exe" installer.nsi)
 	# The release workflow signs the uninstaller and packs the installer again.
-	if [ -n "${FOR_SIGNING:-}" ]; then
+	if [[ -n "${FOR_SIGNING:-}" ]]; then
 		mkdir -p "$FOR_SIGNING"
 		cp "$WORK/uninstall.exe" "$WORK/uninstall.nsh" "$FOR_SIGNING/"
 	fi

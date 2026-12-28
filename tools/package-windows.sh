@@ -43,7 +43,7 @@ STRIP="${STRIP:-strip}"
 # or an absolute one -- the workflow uploads them from here by name.
 DEST=$PWD
 
-if [ ! -f ardopb.exe ]; then
+if [[ ! -f ardopb.exe ]]; then
 	echo "package-windows: ardopb.exe not found -- run make first" >&2
 	exit 1
 fi
@@ -193,7 +193,7 @@ echo "package-windows: wrote $MODEM_NAME.zip"
 # ardop-gui still builds from gui/ and still runs in CI. It is a useful thing to
 # keep compiling -- it proves the instrument widgets do not depend on the spine --
 # but it is not something an operator needs to be handed and choose between.
-if [ -f app/ui/build/ardop-station.exe ]; then
+if [[ -f app/ui/build/ardop-station.exe ]]; then
 	mkdir -p "$OUT/$GUI_NAME"
 	cp app/ui/build/ardop-station.exe "$OUT/$GUI_NAME/"
 	"$STRIP" "$OUT/$GUI_NAME"/*.exe
@@ -201,8 +201,8 @@ if [ -f app/ui/build/ardop-station.exe ]; then
 	# windeployqt copies Qt's own DLLs and the platform plugin.
 	WDQ=""
 	command -v windeployqt6 >/dev/null 2>&1 && WDQ=windeployqt6
-	[ -z "$WDQ" ] && command -v windeployqt >/dev/null 2>&1 && WDQ=windeployqt
-	if [ -n "$WDQ" ]; then
+	[[ -z "$WDQ" ]] && command -v windeployqt >/dev/null 2>&1 && WDQ=windeployqt
+	if [[ -n "$WDQ" ]]; then
 		"$WDQ" --release --no-translations \
 			--no-system-d3d-compiler --no-opengl-sw \
 			"$OUT/$GUI_NAME/ardop-station.exe"
@@ -229,10 +229,10 @@ if [ -f app/ui/build/ardop-station.exe ]; then
 			done | awk '/=> \/(mingw64|clang64)/ {print $3}' | sort -u
 		)
 		for dll in "${deps[@]}"; do
-			[ -f "$dll" ] && cp -n "$dll" "$OUT/$GUI_NAME/" 2>/dev/null || true
+			[[ -f "$dll" ]] && cp -n "$dll" "$OUT/$GUI_NAME/" 2>/dev/null || true
 		done
 		after=$(find "$OUT/$GUI_NAME" -maxdepth 1 -type f | wc -l)
-		[ "$before" = "$after" ] && break
+		[[ "$before" = "$after" ]] && break
 	done
 	shopt -u nullglob
 

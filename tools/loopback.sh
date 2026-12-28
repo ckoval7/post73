@@ -59,7 +59,7 @@ drop_cable() {
 	local name="$1" id
 	id="$(pactl list short modules 2>/dev/null \
 		| grep "sink_name=$name" | awk '{print $1}' || true)"
-	[ -n "$id" ] && { pactl unload-module "$id"; echo "removed cable $name"; }
+	[[ -n "$id" ]] && { pactl unload-module "$id"; echo "removed cable $name"; }
 }
 
 cmd_up() {
@@ -88,7 +88,7 @@ cmd_down() {
 
 cmd_demo() {
 	command -v python3 >/dev/null || { echo "demo needs python3" >&2; exit 1; }
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
+	[[ -x "$ARDOPB" ]] || { echo "build first: make ardopb" >&2; exit 1; }
 	cmd_up >/dev/null
 	local log; log="$(mktemp -d)"
 	echo "launching two ardopb stations over the cables..."
@@ -143,8 +143,8 @@ PY
 # arrives bit-exact. One binary, two invocations -- the direction is the flag.
 cmd_pipe() {
 	local cat="$HERE/apps/ardop-cat"
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
-	[ -x "$cat" ] || { echo "build first: make apps" >&2; exit 1; }
+	[[ -x "$ARDOPB" ]] || { echo "build first: make ardopb" >&2; exit 1; }
+	[[ -x "$cat" ]] || { echo "build first: make apps" >&2; exit 1; }
 	cmd_up >/dev/null
 	local d; d="$(mktemp -d)"
 	echo "launching two ardopb daemons over the cables..."
@@ -183,7 +183,7 @@ cmd_pipe() {
 # Isolates "is the virtual cable working" from "does the protocol connect".
 cmd_check() {
 	command -v python3 >/dev/null || { echo "check needs python3" >&2; exit 1; }
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
+	[[ -x "$ARDOPB" ]] || { echo "build first: make ardopb" >&2; exit 1; }
 	cmd_up >/dev/null
 	local log; log="$(mktemp -d)"
 	echo "beaconing IDs from TX into cable a2b; RX listens on a2b.monitor..."
@@ -215,9 +215,9 @@ PY
 	txk=$(grep -ac 'ptt key' "$log/TX.log" || true)
 	rxf=$(grep -ac 'rx frame' "$log/RX.log" || true)
 	echo "TX keyed PTT: $txk time(s) | RX saw: $rxf frame(s)"
-	if [ "$txk" -gt 0 ] && [ "$rxf" -gt 0 ]; then
+	if [[ "$txk" -gt 0 ]] && [[ "$rxf" -gt 0 ]]; then
 		echo "OK: the virtual cable carries audio (TX -> a2b -> RX)."
-	elif [ "$txk" -eq 0 ]; then
+	elif [[ "$txk" -eq 0 ]]; then
 		echo "TX never keyed -- did it open the playback device? See:"
 		grep -aE "backend:|failed|error" "$log/TX.log" | head || true
 	else
