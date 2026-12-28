@@ -43,49 +43,30 @@ public:
 	QVariant data(const QModelIndex &i, int role) const override
 	{
 		const Gateway &g = m_list[i.row()];
-		if (role == Qt::DisplayRole) {
-			switch (i.column()) {
-			case Star: return m_log->isFavorite(g) ? QStringLiteral("\u2605") : QStringLiteral("\u2606");
-			case Call: return g.call;
-			case Freq: return g.frequency();
-			case Bandwidth: return QStringLiteral("%1 Hz").arg(g.bandwidth);
-			case Distance: return g.km < 0 ? QString() : m_settings.distance(g.km);
-			case Direction: return g.direction();
-			case Hours: return g.hoursText();
-			case Chance: return m_chance[i.row()] < 0 ? QString() : Propagation::words(m_chance[i.row()]);
-			case LastTry: return m_log->lastTry(g);
+		const bool star = i.column() == Star;
+		switch (role) {
+		case Qt::DisplayRole: return shown(i);
+		case Qt::UserRole: return sortKey(i);
+		case Qt::ToolTipRole: return toolTip(i);
+		case Qt::TextAlignmentRole: return align(i.column());
+		case Qt::AccessibleTextRole:
+			if (star)
+				return m_log->isFavorite(g) ? GatewayDialog::tr("Favorite") : GatewayDialog::tr("Not a favorite");
+			break;
+		case Qt::ForegroundRole:
+			if (star)
+				return QColor(m_log->isFavorite(g) ? "#a36a00" : "#7d8791");
+			if (!g.openAt(QDateTime::currentDateTime()))
+				return QColor("#7d8791");
+			break;
+		case Qt::FontRole:
+			if (i.column() == Call) {
+				QFont f;
+				f.setWeight(QFont::DemiBold);
+				return f;
 			}
-		} else if (role == Qt::UserRole) {
-			switch (i.column()) {
-			case Star: return m_log->isFavorite(g) ? 0 : 1;
-			case Call: return g.call;
-			case Freq: return g.dialKhz;
-			case Bandwidth: return g.bandwidth;
-			case Distance: return g.km < 0 ? 1e9 : g.km;
-			case Direction: return g.bearing;
-			case Hours: return g.hoursText();
-			case Chance: return -m_chance[i.row()];      /* Best first. */
-			case LastTry: return m_log->lastTry(g);
-			}
-		} else if (role == Qt::ToolTipRole) {
-			switch (i.column()) {
-			case Star: return m_log->isFavorite(g) ? GatewayDialog::tr("Remove from favorites")
-							       : GatewayDialog::tr("Add to favorites");
-			case Chance: return GatewayDialog::tr("Post73 estimates your chances from the band, distance and time of day.");
-			case LastTry: return m_log->history(g);
-			}
-		} else if (role == Qt::AccessibleTextRole && i.column() == Star) {
-			return m_log->isFavorite(g) ? GatewayDialog::tr("Favorite") : GatewayDialog::tr("Not a favorite");
-		} else if (role == Qt::ForegroundRole && i.column() == Star) {
-			return QColor(m_log->isFavorite(g) ? "#a36a00" : "#7d8791");
-		} else if (role == Qt::TextAlignmentRole) {
-			return align(i.column());
-		} else if (role == Qt::ForegroundRole && !g.openAt(QDateTime::currentDateTime())) {
-			return QColor("#7d8791");
-		} else if (role == Qt::FontRole && i.column() == Call) {
-			QFont f;
-			f.setWeight(QFont::DemiBold);
-			return f;
+			break;
+		default: break;
 		}
 		return {};
 	}
@@ -111,6 +92,50 @@ public:
 	}
 
 private:
+	QVariant shown(const QModelIndex &i) const
+	{
+		const Gateway &g = m_list[i.row()];
+		const double chance = m_chance[i.row()];
+		switch (i.column()) {
+		case Star: return m_log->isFavorite(g) ? QStringLiteral("\u2605") : QStringLiteral("\u2606");
+		case Call: return g.call;
+		case Freq: return g.frequency();
+		case Bandwidth: return QStringLiteral("%1 Hz").arg(g.bandwidth);
+		case Distance: return g.km < 0 ? QString() : m_settings.distance(g.km);
+		case Direction: return g.direction();
+		case Hours: return g.hoursText();
+		case Chance: return chance < 0 ? QString() : Propagation::words(chance);
+		case LastTry: return m_log->lastTry(g);
+		default: return {};
+		}
+	}
+	QVariant sortKey(const QModelIndex &i) const
+	{
+		const Gateway &g = m_list[i.row()];
+		switch (i.column()) {
+		case Star: return m_log->isFavorite(g) ? 0 : 1;
+		case Call: return g.call;
+		case Freq: return g.dialKhz;
+		case Bandwidth: return g.bandwidth;
+		case Distance: return g.km < 0 ? 1e9 : g.km;
+		case Direction: return g.bearing;
+		case Hours: return g.hoursText();
+		case Chance: return -m_chance[i.row()];      /* Best first. */
+		case LastTry: return m_log->lastTry(g);
+		default: return {};
+		}
+	}
+	QVariant toolTip(const QModelIndex &i) const
+	{
+		const Gateway &g = m_list[i.row()];
+		switch (i.column()) {
+		case Star: return m_log->isFavorite(g) ? GatewayDialog::tr("Remove from favorites")
+						       : GatewayDialog::tr("Add to favorites");
+		case Chance: return GatewayDialog::tr("Post73 estimates your chances from the band, distance and time of day.");
+		case LastTry: return m_log->history(g);
+		default: return {};
+		}
+	}
 	static int align(int c)
 	{
 		if (c == Star)

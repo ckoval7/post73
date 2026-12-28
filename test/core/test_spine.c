@@ -449,6 +449,7 @@ struct fake_tnc {
 	int services;
 	char last_notify[128];
 	size_t data_seen;
+	app_tnc_ops ops;   /* the spine keeps a pointer to this. */
 };
 
 static void fake_service(void *ctx, ardop_runtime *rt, uint64_t now)
@@ -474,6 +475,30 @@ static void fake_send_data(void *ctx, const char *tag, const uint8_t *d,
 	((struct fake_tnc *)ctx)->data_seen += n;
 }
 
+static void set_fake_tnc(app_spine *sp, struct fake_tnc *fake)
+{
+	memset(fake, 0, sizeof *fake);
+	fake->ops = (app_tnc_ops){
+		.ctx = fake,
+		.service = fake_service,
+		.attached = fake_attached,
+		.notify = fake_notify,
+		.send_data = fake_send_data,
+	};
+	app_set_tnc(sp, &fake->ops);
+}
+
+/* Call a station that never answers. */
+static void start_call(app_spine *sp)
+{
+	assert_true(app_submit_line(sp, "MYCALL N0AAA"));
+	app_step(sp);
+	assert_true(app_submit_line(sp, "ARQCALL N0BBB 10"));
+	app_step(sp);
+	(void)drain(sp);
+	assert_int_equal(app_runtime(sp)->link.state, ARDOP_LINK_ISS_CON_REQ);
+}
+
 static void test_tnc_takeover(void **state)
 {
 	(void)state;
@@ -481,15 +506,7 @@ static void test_tnc_takeover(void **state)
 	assert_non_null(sp);
 
 	struct fake_tnc fake;
-	memset(&fake, 0, sizeof fake);
-	app_tnc_ops ops = {
-		.ctx = &fake,
-		.service = fake_service,
-		.attached = fake_attached,
-		.notify = fake_notify,
-		.send_data = fake_send_data,
-	};
-	app_set_tnc(sp, &ops);
+	set_fake_tnc(sp, &fake);
 
 	app_step(sp);
 	assert_int_equal(fake.services, 1);
@@ -567,26 +584,13 @@ static void test_abort_reaches_the_link_even_when_owned(void **state)
 	assert_non_null(sp);
 
 	struct fake_tnc fake;
-	memset(&fake, 0, sizeof fake);
-	app_tnc_ops ops = {
-		.ctx = &fake,
-		.service = fake_service,
-		.attached = fake_attached,
-		.notify = fake_notify,
-		.send_data = fake_send_data,
-	};
-	app_set_tnc(sp, &ops);
+	set_fake_tnc(sp, &fake);
 	app_step(sp);
 	(void)drain(sp);
 
 	/* Start a real call attempt before any guest is attached, exactly the
 	 * state a doomed ARQCALL from Pat would leave the link in. */
-	assert_true(app_submit_line(sp, "MYCALL N0AAA"));
-	app_step(sp);
-	assert_true(app_submit_line(sp, "ARQCALL N0BBB 10"));
-	app_step(sp);
-	(void)drain(sp);
-	assert_int_equal(app_runtime(sp)->link.state, ARDOP_LINK_ISS_CON_REQ);
+	start_call(sp);
 
 	/* The guest attaches mid-attempt -- ordinary session commands are now
 	 * refused (test_tnc_takeover already proves this for ARQCALL), but
@@ -628,26 +632,13 @@ static void test_guest_disconnect_aborts_unanswered_call(void **state)
 	assert_non_null(sp);
 
 	struct fake_tnc fake;
-	memset(&fake, 0, sizeof fake);
-	app_tnc_ops ops = {
-		.ctx = &fake,
-		.service = fake_service,
-		.attached = fake_attached,
-		.notify = fake_notify,
-		.send_data = fake_send_data,
-	};
-	app_set_tnc(sp, &ops);
+	set_fake_tnc(sp, &fake);
 	app_step(sp);
 	(void)drain(sp);
 
 	/* Reach ISS_CON_REQ before any guest is attached, exactly as
 	 * test_abort_reaches_the_link_even_when_owned does. */
-	assert_true(app_submit_line(sp, "MYCALL N0AAA"));
-	app_step(sp);
-	assert_true(app_submit_line(sp, "ARQCALL N0BBB 10"));
-	app_step(sp);
-	(void)drain(sp);
-	assert_int_equal(app_runtime(sp)->link.state, ARDOP_LINK_ISS_CON_REQ);
+	start_call(sp);
 
 	/* The guest attaches mid-attempt, exactly as Pat would have been the one
 	 * that placed this call in the first place. */

@@ -91,6 +91,15 @@ signals:
 	void logged(const QString &source, const QString &line);
 
 private:
+	/* Parts of the constructor. */
+	void connectModem();
+	void connectPat();
+	void connectMercury();
+	void connectLook();
+	void connectRig();
+	void readPat();
+	void readMercury();
+	void readRig();
 	void tryTune();
 	void startModem();
 	void startPat();

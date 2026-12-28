@@ -508,23 +508,7 @@ void MainWindow::buildCentre()
 
 void MainWindow::connectStation()
 {
-	m_settle.setSingleShot(true);
-	m_settle.setInterval(3000);
-	connect(&m_settle, &QTimer::timeout, this, [this] {
-		if (canConnect())
-			call();
-		else
-			sessionOver(false, {});
-	});
-	m_busyWait.setSingleShot(true);
-	m_busyWait.setInterval(15000);
-	connect(&m_busyWait, &QTimer::timeout, this, [this] {
-		if (!m_trying || m_promptId.isEmpty())
-			return;
-		m_busySkip = true;
-		m_pat->answerPrompt(m_promptId, "abort");
-	});
-
+	connectTimers();
 	connect(m_station, &Station::logged, &m_live, &LiveLog::add);
 	connect(m_station, &Station::started, this, [this] {
 		m_pat->start(m_station->patPort());
@@ -542,23 +526,51 @@ void MainWindow::connectStation()
 			m_pat->reload({});
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
-	connect(m_station, &Station::frequency, this, [this](quint64 hz) {
-		if (hz != m_hz) {
-			m_heard.clear();
-			m_signal.clear();
-			m_station->note(hz ? QStringLiteral("The radio is on %1 MHz").arg(frequencyText(hz))
-					   : QStringLiteral("The frequency is not known"));
-			updateSignals();
-		}
-		m_hz = hz;
-		m_panel->setFrequency(hz);
-	});
+	connect(m_station, &Station::frequency, this, &MainWindow::onFrequency);
 	connect(m_station, &Station::patFailed, this, [this](const QString &why) {
 		m_empty->setText(why);
 		if (isVisible())
 			QMessageBox::warning(this, windowTitle(), why);
 	});
+	connectTelemetry();
+	connectPat();
+}
 
+void MainWindow::connectTimers()
+{
+	m_settle.setSingleShot(true);
+	m_settle.setInterval(3000);
+	connect(&m_settle, &QTimer::timeout, this, [this] {
+		if (canConnect())
+			call();
+		else
+			sessionOver(false, {});
+	});
+	m_busyWait.setSingleShot(true);
+	m_busyWait.setInterval(15000);
+	connect(&m_busyWait, &QTimer::timeout, this, [this] {
+		if (!m_trying || m_promptId.isEmpty())
+			return;
+		m_busySkip = true;
+		m_pat->answerPrompt(m_promptId, "abort");
+	});
+}
+
+void MainWindow::onFrequency(quint64 hz)
+{
+	if (hz != m_hz) {
+		m_heard.clear();
+		m_signal.clear();
+		m_station->note(hz ? QStringLiteral("The radio is on %1 MHz").arg(frequencyText(hz))
+				   : QStringLiteral("The frequency is not known"));
+		updateSignals();
+	}
+	m_hz = hz;
+	m_panel->setFrequency(hz);
+}
+
+void MainWindow::connectTelemetry()
+{
 	connect(m_telemetry, &PanelSource::connectionChanged, this, [this](bool up) {
 		if (up)
 			m_panel->waterfall()->setGeometryOf(m_telemetry->bins(), m_telemetry->firstBin(),
@@ -586,37 +598,15 @@ void MainWindow::connectStation()
 			updateSignals();
 	});
 	m_heardTimer.start();
+}
 
-	connect(m_pat, &PatClient::readyChanged, this, [this](bool ready) {
-		if (std::exchange(m_patUp, ready) != ready)
-			m_station->note(ready ? "Pat is ready" : "Pat is not ready");
-		if (ready) {
-			refresh();
-		} else {
-			m_listening = false;
-			if (m_incoming)
-				callOver();
-		}
-		updateSession();
-	});
+void MainWindow::connectPat()
+{
+	connect(m_pat, &PatClient::readyChanged, this, &MainWindow::onPatReady);
 	connect(m_pat, &PatClient::mailboxChanged, this, &MainWindow::refresh);
 	connect(m_pat, &PatClient::status, this, &MainWindow::onStatus);
 	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
-	connect(m_pat, &PatClient::progress, this, [this](const QJsonObject &p) {
-		const int total = p["bytes_total"].toInt();
-		if (p["done"].toBool() || total <= 0) {
-			m_progress.clear();
-		} else {
-			QString subject = p["subject"].toString();
-			if (subject.isEmpty())
-				subject = p["mid"].toString();
-			const int percent = qBound(0, int(100.0 * p["bytes_transferred"].toInt() / total), 100);
-			m_progress = (p["receiving"].toBool() ? tr("Receiving \u201c%1\u201d, %2%")
-							     : tr("Sending \u201c%1\u201d, %2%"))
-					     .arg(subject).arg(percent);
-		}
-		updateSession();
-	});
+	connect(m_pat, &PatClient::progress, this, &MainWindow::onProgress);
 	connect(m_pat, &PatClient::prompt, this, &MainWindow::onPrompt);
 	connect(m_pat, &PatClient::promptGone, this, [this](const QString &id) {
 		if (id != m_promptId)
@@ -627,20 +617,54 @@ void MainWindow::connectStation()
 			m_prompt->reject();
 		updateSession();
 	});
-	connect(m_pat, &PatClient::logLine, this, [this](const QString &l) {
-		/* " QSX " is Pat putting the radio back, never the reason a call ended. */
-		if (m_session == RadioPanel::Session::None || l.contains(" QSX "))
-			return;
-		m_lastLog = l;
-		static const QRegularExpression title("(Transmitting|Receiving) \\[(.*)\\] \\[offset \\d+\\]$");
-		if (const auto m = title.match(l); m.hasMatch())
-			(m.captured(1) == QLatin1String("Receiving") ? m_receivedTitle : m_sentTitle) = m.captured(2);
-		/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
-		 * the first star, and then leaves the reason out of its own error. */
-		static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
-		if (const auto m = gaveUp.match(l); m.hasMatch())
-			m_farEnd = m.captured(1);
-	});
+	connect(m_pat, &PatClient::logLine, this, &MainWindow::onPatLog);
+}
+
+void MainWindow::onPatReady(bool ready)
+{
+	if (std::exchange(m_patUp, ready) != ready)
+		m_station->note(ready ? "Pat is ready" : "Pat is not ready");
+	if (ready) {
+		refresh();
+	} else {
+		m_listening = false;
+		if (m_incoming)
+			callOver();
+	}
+	updateSession();
+}
+
+void MainWindow::onProgress(const QJsonObject &p)
+{
+	const int total = p["bytes_total"].toInt();
+	if (p["done"].toBool() || total <= 0) {
+		m_progress.clear();
+	} else {
+		QString subject = p["subject"].toString();
+		if (subject.isEmpty())
+			subject = p["mid"].toString();
+		const int percent = qBound(0, int(100.0 * p["bytes_transferred"].toInt() / total), 100);
+		m_progress = (p["receiving"].toBool() ? tr("Receiving \u201c%1\u201d, %2%")
+						     : tr("Sending \u201c%1\u201d, %2%"))
+				     .arg(subject).arg(percent);
+	}
+	updateSession();
+}
+
+void MainWindow::onPatLog(const QString &l)
+{
+	/* " QSX " is Pat putting the radio back, never the reason a call ended. */
+	if (m_session == RadioPanel::Session::None || l.contains(" QSX "))
+		return;
+	m_lastLog = l;
+	static const QRegularExpression title("(Transmitting|Receiving) \\[(.*)\\] \\[offset \\d+\\]$");
+	if (const auto m = title.match(l); m.hasMatch())
+		(m.captured(1) == QLatin1String("Receiving") ? m_receivedTitle : m_sentTitle) = m.captured(2);
+	/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
+	 * the first star, and then leaves the reason out of its own error. */
+	static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
+	if (const auto m = gaveUp.match(l); m.hasMatch())
+		m_farEnd = m.captured(1);
 }
 
 /* --- starting up and settings ---------------------------------------------- */
@@ -1057,8 +1081,13 @@ void MainWindow::reply(bool all)
 		compose(m);
 		return;
 	}
-	/* Some forms come with another for the answer, as ICS-213 does. */
-	const QString b = box(), mid = m_open.mid, file = form->name;
+	replyToForm(m, form->name);
+}
+
+/* Some forms come with another for the answer, as ICS-213 does. */
+void MainWindow::replyToForm(const MailMessage &m, const QString &file)
+{
+	const QString b = box(), mid = m_open.mid;
 	m_pat->fetchAttachment(b, mid, file, [this, m, b, mid, file](bool ok, const QByteArray &data) {
 		QString answer;
 		for (QXmlStreamReader x(ok ? data : QByteArray()); answer.isEmpty() && !x.atEnd();)
@@ -1633,87 +1662,21 @@ void MainWindow::updateSession()
 	using S = RadioPanel::Session;
 	m_panel->setSession(m_session, canConnect(), m_internet);
 	const bool idle = m_session == S::None;
-	if (m_finder)
-		m_finder->setRadio(canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
-	m_connectAct->setEnabled(idle && canConnect());
-	m_stopAct->setEnabled(!idle);
-	m_internetAct->setEnabled(idle && m_pat->ready());
-	m_findAct->setEnabled(idle && m_pat->ready());
-	m_enterAct->setEnabled(idle);
-	m_settingsAct->setEnabled(idle);
-	m_guideAct->setEnabled(idle);
-	m_answerAct->setEnabled(m_pat->ready() && (idle || m_incoming));
+	enableActions();
 
-	QString session = tr("Not in a session"), note;
-	RadioPanel::Activity card;
+	Words words;
 	switch (m_session) {
-	case S::None:
-		if (m_waiting == 1)
-			note = tr("1 message waiting to send");
-		else if (m_waiting > 1)
-			note = tr("%1 messages waiting to send").arg(m_waiting);
-		if (m_station->answering()) {
-			session = m_listening ? tr("Answering calls") : tr("Not answering calls yet");
-			note = !m_lastCall.isEmpty() ? m_lastCall
-			       : m_listening ? tr("Answering calls to %1. Your radio will transmit when a station calls.")
-						       .arg(m_settings.callsign)
-					     : tr("Getting ready to answer calls\u2026");
-		}
-		break;
-	case S::Calling:
-		if (m_internet) {
-			session = tr("Connecting to Winlink over the internet");
-			note = session + tr("\u2026");
-			break;
-		}
-		session = tr("Calling %1").arg(m_gateway.call);
-		note = m_promptId.isEmpty() ? tr("Calling %1\u2026").arg(m_gateway.call)
-					    : tr("Waiting for a clear channel\u2026");
-		if (m_trying && m_total > 1)
-			session += tr(", %1 of %2").arg(m_called + (m_settle.isActive() ? 1 : 0)).arg(m_total);
-		if (m_settle.isActive())
-			note = tr("Tuning to %1\u2026").arg(m_gateway.label());
-		else if (m_trying && m_promptId.isEmpty())
-			note = tr("Calling %1\u2026").arg(m_gateway.label());
-		card = activity(note);
-		break;
-	case S::Connected:
-		session = m_internet ? tr("Connected to Winlink over the internet")
-			  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
-		note = !m_progress.isEmpty() ? m_progress : m_internet ? tr("Connected to Winlink. Checking for mail\u2026") : session;
-		if (!m_internet) {
-			/* Not how many were tried: beside "Connected", that bar would look
-			 * like the progress of the mail. */
-			card.headline = session;
-			card.detail = !m_progress.isEmpty() ? m_progress
-				      : m_gateway.dialKhz > 0 ? m_gateway.label() : QString();
-			card.connected = true;
-		}
-		break;
-	case S::Ending:
-		session = m_answered || m_internet ? tr("Ending the session") : tr("Stopping the call");
-		note = session + tr("\u2026");
-		if (!m_internet) {
-			if (!m_answered)
-				card = activity({});
-			card.headline = note;
-			card.connected = m_answered;
-		}
-		break;
+	case S::None: words = idleWords(); break;
+	case S::Calling: words = callingWords(); break;
+	case S::Connected: words = connectedWords(); break;
+	case S::Ending: words = endingWords(); break;
 	}
-	m_panel->setActivity(card);
+	const QString &session = words.session;
+	QString &note = words.note;
+	m_panel->setActivity(words.card);
 	m_stSession->setText(session);
-	QString tip;
-	if (idle && !m_heard.isEmpty()) {
-		const QDateTime now = QDateTime::currentDateTime();
-		const QString heard = m_heard.text(now, m_settings.callsign);
-		if (!heard.isEmpty())
-			note += (note.isEmpty() ? "" : "\n") + heard;
-		if (std::exchange(m_lastHeard, heard) != heard && !heard.isEmpty())
-			m_station->note(heard);
-		tip = m_heard.history(now);
-	}
-	m_panel->setNote(card.headline.isEmpty() ? note : QString(), tip);
+	const QString tip = idle && !m_heard.isEmpty() ? addHeard(&note) : QString();
+	m_panel->setNote(words.card.headline.isEmpty() ? note : QString(), tip);
 	if (m_internet && !idle)
 		showResult(note, false);
 	updateSignals();
@@ -1724,6 +1687,103 @@ void MainWindow::updateSession()
 		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
 		: QString());
 	updateMap(session);
+}
+
+void MainWindow::enableActions()
+{
+	const bool idle = m_session == RadioPanel::Session::None;
+	if (m_finder)
+		m_finder->setRadio(canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
+	m_connectAct->setEnabled(idle && canConnect());
+	m_stopAct->setEnabled(!idle);
+	m_internetAct->setEnabled(idle && m_pat->ready());
+	m_findAct->setEnabled(idle && m_pat->ready());
+	m_enterAct->setEnabled(idle);
+	m_settingsAct->setEnabled(idle);
+	m_guideAct->setEnabled(idle);
+	m_answerAct->setEnabled(m_pat->ready() && (idle || m_incoming));
+}
+
+MainWindow::Words MainWindow::idleWords() const
+{
+	Words w;
+	w.session = tr("Not in a session");
+	if (m_waiting == 1)
+		w.note = tr("1 message waiting to send");
+	else if (m_waiting > 1)
+		w.note = tr("%1 messages waiting to send").arg(m_waiting);
+	if (m_station->answering()) {
+		w.session = m_listening ? tr("Answering calls") : tr("Not answering calls yet");
+		w.note = !m_lastCall.isEmpty() ? m_lastCall
+		       : m_listening ? tr("Answering calls to %1. Your radio will transmit when a station calls.")
+					       .arg(m_settings.callsign)
+				     : tr("Getting ready to answer calls\u2026");
+	}
+	return w;
+}
+
+MainWindow::Words MainWindow::callingWords() const
+{
+	Words w;
+	if (m_internet) {
+		w.session = tr("Connecting to Winlink over the internet");
+		w.note = w.session + tr("\u2026");
+		return w;
+	}
+	w.session = tr("Calling %1").arg(m_gateway.call);
+	w.note = m_promptId.isEmpty() ? tr("Calling %1\u2026").arg(m_gateway.call)
+				    : tr("Waiting for a clear channel\u2026");
+	if (m_trying && m_total > 1)
+		w.session += tr(", %1 of %2").arg(m_called + (m_settle.isActive() ? 1 : 0)).arg(m_total);
+	if (m_settle.isActive())
+		w.note = tr("Tuning to %1\u2026").arg(m_gateway.label());
+	else if (m_trying && m_promptId.isEmpty())
+		w.note = tr("Calling %1\u2026").arg(m_gateway.label());
+	w.card = activity(w.note);
+	return w;
+}
+
+MainWindow::Words MainWindow::connectedWords() const
+{
+	Words w;
+	w.session = m_internet ? tr("Connected to Winlink over the internet")
+		  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
+	w.note = !m_progress.isEmpty() ? m_progress : m_internet ? tr("Connected to Winlink. Checking for mail\u2026") : w.session;
+	if (!m_internet) {
+		/* Not how many were tried: beside "Connected", that bar would look
+		 * like the progress of the mail. */
+		w.card.headline = w.session;
+		w.card.detail = !m_progress.isEmpty() ? m_progress
+			      : m_gateway.dialKhz > 0 ? m_gateway.label() : QString();
+		w.card.connected = true;
+	}
+	return w;
+}
+
+MainWindow::Words MainWindow::endingWords() const
+{
+	Words w;
+	w.session = m_answered || m_internet ? tr("Ending the session") : tr("Stopping the call");
+	w.note = w.session + tr("\u2026");
+	if (!m_internet) {
+		if (!m_answered)
+			w.card = activity({});
+		w.card.headline = w.note;
+		w.card.connected = m_answered;
+	}
+	return w;
+}
+
+/* Adds who else is on the frequency. The answer is the longer list, for the tooltip. */
+QString MainWindow::addHeard(QString *note)
+{
+	const QDateTime now = QDateTime::currentDateTime();
+	const QString heard = m_heard.text(now, m_settings.callsign);
+	if (!heard.isEmpty())
+		*note += (note->isEmpty() ? "" : "\n") + heard;
+	if (std::exchange(m_lastHeard, heard) != heard && !heard.isEmpty())
+		m_station->note(heard);
+	return m_heard.history(now);
 }
 
 void MainWindow::showMap() { m_map->open(); }
@@ -2103,6 +2163,22 @@ void MainWindow::afterSession()
 	updateSession();
 }
 
+/* How the call went. */
+void MainWindow::showOnMap(bool noAnswer)
+{
+	using R = MapWindow::Result;
+	R r = R::Failed;
+	if (m_answered)
+		r = R::Connected;
+	else if (m_stopped)
+		r = R::Stopped;
+	else if (m_busySkip)
+		r = R::Busy;
+	else if (noAnswer)
+		r = R::NoAnswer;
+	m_map->finished(m_gateway, r);
+}
+
 void MainWindow::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_stopped, answered = m_answered;
@@ -2111,10 +2187,7 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	if (noAnswer && !stopped && !m_busySkip && !m_internet)
 		m_log.record(m_gateway, false);
 	if (!m_internet)
-		m_map->finished(m_gateway, answered ? MapWindow::Result::Connected
-					   : stopped ? MapWindow::Result::Stopped
-					   : m_busySkip ? MapWindow::Result::Busy
-					   : noAnswer ? MapWindow::Result::NoAnswer : MapWindow::Result::Failed);
+		showOnMap(noAnswer);
 	if (m_trying && !answered && !stopped && tryNext(noAnswer))
 		return;
 	const bool triedAll = m_trying && !answered && (noAnswer || m_busySkip) && canConnect();
@@ -2136,9 +2209,12 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 		showResult(result, true);
 		m_station->note(result);
 	}
-	if (ok || stopped)
-		return;
+	if (!ok && !stopped)
+		explainFailure(answered, noAnswer, triedAll, why);
+}
 
+void MainWindow::explainFailure(bool answered, bool noAnswer, bool triedAll, const QByteArray &why)
+{
 	/* Pat's reason, without the time in front of it. */
 	QString reason = m_lastLog;
 	reason.remove(QRegularExpression("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d "));
@@ -2173,6 +2249,30 @@ void MainWindow::sessionOver(bool ok, const QByteArray &why)
 	}
 	m_station->note(b->text() + ' ' + reason);
 	b->open();
+}
+
+/* A box to tick for each message. The answer is what tells Pat which ones were. */
+std::function<QString()> MainWindow::addChoices(QVBoxLayout *l, const QJsonArray &options)
+{
+	QList<QCheckBox *> boxes;
+	for (const QJsonValue &v : options) {
+		QString label = v.toObject()["desc"].toString();
+		/* A gateway names each message. A station called directly may not. */
+		label.replace("Unkown sender", tr("Unknown sender"));
+		label.replace("Unknown subject", tr("no subject"));
+		auto *c = new QCheckBox(label.replace('&', "&&"));
+		c->setProperty("mid", v.toObject()["value"].toString());
+		c->setChecked(v.toObject()["checked"].toBool());
+		boxes << c;
+		l->addWidget(c);
+	}
+	return [boxes] {
+		QStringList on;
+		for (QCheckBox *c : boxes)
+			if (c->isChecked())
+				on << c->property("mid").toString();
+		return on.join(',');
+	};
 }
 
 /* Questions Pat asks in the middle of a session. Each stops waiting by itself,
@@ -2215,27 +2315,9 @@ void MainWindow::onPrompt(const QJsonObject &p)
 		text->setText(tr("These messages are waiting. Choose the ones to download now.") + ' '
 			      + (m_incoming ? tr("The others stay with %1.").arg(m_gateway.call)
 					    : tr("The others stay at the gateway.")));
-		QList<QCheckBox *> boxes;
-		for (const QJsonValue &v : p["options"].toArray()) {
-			QString label = v.toObject()["desc"].toString();
-			/* A gateway names each message. A station called directly may not. */
-			label.replace("Unkown sender", tr("Unknown sender"));
-			label.replace("Unknown subject", tr("no subject"));
-			auto *c = new QCheckBox(label.replace('&', "&&"));
-			c->setProperty("mid", v.toObject()["value"].toString());
-			c->setChecked(v.toObject()["checked"].toBool());
-			boxes << c;
-			l->addWidget(c);
-		}
+		value = addChoices(l, p["options"].toArray());
 		button(tr("Download"), QDialogButtonBox::AcceptRole);
 		button(tr("Not now"), QDialogButtonBox::RejectRole);
-		value = [boxes] {
-			QStringList on;
-			for (QCheckBox *c : boxes)
-				if (c->isChecked())
-					on << c->property("mid").toString();
-			return on.join(',');
-		};
 	} else if (kind == "pre-account-activation") {
 		text->setText(tr("Is %1 already registered with Winlink?\n\nPost73 couldn't check. If the callsign is "
 				 "new, Winlink will create your account during the first session and send you a message "

@@ -45,27 +45,6 @@
  * Without it a broadcast net is a column of lines with no idea who said them.
  */
 
-static void parse_host(const char *s, char *host, size_t hostcap, int *port)
-{
-	snprintf(host, hostcap, "127.0.0.1");
-	*port = 8515;
-	if (!s)
-		return;
-	const char *colon = strrchr(s, ':');
-	if (colon) {
-		size_t hl = (size_t)(colon - s);
-		if (hl > 0 && hl < hostcap) {
-			memcpy(host, s, hl);
-			host[hl] = '\0';
-		}
-		*port = atoi(colon + 1);
-	} else if (s[0] >= '0' && s[0] <= '9') {
-		*port = atoi(s);
-	} else {
-		snprintf(host, hostcap, "%s", s);
-	}
-}
-
 /* Print one line, adding the newline the sender may not have sent. */
 static void say(const char *who, const char *text, size_t len)
 {
@@ -268,7 +247,7 @@ int main(int argc, char **argv)
 
 	char host[256];
 	int port;
-	parse_host(hostarg, host, sizeof(host), &port);
+	hc_parse_host(hostarg, host, sizeof(host), &port);
 
 	hostclient hc;
 	if (hc_open(&hc, host, port) != 0)

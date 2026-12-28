@@ -42,14 +42,10 @@ void ardop_goertzel(const int16_t *in, int ptr, int n, float m,
 	*imag = 2 * (sinf(2 * ARDOP_PI * m / (float)n) * z2) / (float)n;
 }
 
-void ardop_goertzel_hanning(const int16_t *in, int ptr, int n, float m,
-			    float *real, float *imag)
+/* The bin of n samples, each scaled by its entry in win. */
+static void windowed(const int16_t *in, int ptr, int n, float m,
+		     const float *win, float *real, float *imag)
 {
-	float win[120];
-	float ang = 2 * ARDOP_PI / (float)(n - 1);
-	for (int i = 0; i < n; i++)
-		win[i] = (float)(0.5 - 0.5 * cosf((float)i * ang));
-
 	float coeff = 2 * cosf(2 * ARDOP_PI * m / (float)n);
 	float z1 = 0.0f, z2 = 0.0f, w = 0.0f;
 
@@ -67,6 +63,17 @@ void ardop_goertzel_hanning(const int16_t *in, int ptr, int n, float m,
 	*imag = 2 * (sinf(2 * ARDOP_PI * m / (float)n) * z2) / (float)n;
 }
 
+void ardop_goertzel_hanning(const int16_t *in, int ptr, int n, float m,
+			    float *real, float *imag)
+{
+	float win[120];
+	float ang = 2 * ARDOP_PI / (float)(n - 1);
+	for (int i = 0; i < n; i++)
+		win[i] = (float)(0.5 - 0.5 * cosf((float)i * ang));
+
+	windowed(in, ptr, n, m, win, real, imag);
+}
+
 void ardop_goertzel_hamming(const int16_t *in, int ptr, int n, float m,
 			    float *real, float *imag)
 {
@@ -75,21 +82,7 @@ void ardop_goertzel_hamming(const int16_t *in, int ptr, int n, float m,
 	for (int i = 0; i < n; i++)
 		win[i] = 0.54f - 0.46f * cosf((float)i * ang);
 
-	float coeff = 2 * cosf(2 * ARDOP_PI * m / (float)n);
-	float z1 = 0.0f, z2 = 0.0f, w = 0.0f;
-
-	for (int i = 0; i <= n; i++) {
-		if (i == n)
-			w = z1 * coeff - z2;
-		else
-			w = in[ptr] * win[i] + z1 * coeff - z2;
-		z2 = z1;
-		z1 = w;
-		ptr++;
-	}
-
-	*real = 2 * (w - cosf(2 * ARDOP_PI * m / (float)n) * z2) / (float)n;
-	*imag = 2 * (sinf(2 * ARDOP_PI * m / (float)n) * z2) / (float)n;
+	windowed(in, ptr, n, m, win, real, imag);
 }
 
 float ardop_spectral_peak_locator(float km1_re, float km1_im,

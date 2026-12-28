@@ -598,13 +598,17 @@ tools/memarq_bench$(EXE): tools/memarq_bench.c $(CORE_OBJS) $(TEMPLATES)
 # regression net now that the reference implementation is gone: golden-core /
 # golden-shell decode the recordings through the core and the assembled shell,
 # and golden-tx checks the modulator's TX audio bit-for-bit.
-test/golden/core_decode_wav$(EXE): test/golden/core_decode_wav.c $(CORE_OBJS) $(TEMPLATES)
+GOLDEN_SHELL_H = test/golden/golden_wav.h test/golden/golden_shell.h
+
+test/golden/core_decode_wav$(EXE): test/golden/core_decode_wav.c \
+		test/golden/golden_wav.h $(CORE_OBJS) $(TEMPLATES)
 	$(CC) $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) -lm -o $@
 golden-core: test/golden/core_decode_wav$(EXE)
 	cd test/golden && ./test_golden_core.py
 
-test/golden/shell_decode_wav$(EXE): test/golden/shell_decode_wav.c $(CORE_OBJS) \
+test/golden/shell_decode_wav$(EXE): test/golden/shell_decode_wav.c \
+		$(GOLDEN_SHELL_H) $(CORE_OBJS) \
 		$(SHELL_OBJS) $(TEMPLATES)
 	$(CC) -I. $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) \
@@ -613,7 +617,7 @@ test/golden/shell_decode_wav$(EXE): test/golden/shell_decode_wav.c $(CORE_OBJS) 
 # harness comment: -alias adds an out-of-band interferer that naive decimation
 # folds into the middle of the passband, so a decimator with no anti-alias filter
 # passes golden-resample and fails golden-resample-alias.
-test/golden/resample_decode_wav$(EXE): test/golden/resample_decode_wav.c \
+test/golden/resample_decode_wav$(EXE): test/golden/resample_decode_wav.c $(GOLDEN_SHELL_H) \
 		$(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES)
 	$(CC) $(CORE_CPPFLAGS) -I. $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) \

@@ -27,6 +27,7 @@ class TelemetryClient : public PanelSource {
 
 public:
 	explicit TelemetryClient(QObject *parent = nullptr);
+	~TelemetryClient() override;
 
 	/** @brief Never. A telemetry stream is one-way; see panelsource.h. */
 	bool canCommand() const override { return false; }
@@ -49,6 +50,7 @@ private slots:
 	void retry();
 
 private:
+	bool readHello();
 	void consume();
 
 	QTcpSocket m_sock;

@@ -12,6 +12,7 @@ class WebSocket : public QObject {
 	Q_OBJECT
 public:
 	explicit WebSocket(QObject *parent = nullptr);
+	~WebSocket() override;
 	void open(quint16 port, const QByteArray &path);
 	void close();
 	bool isOpen() const { return m_open; }
@@ -25,6 +26,8 @@ signals:
 private:
 	void frame(quint8 opcode, QByteArray payload);
 	void onReadyRead();
+	bool readHandshake();                /**< False until Pat has accepted. */
+	bool readFrame();                    /**< False if there is no whole one yet, or no more to come. */
 	void onDisconnected();
 
 	QTcpSocket m_sock;
