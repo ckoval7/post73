@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 # Opens an issue when miniaudio, the sound card library copied into
 # third_party/, has a newer release than ours. Nothing else would tell us.
 #

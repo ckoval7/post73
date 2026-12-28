@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/backend_ma.h"
 
 #include <stdatomic.h>
@@ -226,16 +227,14 @@ static void ma_write_audio(void *ctx, const int16_t *buf, size_t n)
 		while (off < nd) {
 			off += ardop_ring_write(&b->play_ring, b->scratch + off,
 						nd - off);
-			if (off < nd) {
-				/* Ring full: the device has not consumed it
-				 * yet. Blocking mirrors ALSA's blocking
-				 * snd_pcm_writei and is what keeps transmit
-				 * paced by the hardware. */
-				if (!ardop_signal_wait(&b->play_sig, 100)
-				    && ardop_mono_ms() > deadline) {
-					fault_set(b, ARDOP_FAULT_PLAYBACK_LOST);
-					return;
-				}
+			/* Ring full: the device has not consumed it yet.
+			 * Blocking mirrors ALSA's blocking snd_pcm_writei and
+			 * is what keeps transmit paced by the hardware. */
+			if (off < nd
+			    && !ardop_signal_wait(&b->play_sig, 100)
+			    && ardop_mono_ms() > deadline) {
+				fault_set(b, ARDOP_FAULT_PLAYBACK_LOST);
+				return;
 			}
 		}
 		buf += chunk;

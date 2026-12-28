@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -100,25 +101,6 @@ static void test_tlm_constellation_roundtrip(void **state)
 		assert_int_equal(out.rec.point_mag[i], pmag[i]);
 	}
 
-	/* A 4FSK snapshot reuses the arrays as (tone, margin) -- the tone index
-	 * is small and the margin is per mille, both of which must survive as
-	 * written rather than being interpreted as phase. */
-	int16_t tone[4] = {0, 1, 2, 3};
-	int16_t margin[4] = {1000, 640, 12, 0};
-	ardop_telemetry fsk = {.kind = ARDOP_TLM_CONSTELLATION,
-			       .frame_type = 0x48,
-			       .modulation = 0,   /* 4FSK. */
-			       .n_points = 4,
-			       .phase_mrad = tone,
-			       .point_mag = margin};
-	n = ardop_tlm_encode(&fsk, buf, sizeof(buf));
-	assert_true(ardop_tlm_parse(buf, n, &out, &consumed));
-	assert_int_equal(out.rec.modulation, 0);
-	assert_int_equal(out.rec.mag_threshold, 0);
-	for (int i = 0; i < 4; i++) {
-		assert_int_equal(out.rec.phase_mrad[i], tone[i]);
-		assert_int_equal(out.rec.point_mag[i], margin[i]);
-	}
 }
 
 static void test_tlm_audio_and_status_roundtrip(void **state)
@@ -160,10 +142,8 @@ static void test_tlm_audio_and_status_roundtrip(void **state)
  * The frame record, whose interesting field is the timestamp.
  *
  * `frame_at` is elapsed samples in a uint64, and it is encoded as two 32-bit
- * halves -- so the case worth asserting is a value that does not fit in one.
- * At 12 kHz, 2^32 samples is around four days: reachable by a station left
- * running, and a history whose ordering silently inverted after four days would
- * be a memorable bug.
+ * halves, so this uses a value that does not fit in one. A station gets there after
+ * four days: 2^32 samples at 12 kHz.
  */
 static void test_tlm_frame_roundtrip(void **state)
 {

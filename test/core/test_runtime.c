@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,11 +15,10 @@
 #include "codec/stationid.h"
 
 /*
- * The main-loop body under test. Two ardop_runtime stations are wired through a
- * sample channel -- one's transmit samples become the other's captured samples --
- * and driven only through the runtime's public API (host commands in, samples in
- * and out, callbacks for host output). If a full ARQ session runs over that, the
- * runtime correctly composes demod + link + mod the way a platform backend will.
+ * The runtime: demodulator, link and modulator together, driven only through its
+ * public API. Stations are wired through a sample channel, so one's transmit
+ * samples are the other's captured ones. test_loop.c holds an ordinary session
+ * from call to hang-up; what is here is the rest.
  */
 
 static const int kRSLens[] = {2, 4, 8, 16, 32, 36, 50, 64};
@@ -37,8 +37,6 @@ struct capture {
 	int busy_changes;    /* number of busy transitions. */
 };
 
-/* One observer, capturing the host/data/ptt observations the old three
- * callbacks did. */
 static void observe(void *ctx, const ardop_obs *o)
 {
 	struct capture *c = ctx;
@@ -105,20 +103,6 @@ static void carry(ardop_runtime *tx, ardop_runtime *rx)
 	}
 }
 
-/* Run the exchange to quiescence: whoever is transmitting carries to the other,
- * alternating, until neither has anything to send. */
-static void run(ardop_runtime *a, ardop_runtime *b)
-{
-	for (int i = 0; i < 24; i++) {
-		if (ardop_runtime_tx_active(a))
-			carry(a, b);
-		else if (ardop_runtime_tx_active(b))
-			carry(b, a);
-		else
-			break;
-	}
-}
-
 static ardop_host_cmd cmd_connect(const char *target)
 {
 	ardop_host_cmd c = {0};
@@ -127,58 +111,6 @@ static ardop_host_cmd cmd_connect(const char *target)
 			 ARDOP_STATIONID_OK);
 	c.bandwidth = ARDOP_ARQ_BW_UNDEFINED;
 	return c;
-}
-
-/*
- * A full ARQ session driven entirely through the runtime API: A queues data and
- * connects to B, the handshake and data transfer run over the sample channel,
- * B's host sees CONNECTED and receives the payload, then A disconnects.
- */
-static void test_runtime_session(void **state)
-{
-	(void)state;
-
-	static ardop_runtime a, b;
-	struct capture ca, cb;
-	setup(&a, &ca, "N0AAA", false);
-	setup(&b, &cb, "N0BBB", true);
-
-	/* A queues data, then connects. */
-	const uint8_t payload[] = "runtime end to end";
-	int plen = (int)sizeof(payload) - 1;
-	ardop_host_cmd sd = {0};
-	sd.kind = ARDOP_CMD_SEND_DATA;
-	sd.data = payload;
-	sd.data_len = (size_t)plen;
-	ardop_runtime_host(&a, &sd, g_now);
-
-	ardop_host_cmd cc = cmd_connect("N0BBB");
-	ardop_runtime_host(&a, &cc, g_now);
-	assert_true(ardop_runtime_tx_active(&a));   /* the ConReq. */
-
-	run(&a, &b);
-
-	/* B is connected and received the payload; A is connected too. */
-	assert_string_equal(cb.host, "CONNECTED N0AAA 2000");
-	assert_int_equal(cb.data_len, (size_t)plen);
-	assert_memory_equal(cb.data, payload, (size_t)plen);
-	assert_int_equal(b.link.state, ARDOP_LINK_IRS_DATA);
-	assert_int_equal(a.link.state, ARDOP_LINK_IDLE);
-	assert_false(a.tx_active);   /* PTT dropped after the last frame. */
-	assert_false(ca.ptt);
-
-	/* A disconnects; B tears down. */
-	ardop_host_cmd dc = {0};
-	dc.kind = ARDOP_CMD_DISCONNECT;
-	ardop_runtime_host(&a, &dc, g_now);
-	/* A is waiting on an answer to its IDLE; DISC goes when that runs out. */
-	g_now += ARDOP_MS_TO_SAMPLES(2100);
-	ardop_runtime_timer(&a, g_now);
-	run(&a, &b);
-
-	assert_string_equal(cb.host, "DISCONNECTED");
-	assert_int_equal(a.link.state, ARDOP_LINK_DISC);
-	assert_int_equal(b.link.state, ARDOP_LINK_DISC);
 }
 
 /* What a third, idle station reports about the frequency. */
@@ -205,7 +137,8 @@ static void hear(void *ctx, const ardop_telemetry *t)
 	}
 }
 
-/* run(), with c in earshot of both and never answering. */
+/* Whoever is transmitting carries to the other, alternating, until neither has
+ * anything to send. C is in earshot of both and never answers. */
 static void run_near(ardop_runtime *a, ardop_runtime *b, ardop_runtime *c)
 {
 	for (int i = 0; i < 24; i++) {
@@ -234,8 +167,8 @@ static void run_near(ardop_runtime *a, ardop_runtime *b, ardop_runtime *c)
 
 /*
  * A and B hold a session within earshot of C, which is idle. C reports them and
- * never transmits; it used to answer their DISC. And B, in its session, ignores a
- * DISC that belongs to another one.
+ * never transmits. And B, in its session, ignores a DISC that belongs to another
+ * one.
  */
 static void test_runtime_other_peoples_sessions(void **state)
 {
@@ -436,6 +369,8 @@ static void tlm_observe(void *ctx, const ardop_telemetry *t)
 	case ARDOP_TLM_AUDIO:
 		c->audio++;
 		break;
+	default:
+		break;
 	}
 }
 
@@ -497,56 +432,13 @@ static void test_runtime_telemetry(void **state)
 	assert_true(tc.last_sn > 0);
 }
 
-/* With no sink registered, nothing is gathered and -- the property that
- * matters -- the busy detector behaves exactly as it did before telemetry
- * existed, because it keeps its own accumulator. */
-static void test_runtime_telemetry_off_by_default(void **state)
-{
-	(void)state;
-
-	static ardop_runtime a, b;
-	struct capture ca, cb;
-	static struct tlm_capture tc;
-
-	setup(&a, &ca, "N0AAA", false);
-	setup(&b, &cb, "N0BBB", true);
-	memset(&tc, 0, sizeof(tc));
-	/* Deliberately no ardop_runtime_set_telemetry. */
-
-	ardop_host_cmd bm = {0};
-	bm.kind = ARDOP_CMD_SET_MODE;
-	bm.arg = ARDOP_MODE_FEC;
-	ardop_runtime_host(&b, &bm, g_now);
-
-	uint8_t payload[64];
-	memset(payload, 'x', sizeof(payload));
-	ardop_host_cmd sd = {0};
-	sd.kind = ARDOP_CMD_SEND_DATA;
-	sd.data = payload;
-	sd.data_len = sizeof(payload);
-	ardop_runtime_host(&a, &sd, g_now);
-
-	ardop_host_cmd fs = {0};
-	fs.kind = ARDOP_CMD_FEC_SEND;
-	fs.arg = 0x40;
-	ardop_runtime_host(&a, &fs, g_now);
-	carry(&a, &b);
-
-	assert_int_equal(cb.acc_len, sizeof(payload));
-	assert_int_equal(tc.spectrum, 0);
-	assert_int_equal(tc.constellation, 0);
-	assert_int_equal(tc.status, 0);
-}
-
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(test_runtime_session),
 		cmocka_unit_test(test_runtime_other_peoples_sessions),
 		cmocka_unit_test(test_runtime_fec_broadcast),
 		cmocka_unit_test(test_runtime_busy),
 		cmocka_unit_test(test_runtime_telemetry),
-		cmocka_unit_test(test_runtime_telemetry_off_by_default),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 """A stand-in for Thetis's TCI server, and the ether between two of them.
 
 Follows the server in Thetis v2.10.3.13 (TCIServer.cs and cmaster.cs): the

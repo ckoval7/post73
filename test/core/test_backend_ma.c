@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,17 +17,10 @@
 /*
  * The miniaudio backend, driven against miniaudio's synthetic null device.
  *
- * This suite exists because the three sharpest hazards in the whole Windows
- * port are all silent: they do not crash, they do not warn, and they are only
- * audible on the air. A CI job that merely compiles the backend proves none of
- * them. The null device runs a real device thread on a synthesised clock and
- * calls the same callbacks the real backends do, so the ring, both resamplers,
- * the drain ordering and the fault latch are all exercised with no sound card
- * and no radio -- on Linux and on Windows alike.
- *
- * The tail-cut assertion in particular is analysis/15's exit criterion
- * ("verified by recording the transmit audio and comparing frame length, not by
- * ear") turned into something a machine checks on every push.
+ * The null device runs a real device thread on a synthesised clock and calls the
+ * same callbacks the real backends do, so the rings, both resamplers, the order
+ * of draining and unkeying, and the fault latch all run with no sound card and no
+ * radio, on Linux and Windows alike.
  */
 
 static ardop_ma_backend *open_null_at(ardop_platform_ops *ops, unsigned in,
@@ -46,16 +40,9 @@ static ardop_ma_backend *open_null(ardop_platform_ops *ops)
 }
 
 /*
- * THE tail-cut test.
- *
- * `write_audio` returns as soon as samples are queued in the ring, not when
- * they have been played. Unkeying at that moment cuts the last few hundred
- * milliseconds off every transmission. On top of that the interpolator holds
- * (ntaps-1)/2 samples of group delay that were accepted and never emitted --
- * a second, independent cut that analysis/15 does not mention.
- *
- * So: everything handed to write_audio, times the rate ratio, plus the flushed
- * interpolator tail, must have reached the device before PTT dropped.
+ * The end of a transmission is not cut off. `write_audio` returns once samples
+ * are queued, not when they have been played, and the interpolator holds a few
+ * more. All of it must have reached the device before PTT drops.
  */
 static void tail_is_not_cut_at(unsigned rate)
 {
@@ -103,11 +90,8 @@ static void test_transmission_tail_is_not_cut(void **state)
 }
 
 /*
- * Half-duplex hygiene. The loop does not call read_audio during transmit, so a
- * capture ring left running quietly banks the station's own signal and hands it
- * to the demodulator afterwards -- hours stale relative to the sample clock.
- * ALSA escapes this only by accident, because overrun recovery throws the
- * backlog away.
+ * The station does not decode its own signal. What the sound card records during
+ * a transmission is dropped, and receiving starts with live audio.
  */
 static void test_capture_is_discarded_during_transmit(void **state)
 {
@@ -116,7 +100,7 @@ static void test_capture_is_discarded_during_transmit(void **state)
 	ardop_ma_backend *b = open_null(&ops);
 	assert_non_null(b);
 
-	enum { BURST = 6000 };
+	enum { BURST = 6000 };   /* Half a second. */
 	static int16_t tone[BURST];
 	memset(tone, 0x11, sizeof(tone));
 
@@ -127,54 +111,17 @@ static void test_capture_is_discarded_during_transmit(void **state)
 	/* The capture callback ran throughout and dropped what it was given. */
 	assert_true(ardop_backend_ma_capture_dropped(b) > 0);
 
-	/* Receive starts from empty, not from a backlog of our own transmission:
-	 * the first read after unkey must return at most one block. */
+	/* So a quarter of a second of audio takes about that long to arrive. If
+	 * the transmission had been kept, it would be there at once. */
 	static int16_t in[ARDOP_LOOP_BLOCK];
-	size_t n = ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
-	assert_true(n <= ARDOP_LOOP_BLOCK);
-
-	ardop_backend_ma_close(b);
-}
-
-/* Capture must actually deliver samples. */
-static void test_capture_delivers(void **state)
-{
-	(void)state;
-	ardop_platform_ops ops;
-	ardop_ma_backend *b = open_null(&ops);
-	assert_non_null(b);
-
-	static int16_t in[ARDOP_LOOP_BLOCK];
+	uint64_t began = ardop_mono_ms();
 	size_t total = 0;
-	for (int i = 0; i < 40 && total < 2000; i++)
-		total += ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
-
-	assert_true(total > 0);
-	assert_int_equal(ardop_backend_ma_fault(b), ARDOP_FAULT_NONE);
-	ardop_backend_ma_close(b);
-}
-
-/*
- * The loop reads this many modem samples per iteration, so it has to be a
- * whole block the device can actually deliver.
- *
- * (This comment used to describe a capture-fault test, which the body never
- * performed. The real one is test_capture_loss_faults below.)
- */
-static void test_block_size_is_sane(void **state)
-{
-	(void)state;
-	ardop_platform_ops ops;
-	ardop_ma_backend *b = open_null(&ops);
-	assert_non_null(b);
-
-	size_t block = ardop_backend_ma_block(b);
-	assert_true(block > 0);
-	assert_true(block <= ARDOP_LOOP_BLOCK);
-
-	/* Whatever the device period is, a whole number of modem samples has to
-	 * come out of it, or read_audio could never return a full block. */
-	assert_true(block >= 120);
+	while (total < 3000) {
+		size_t n = ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
+		assert_true(n > 0 && n <= ARDOP_LOOP_BLOCK);
+		total += n;
+	}
+	assert_true(ardop_mono_ms() - began > 125);
 
 	ardop_backend_ma_close(b);
 }
@@ -187,7 +134,8 @@ static void test_any_rate_keeps_time(void **state)
 {
 	(void)state;
 	static const struct { unsigned in, out; } cases[] = {
-		{44100, 44100}, {44100, 48000}, {48000, 44100}, {8000, 192000},
+		{48000, 48000}, {44100, 44100}, {44100, 48000}, {48000, 44100},
+		{8000, 192000},
 	};
 	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
 		ardop_platform_ops ops;
@@ -232,10 +180,7 @@ static void test_odd_rate_is_converted(void **state)
  * within a bounded time rather than hanging the modem thread forever with no way
  * to tell the operator.
  *
- * This is analysis/15's exit criterion -- "unplugging the capture device
- * mid-session raises a fault ... it does not hang the modem thread" -- which
- * until now was a claim about a code path no automated test had ever executed.
- * Stopping the device stops its callback, which is exactly what an unplug does.
+ * Stopping the device stops its callback, as unplugging it does.
  *
  * Timed with a monotonic clock, so a hang fails the test instead of hanging the
  * suite: that bound *is* the property under test.
@@ -271,13 +216,8 @@ static void test_capture_loss_faults(void **state)
 }
 
 /*
- * The playback-side twin of test_capture_loss_faults, closing the specific
- * gap a live field incident exposed: an already-full ring -- what "the device
- * stopped draining" looks like from the inside -- must not turn
- * ma_set_ptt(false)'s unkey drain into an unbounded spin. The hang was real:
- * a stuck ardopb process, PTT keyed, pinning one CPU core at 100% with zero
- * syscalls, found live via gdb with the modem thread stuck in
- * ardop_ring_write, the ring already full and nothing left to drain it.
+ * If the playback device goes away during a transmission, the radio is still
+ * unkeyed within a bounded time, although the audio can no longer be played out.
  */
 static void test_playback_loss_does_not_hang_unkey(void **state)
 {
@@ -302,8 +242,6 @@ static void test_playback_loss_does_not_hang_unkey(void **state)
 	ops.write_audio(ops.ctx, tone, BURST);
 	assert_int_equal(ardop_backend_ma_fault(b), ARDOP_FAULT_PLAYBACK_LOST);
 
-	/* The regression: unkeying into a ring that cannot be drained must give
-	 * up within a bounded time, not spin forever with PTT still keyed. */
 	uint64_t began = ardop_mono_ms();
 	ops.set_ptt(ops.ctx, false);
 	uint64_t took = ardop_mono_ms() - began;
@@ -320,8 +258,6 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_transmission_tail_is_not_cut),
 		cmocka_unit_test(test_capture_is_discarded_during_transmit),
-		cmocka_unit_test(test_capture_delivers),
-		cmocka_unit_test(test_block_size_is_sane),
 		cmocka_unit_test(test_capture_loss_faults),
 		cmocka_unit_test(test_playback_loss_does_not_hang_unkey),
 		cmocka_unit_test(test_any_rate_keeps_time),

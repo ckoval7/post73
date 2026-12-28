@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # Make an AppImage of the desktop app: one file that runs on most Linux systems
 # without being installed. Run from the repository root after building the app, as
@@ -36,7 +38,11 @@ f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158  appimagetool" 
 esac
 mkdir "$WORK/tools"
 cd "$WORK/tools"
-get() { curl -sSfL --retry 3 -o "$1" "https://github.com/$2/releases/download/$3/$1-$ARCH.AppImage"; }
+get() {
+	local name=$1 repo=$2 tag=$3
+	curl -sSfL --proto '=https' --retry 3 -o "$name" \
+		"https://github.com/$repo/releases/download/$tag/$name-$ARCH.AppImage"
+}
 get linuxdeploy linuxdeploy/linuxdeploy 1-alpha-20251107-1
 get linuxdeploy-plugin-qt linuxdeploy/linuxdeploy-plugin-qt 1-alpha-20250213-1
 get appimagetool AppImage/appimagetool 1.9.1

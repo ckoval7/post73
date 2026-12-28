@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "modem/goertzel.h"
 
 #include <math.h>

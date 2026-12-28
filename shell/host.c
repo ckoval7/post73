@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/build.h"
 #include "shell/host.h"
 
@@ -507,12 +508,8 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 	/*
 	 * BUSYDET, which was reachable from this program's own settings and not
 	 * from a guest's.
-	 *
-	 * app/spine.c carried a private direct write with the note "there is no
-	 * host command for it -- if BUSYDET is ever added to shell/host.c,
-	 * delete this case and let it join the rest". This is that, and the
-	 * spine's special case is now gone: one validator, one path, and a
-	 * client can set it exactly as ARIM expects to.
+	 * One validator, one path, and a client can set it exactly as ARIM
+	 * expects to.
 	 */
 	if (strcmp(kw, "BUSYDET") == 0) {
 		if (params == NULL) {

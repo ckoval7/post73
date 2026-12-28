@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 # The installers read the version and the tagline from the next two lines.
 project(post73 VERSION 0.5.0 LANGUAGES C CXX)

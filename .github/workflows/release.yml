@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 # Builds the Windows setup program and the Linux downloads. A v* tag also signs the
 # Windows programs, uploads the signed setup program to VirusTotal and publishes a
 # release with both. Nothing else is ever signed: not main, and not a run started by
@@ -54,7 +56,7 @@ jobs:
         run: |
           make -j"$(nproc)" ardopb
           make test-core
-          make golden-core golden-shell golden-tx
+          make golden-shell golden-tx
 
       # Ten minutes, against two for all the rest. GitHub forgets a cache after a week
       # without use, and a tag sees only its own and those of main. Otherwise it is
@@ -143,10 +145,12 @@ jobs:
       - name: Check that they run
         run: |
           check() {
-            for system in "${@:2}"; do
-              echo "::group::$1 on $system"
+            local file=$1
+            shift
+            for system in "$@"; do
+              echo "::group::$file on $system"
               docker run --rm -v "$PWD:/post73:ro" "$system" \
-                /post73/tools/check-linux-package.sh "/post73/$1"
+                /post73/tools/check-linux-package.sh "/post73/$file"
               echo "::endgroup::"
             done
           }

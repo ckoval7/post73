@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 Ryan Barber and the ardopb contributors
+ * SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #ifndef ARDOP_SHELL_LE_BYTES_H_
 #define ARDOP_SHELL_LE_BYTES_H_
 

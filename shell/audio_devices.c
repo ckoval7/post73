@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/audio_devices.h"
 
 #include <ctype.h>

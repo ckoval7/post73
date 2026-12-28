@@ -1,5 +1,8 @@
 # 19 — Field testing: what only a radio can tell us
 
+> The steps here use `ardop-spine`, which isn't part of Post73. You can get it from
+> [ardopb](https://github.com/rfb/ardopb).
+
 Everything in this project is tested except the parts that need hardware, and
 this document is about closing that gap honestly. It is written to be handed to
 somebody who owns a radio and does not otherwise work on the code.

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 """End-to-end test of `ardopb --tci` against two mock Thetis servers.
 
 usage: run.py [path to ardopb]     (`make test-tci` runs it)

@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "station.h"
 #include "redact.h"
 
@@ -618,12 +620,14 @@ void Station::pollRig()
 		m_rigBuf.clear();
 		m_rig.connectToHost(QHostAddress(QHostAddress::LocalHost), quint16(m_basePort + 3));
 	} else if (m_rig.state() == QAbstractSocket::ConnectedState) {
-		if (m_tuneTo && !m_idUntil.hasExpired())
-			;                  /* Not yet, or the ID goes out on the wrong frequency. */
-		else if (m_tuneTo && m_tuneTries-- > 0)
+		if (m_tuneTo && !m_idUntil.hasExpired()) {
+			/* Not yet, or the ID goes out on the wrong frequency. */
+		} else if (m_tuneTo && m_tuneTries > 0) {
+			m_tuneTries--;
 			m_rig.write("\\set_freq " + QByteArray::number(m_tuneTo) + '\n');
-		else
+		} else {
 			m_tuneTo = 0;
+		}
 		m_rig.write("\\get_freq\n");
 	}
 }

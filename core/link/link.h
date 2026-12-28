@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef ARDOP_LINK_LINK_H_
 #define ARDOP_LINK_LINK_H_
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 """Gather the credits and licenses of everything the desktop app ships with.
 
   collect-licenses.py --pat PAT --pat-source DIR [--qt-source DIR ...] OUTFILE

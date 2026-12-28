@@ -1,10 +1,11 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "settings.h"
 
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QLocale>
-#include <QLockFile>
 #include <QObject>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -20,22 +21,6 @@ void Files::setDataDir(const QString &dir)
 {
 	g_dir = QDir(dir).absolutePath();
 	QDir().mkpath(g_dir);
-}
-
-Files::Adopt Files::adopt(const QString &older, const QString &dir)
-{
-	if (!QFile::exists(older + "/settings.json") || QFile::exists(dir + "/settings.json"))
-		return Adopt::Ready;
-	{
-		QLockFile lock(older + "/running.lock");
-		lock.setStaleLockTime(0);
-		if (!lock.tryLock(100))
-			return Adopt::Busy;
-	}	/* Let go of it, because Windows does not rename a folder with an open file. */
-	/* A folder that is there without settings is only in the way if it is
-	 * not empty, and then rename() fails. */
-	QDir().rmdir(dir);
-	return QDir().rename(older, dir) ? Adopt::Ready : Adopt::Failed;
 }
 
 QString Files::path(const QString &name) { return g_dir + QLatin1Char('/') + name; }

@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "settingsdialog.h"
 #include "devices.h"
 #include "gateways.h"
@@ -333,7 +335,7 @@ QWidget *SettingsDialog::callingPage()
 	antenna->setMinimumHeight(40);
 	f->addRow(antenna);
 
-	const auto show = [=, this] {
+	const auto show = [this, f, antenna] {
 		const bool on = m_tryNext->isChecked(), all = m_anyBand->currentIndex() == 1;
 		for (QWidget *w : {static_cast<QWidget *>(m_anyBand), static_cast<QWidget *>(m_tryFar),
 				   static_cast<QWidget *>(m_tryCalls), m_bandBox})

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/net.h"
 
 #include <stdio.h>
@@ -58,7 +59,10 @@ static bool net_startup(void)
 
 static void net_cleanup(void)
 {
-	if (net_refs > 0 && --net_refs == 0)
+	if (net_refs <= 0)
+		return;
+	net_refs--;
+	if (net_refs == 0)
 		WSACleanup();
 }
 #else

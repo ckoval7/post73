@@ -55,6 +55,11 @@ Local technical review of `ardopcf`, written to answer two questions:
 | 19 | [Field testing](19-field-testing.md) | What only a radio can tell us, written to be handed to somebody who owns one: the keying and detection paths that have never met hardware, and what to report back |
 | 20 | [Field results](20-field-results.md) | 19's answers coming back, one session per entry: what the radio said, what it broke, and what is still unproven |
 
+**Post73 no longer has the programs that 14, 16, 17 and 19 describe.** The station
+application (`app/`), the command-line clients (`apps/`) and most of the instrument
+panel (`gui/`) were removed, so links into those directories don't work here. They're
+still in [ardopb](https://github.com/rfb/ardopb).
+
 **Documents 14–17 are a different kind of thing from 00–13.** Those described
 `ardopcf` and planned its rebuild; the rebuild is done and `core/` is the running
 program. These design a *new* application built on top of it — one installable

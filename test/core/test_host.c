@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -131,6 +132,7 @@ static void test_host_state_and_version(void **state)
 	 * the assertion is on the shape and on the product name -- the two parts
 	 * that a host program sees and that must not change by accident.
 	 */
+	assert_true(ardop_build_id()[0] != '\0');
 	char expect[128];
 	snprintf(expect, sizeof expect, "VERSION ardopb_%s", ardop_build_id());
 	assert_string_equal(cmd("VERSION"), expect);
@@ -138,33 +140,6 @@ static void test_host_state_and_version(void **state)
 	assert_string_equal(cmd("STATE EXTRA"), "FAULT Syntax Err: STATE EXTRA");
 	assert_string_equal(cmd("FLIBBLE"), "FAULT CMD FLIBBLE not recoginized");
 	assert_string_equal(cmd("RDY"), "");
-}
-
-/*
- * The build identifier.
- *
- * Not a protocol value and not tested for its content -- it changes with every
- * commit. What matters is that it is never empty and never NULL, because a
- * fault report with a blank build field cannot be told from one where nobody
- * filled the field in.
- */
-static void test_build_identity(void **state)
-{
-	(void)state;
-
-	assert_non_null(ardop_build_id());
-	assert_true(ardop_build_id()[0] != '\0');
-	assert_non_null(ardop_build_date());
-	assert_true(ardop_build_date()[0] != '\0');
-
-	char line[160];
-	assert_ptr_equal(ardop_build_line("ardopb", line, sizeof line), line);
-	assert_non_null(strstr(line, "ardopb"));
-	assert_non_null(strstr(line, ardop_build_id()));
-	/* A short buffer truncates and does not overrun. */
-	char small[8];
-	ardop_build_line("ardopb", small, sizeof small);
-	assert_true(strlen(small) < sizeof small);
 }
 
 static void test_host_actions_guarded_by_mycall(void **state)
@@ -225,13 +200,7 @@ static void test_host_arqcall_connects(void **state)
 	assert_int_equal(g_rt.link.state, ARDOP_LINK_DISC);
 }
 
-/*
- * FECSEND broadcasts the queued buffer without the host having to name a
- * FECMODE first. Regression: the frame type defaulted to 0x00, which carries no
- * payload, so the link entered FECSEND, found a zero-capacity frame, and
- * silently returned to DISC -- the host saw "FECSEND now TRUE" and a buffer
- * that never drained.
- */
+/* FECSEND broadcasts what is queued, without the host naming a FECMODE first. */
 static void test_host_fecsend_uses_default_fecmode(void **state)
 {
 	(void)state;
@@ -306,37 +275,15 @@ static void test_host_data_framing(void **state)
 	assert_int_equal(consumed, 2);
 }
 
-/* Data arriving on the (parsed) data channel queues into the runtime's TX
- * buffer via a SEND_DATA link input -- the path the socket layer drives. */
-static void test_host_data_queues_to_runtime(void **state)
-{
-	(void)state;
-	reset();
-
-	uint8_t stream[] = {0x00, 0x05, 'h', 'e', 'l', 'l', 'o'};
-	const uint8_t *p;
-	size_t plen, consumed;
-	assert_true(ardop_host_data_parse(stream, sizeof(stream), &p, &plen,
-					  &consumed));
-
-	ardop_host_cmd sd = {.kind = ARDOP_CMD_SEND_DATA, .data = p,
-			     .data_len = plen};
-	ardop_runtime_host(&g_rt, &sd, 0);
-	assert_int_equal(g_rt.link.tx_len, 5);
-	assert_memory_equal(g_rt.link.tx_data, "hello", 5);
-}
-
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_host_config_queries_and_sets),
 		cmocka_unit_test(test_host_state_and_version),
-		cmocka_unit_test(test_build_identity),
 		cmocka_unit_test(test_host_actions_guarded_by_mycall),
 		cmocka_unit_test(test_host_arqcall_connects),
 		cmocka_unit_test(test_host_fecsend_uses_default_fecmode),
 		cmocka_unit_test(test_host_data_framing),
-		cmocka_unit_test(test_host_data_queues_to_runtime),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/host_tcp.h"
 
 #include <stdio.h>

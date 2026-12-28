@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 #
 # loopback.sh -- a virtual-audio-cable harness for on-air interop testing.
 #
@@ -24,7 +25,6 @@
 #   tools/loopback.sh down    remove the cables
 #   tools/loopback.sh check   verify the cable carries audio (beacon -> listener)
 #   tools/loopback.sh demo    up, run ardopb<->ardopb (connect + data), down
-#   tools/loopback.sh pipe    up, transfer a file with ardop-cat, down
 #
 # For a real interop test, `up`, then in two terminals (with the printed env):
 #   ardopcf 8515 b2a_mon a2b -H "MYCALL N0AAA"      # inherited, station A
@@ -36,7 +36,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ARDOPB="$HERE/ardopb"
 
-sink_exists() { pactl list short sinks 2>/dev/null | grep -qw "$1"; }
+sink_exists() {
+	local name="$1"
+	pactl list short sinks 2>/dev/null | grep -qw "$name"
+}
 
 # The cable rate. 12000 means the modem's resampler is the identity path. 48000 is
 # what a real sound card almost always gives, and 44100 what some radios' USB
@@ -59,7 +62,7 @@ drop_cable() {
 	local name="$1" id
 	id="$(pactl list short modules 2>/dev/null \
 		| grep "sink_name=$name" | awk '{print $1}' || true)"
-	[ -n "$id" ] && { pactl unload-module "$id"; echo "removed cable $name"; }
+	[[ -n "$id" ]] && { pactl unload-module "$id"; echo "removed cable $name"; }
 }
 
 cmd_up() {
@@ -88,7 +91,7 @@ cmd_down() {
 
 cmd_demo() {
 	command -v python3 >/dev/null || { echo "demo needs python3" >&2; exit 1; }
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
+	[[ -x "$ARDOPB" ]] || { echo "build first: make ardopb" >&2; exit 1; }
 	cmd_up >/dev/null
 	local log; log="$(mktemp -d)"
 	echo "launching two ardopb stations over the cables..."
@@ -139,51 +142,12 @@ PY
 	echo "cables removed."
 }
 
-# Pipe demo: transfer a random file with ardop-cat over the cables and verify it
-# arrives bit-exact. One binary, two invocations -- the direction is the flag.
-cmd_pipe() {
-	local cat="$HERE/apps/ardop-cat"
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
-	[ -x "$cat" ] || { echo "build first: make apps" >&2; exit 1; }
-	cmd_up >/dev/null
-	local d; d="$(mktemp -d)"
-	echo "launching two ardopb daemons over the cables..."
-	setsid "$ARDOPB" N0AAA --host 8600 --audio b2a.monitor a2b \
-		>"$d/A.log" 2>&1 </dev/null &
-	setsid "$ARDOPB" N0BBB --listen --host 8700 --audio a2b.monitor b2a \
-		>"$d/B.log" 2>&1 </dev/null &
-	sleep 3
-	head -c 500 /dev/urandom > "$d/in.bin"
-	( "$cat" --host 127.0.0.1:8700 --listen > "$d/out.bin" 2>"$d/rx.err" ) &
-	local rxpid=$!
-	sleep 1
-	echo "transferring 500 bytes N0AAA -> N0BBB over audio..."
-	timeout 120 "$cat" --host 127.0.0.1:8600 N0BBB < "$d/in.bin" \
-		>"$d/tx.err" 2>&1 || true
-	wait "$rxpid" 2>/dev/null || true
-	pkill -9 ardopb 2>/dev/null || true
-	sleep 0.3
-	echo "--- result ---"
-	if cmp -s "$d/in.bin" "$d/out.bin"; then
-		echo "SUCCESS: $(wc -c <"$d/in.bin") bytes transferred bit-exact."
-	else
-		echo "MISMATCH (in $(wc -c <"$d/in.bin") vs out $(wc -c <"$d/out.bin" 2>/dev/null || echo 0) bytes). Logs in $d:"
-		tail -3 "$d/tx.err" "$d/rx.err" 2>/dev/null
-		cmd_down >/dev/null
-		echo "cables removed."
-		return
-	fi
-	rm -rf "$d"
-	cmd_down >/dev/null
-	echo "cables removed."
-}
-
 # Cable sanity check: one station beacons an ID into a2b, another listens on
 # a2b.monitor. If the listener logs a received frame, audio crosses the cable.
 # Isolates "is the virtual cable working" from "does the protocol connect".
 cmd_check() {
 	command -v python3 >/dev/null || { echo "check needs python3" >&2; exit 1; }
-	[ -x "$ARDOPB" ] || { echo "build first: make ardopb" >&2; exit 1; }
+	[[ -x "$ARDOPB" ]] || { echo "build first: make ardopb" >&2; exit 1; }
 	cmd_up >/dev/null
 	local log; log="$(mktemp -d)"
 	echo "beaconing IDs from TX into cable a2b; RX listens on a2b.monitor..."
@@ -215,9 +179,9 @@ PY
 	txk=$(grep -ac 'ptt key' "$log/TX.log" || true)
 	rxf=$(grep -ac 'rx frame' "$log/RX.log" || true)
 	echo "TX keyed PTT: $txk time(s) | RX saw: $rxf frame(s)"
-	if [ "$txk" -gt 0 ] && [ "$rxf" -gt 0 ]; then
+	if [[ "$txk" -gt 0 ]] && [[ "$rxf" -gt 0 ]]; then
 		echo "OK: the virtual cable carries audio (TX -> a2b -> RX)."
-	elif [ "$txk" -eq 0 ]; then
+	elif [[ "$txk" -eq 0 ]]; then
 		echo "TX never keyed -- did it open the playback device? See:"
 		grep -aE "backend:|failed|error" "$log/TX.log" | head || true
 	else
@@ -235,6 +199,5 @@ case "${1:-}" in
 	down)  cmd_down ;;
 	demo)  cmd_demo ;;
 	check) cmd_check ;;
-	pipe)  cmd_pipe ;;
-	*)     grep '^#' "$0" | sed 's/^# \{0,1\}//' | head -40; exit 2 ;;
+	*)     grep '^#' "$0" | grep -v SPDX | sed 's/^# \{0,1\}//' | head -40; exit 2 ;;
 esac

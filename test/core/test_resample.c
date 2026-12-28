@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,8 +54,6 @@ static double rms(const int16_t *buf, size_t n, size_t skip)
 }
 
 /*
- * THE anti-alias test.
- *
  * 7 kHz sampled at 48 kHz, decimated to 12 kHz, folds to 12000 - 7000 = 5000 Hz
  * -- squarely inside the modem's passband, where it would land on the busy
  * detector's spectrum and the demodulator's S/N estimate as pure noise. Taking
@@ -84,28 +83,6 @@ static void test_decimate_rejects_aliasing_energy(void **state)
 	assert_true(db < -55.0);
 }
 
-/* The mirror: the passband itself must survive, or we have built a notch. */
-static void test_decimate_preserves_passband(void **state)
-{
-	(void)state;
-	enum { N = 4096 };
-	static int16_t in[N];
-	static int16_t out[N / 4];
-
-	/* 2500 Hz -- the top of an ARDOP signal's occupied bandwidth. */
-	tone(in, N, 2500.0, 48000.0, AMP);
-
-	ardop_resampler rs;
-	assert_true(ardop_resample_init(&rs, ARDOP_RESAMPLE_DECIMATE, 48000));
-	size_t n = ardop_resample(&rs, in, N, out);
-
-	double in_rms = rms(in, N, 0);
-	double out_rms = rms(out, n, 64);
-	double db = 20.0 * log10(out_rms / in_rms);
-
-	assert_true(db > -0.5 && db < 0.5);
-}
-
 /*
  * 12000 Hz is the identity, bit for bit. A native 12 kHz device -- every Linux
  * `plughw` and the whole golden corpus path -- must be provably untouched by
@@ -129,23 +106,6 @@ static void test_ratio_one_is_bit_identical(void **state)
 		assert_memory_equal(out, in, sizeof(in));
 		assert_int_equal(ardop_resample_pending(&rs), 0);
 		assert_int_equal(ardop_resample_flush(&rs, out, N), 0);
-	}
-}
-
-/* Linear phase is the whole reason this is an FIR: a symmetric impulse response
- * has exactly constant group delay, so every carrier of a frame is delayed
- * identically and inter-carrier symbol timing cannot smear. */
-static void test_filter_is_symmetric_for_every_rate(void **state)
-{
-	(void)state;
-	for (size_t r = 0; r < NRATES; r++) {
-		ardop_resampler rs;
-		assert_true(ardop_resample_init(&rs, ARDOP_RESAMPLE_DECIMATE,
-						kRates[r]));
-		for (unsigned i = 0; i < rs.ntaps / 2; i++) {
-			double a = rs.h[i], b = rs.h[rs.ntaps - 1u - i];
-			assert_true(fabs(a - b) < 1e-7);
-		}
 	}
 }
 
@@ -235,10 +195,10 @@ static void test_in_for_never_overfills(void **state)
 }
 
 /*
- * Interpolate then decimate must return the signal, and the *reason* this test
- * exists is the flush: the interpolator holds (ntaps-1)/2 output samples of
- * group delay that have been accepted and not yet emitted. A backend that
- * unkeys PTT without draining that clips the tail of every transmission.
+ * Interpolate then decimate returns the signal, at every rate: tones across the
+ * width of an ARDOP signal come back at the right level and all delayed by the
+ * same amount, so the carriers of a frame stay in step. The end of it arrives
+ * only because of the flush, without which every transmission would be cut short.
  */
 static void test_round_trip_and_flush_tail(void **state)
 {
@@ -247,7 +207,12 @@ static void test_round_trip_and_flush_tail(void **state)
 	static int16_t src[N], up[(N + 2 * TAIL) * ARDOP_RESAMPLE_MAX_M];
 	static int16_t down[N + 4 * TAIL];
 
-	tone(src, N, 1000.0, RATE_12K, AMP);
+	for (size_t i = 0; i < N; i++) {
+		double v = 0.0;
+		for (int hz = 500; hz <= 2500; hz += 500)
+			v += sin(2.0 * M_PI * hz * (double)i / RATE_12K);
+		src[i] = (int16_t)lrint(v * AMP / 5.0);
+	}
 
 	for (size_t r = 0; r < NRATES; r++) {
 		if (kRates[r] < 12000)
@@ -280,7 +245,7 @@ static void test_round_trip_and_flush_tail(void **state)
 			err += d * d;
 			ref += (double)src[i] * (double)src[i];
 		}
-		assert_true(10.0 * log10(ref / (err + 1e-9)) > 40.0);
+		assert_true(10.0 * log10(ref / (err + 1e-9)) > 55.0);
 	}
 }
 
@@ -362,9 +327,7 @@ int main(void)
 	ardop_test_setup();
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_decimate_rejects_aliasing_energy),
-		cmocka_unit_test(test_decimate_preserves_passband),
 		cmocka_unit_test(test_ratio_one_is_bit_identical),
-		cmocka_unit_test(test_filter_is_symmetric_for_every_rate),
 		cmocka_unit_test(test_dc_gain),
 		cmocka_unit_test(test_round_trip_and_flush_tail),
 		cmocka_unit_test(test_interpolate_saturates_instead_of_wrapping),

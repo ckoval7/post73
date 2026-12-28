@@ -1,9 +1,10 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 /* Checks the parts of the app that work without Pat or a window.
  * cmake -DBUILD_TESTING=ON, then ctest. */
 #include <QCoreApplication>
 #include <QDir>
 #include <QJsonArray>
-#include <QLockFile>
 #include <QTemporaryDir>
 #include <cstdio>
 
@@ -80,26 +81,7 @@ int main(int argc, char **argv)
 	      == "send gfs:53N,43N,129W,115W|1,1|0,6..48|WIND,PRMSL");
 	CHECK(RequestDialog::gribRequest(-1, 179, 3, "0.5", 1, {"WIND"}) == "send gfs:2N,4S,176E,178W|0.5,0.5|0,6..24|WIND");
 
-	/* The folder of the app's earlier name. */
-	const QString older = tmp.path() + "/older", newer = tmp.path() + "/newer";
-	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && !QFile::exists(newer));
-	write(older + "/settings.json", "old");
-	write(older + "/recordings/a.wav", "a");
-	{
-		QLockFile running(older + "/running.lock");
-		CHECK(running.tryLock());
-		CHECK(Files::adopt(older, newer) == Files::Adopt::Busy && QFile::exists(older + "/settings.json"));
-	}
-	write(newer + "/other", "x");
-	CHECK(Files::adopt(older, newer) == Files::Adopt::Failed && QFile::exists(older + "/settings.json"));
-	QFile::remove(newer + "/other");
-	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && !QFile::exists(older));
-	CHECK(QFile::exists(newer + "/settings.json") && QFile::exists(newer + "/recordings/a.wav"));
-	write(older + "/settings.json", "older still");   /* Settings here are never replaced. */
-	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && QFile::exists(older + "/settings.json"));
-
-	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
-	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
+	/* Passwords, and what is sent in their place, stay out of the logs. */
 	{
 		const QStringList secret {"S3cret/pw"};
 		CHECK(redacted("login S3cret/pw now", secret) == "login ******** now");
@@ -109,6 +91,7 @@ int main(int argc, char **argv)
 		CHECK(redacted(";FW: N0AAA N0BBB|72768415", {}) == ";FW: N0AAA N0BBB|********");
 		CHECK(redacted("[Pat-1.1.0-B2FHMG$]", {""}) == "[Pat-1.1.0-B2FHMG$]");
 	}
+	/* How well each side hears the other. */
 	{
 		SignalReport s;
 		const QDateTime now = QDateTime::currentDateTime();
@@ -129,6 +112,8 @@ int main(int argc, char **argv)
 		s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
 		CHECK(s.received() == "4 dB" && s.reported().isEmpty());
 	}
+	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
+	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
 	Heard h;
 	auto hear = [&h, &t0](int s, int type, int session, const char *from = "", const char *to = "") {
 		h.add({quint8(type), quint8(session), 10, from, to}, t0.addSecs(s));
