@@ -46,7 +46,7 @@ static int compare_float(const void *p1, const void *p2)
 static void sort_signals(const float *mag, int start, int stop, int num_bins,
 			 float *avg_signal_per_bin, float *avg_baseline_per_bin)
 {
-	float sorted[200];
+	float sorted[ARDOP_BUSY_MAG_BINS];
 	float sum1 = 0, sum2 = 0;
 	int num_to_sort = (stop - start) + 1;
 	int i;

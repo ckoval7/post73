@@ -430,6 +430,7 @@ CORE_TESTS = \
 	test/core/test_ptt$(EXE) \
 	test/core/test_usbtopo$(EXE) \
 	test/core/test_memarq$(EXE) \
+	test/core/test_busy$(EXE) \
 	test/core/test_backend_ma$(EXE) \
 	test/core/test_tci$(EXE) \
 	test/core/test_asp_wire$(EXE) \
