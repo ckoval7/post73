@@ -7,9 +7,9 @@ Vendored dependencies. Pinned by version and checksum, never edited.
 | | |
 |---|---|
 | File | `miniaudio.h` |
-| Version | **v0.11.22** (2025-02-24) |
-| Source | <https://raw.githubusercontent.com/mackron/miniaudio/0.11.22/miniaudio.h> |
-| SHA-256 | `9019743287e443c55e5737a7297f38e5e358561701d6db2d905afb114390c410` |
+| Version | **v0.11.26** (2026-10-31) |
+| Source | <https://raw.githubusercontent.com/mackron/miniaudio/0.11.26/miniaudio.h> |
+| SHA-256 | `6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e` |
 | Licence | Public domain (Unlicense) or MIT-0, at your option — see the end of the file |
 
 Verify with:
@@ -32,7 +32,7 @@ is an unofficial OpenSL ES port and RtAudio has none.
 ### The tension, stated plainly
 
 This project holds `core/` to zero mutable globals, zero allocation, and
-mechanical proof of both (`make check-pure`). miniaudio is ~93,000 lines that
+mechanical proof of both (`make check-pure`). miniaudio is ~97,000 lines that
 honour none of that.
 
 The answer is containment, not exception:
@@ -49,6 +49,10 @@ The answer is containment, not exception:
 If it disappoints, it is one file to replace and one interface to reimplement.
 
 ### Updating
+
+[`miniaudio-check.yml`](../.github/workflows/miniaudio-check.yml) looks for a new
+release once a month and opens an issue when there is one. To look yourself, run
+`tools/check-miniaudio.sh`.
 
 1. Download the new tag's `miniaudio.h` and replace this one wholesale.
 2. Update the version, URL and SHA-256 above.

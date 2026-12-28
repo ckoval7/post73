@@ -36,6 +36,13 @@ TelemetryClient::TelemetryClient(QObject *parent)
 	connect(&m_retry, &QTimer::timeout, this, &TelemetryClient::retry);
 }
 
+/* The socket closes as it is destroyed, which is after the members that
+ * onDisconnected() uses. */
+TelemetryClient::~TelemetryClient()
+{
+	m_sock.disconnect(this);
+}
+
 void TelemetryClient::start(const QString &host, quint16 port)
 {
 	m_host = host;
@@ -83,33 +90,41 @@ void TelemetryClient::onReadyRead()
 	}
 }
 
+/* False if it has not all arrived, or is not one. */
+bool TelemetryClient::readHello()
+{
+	uint16_t bins = 0, first = 0;
+	float hz = 0.0f;
+	if (m_buf.size() < ARDOP_TLM_HELLO_LEN)
+		return false;
+	if (!ardop_tlm_parse_hello(reinterpret_cast<const uint8_t *>(m_buf.constData()),
+				   static_cast<size_t>(m_buf.size()), &bins, &first, &hz)) {
+		emit connectionChanged(false,
+				       tr("not an ardopb telemetry "
+					  "stream (bad hello)"));
+		m_sock.abort();
+		return false;
+	}
+	m_bins = bins;
+	m_firstBin = first;
+	m_binHz = hz;
+	m_greeted = true;
+	emit connectionChanged(true, tr("streaming: %1 bins from %2 Hz")
+					     .arg(bins)
+					     .arg(first * hz, 0, 'f', 0));
+	return true;
+}
+
 void TelemetryClient::consume()
 {
-	const auto *raw = reinterpret_cast<const uint8_t *>(m_buf.constData());
-	size_t avail = static_cast<size_t>(m_buf.size());
 	size_t pos = 0;
-
 	if (!m_greeted) {
-		uint16_t bins = 0, first = 0;
-		float hz = 0.0f;
-		if (avail < ARDOP_TLM_HELLO_LEN)
+		if (!readHello())
 			return;
-		if (!ardop_tlm_parse_hello(raw, avail, &bins, &first, &hz)) {
-			emit connectionChanged(false,
-					       tr("not an ardopb telemetry "
-						  "stream (bad hello)"));
-			m_sock.abort();
-			return;
-		}
-		m_bins = bins;
-		m_firstBin = first;
-		m_binHz = hz;
-		m_greeted = true;
 		pos = ARDOP_TLM_HELLO_LEN;
-		emit connectionChanged(true, tr("streaming: %1 bins from %2 Hz")
-						     .arg(bins)
-						     .arg(first * hz, 0, 'f', 0));
 	}
+	const auto *raw = reinterpret_cast<const uint8_t *>(m_buf.constData());
+	const size_t avail = static_cast<size_t>(m_buf.size());
 
 	for (;;) {
 		size_t consumed = 0;

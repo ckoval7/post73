@@ -895,6 +895,19 @@ void ardop_demod_psk_init(ardop_demod *d, int num_car, int psk_mode)
 	}
 }
 
+/* Append one symbol's magnitude, and its phase relative to the last one. */
+static void store_symbol(ardop_demod *d, int carrier, float real, float imag)
+{
+	d->mags[carrier][d->phases_len] =
+		(short)sqrtf(powf(real, 2) + powf(imag, 2));
+	short phase_0 = (short)(1000 * atan2f(imag, real));
+	d->phases[carrier][d->phases_len] =
+		(short)(-compute_ang1_ang2(phase_0,
+					   d->psk_phase_1[carrier]));
+	d->psk_phase_1[carrier] = phase_0;
+	d->phases_len++;
+}
+
 int ardop_demod_psk_char(ardop_demod *d, int start, int carrier,
 			 bool carrier_already_ok)
 {
@@ -909,7 +922,6 @@ int ardop_demod_psk_char(ardop_demod *d, int start, int carrier,
 
 	for (int i = 0; i < num_symbols; i++) {
 		float real, imag;
-		short phase_0;
 
 		if (d->cp[carrier] == 0)
 			ardop_goertzel_hanning(d->filtered_mixed, start,
@@ -922,14 +934,7 @@ int ardop_demod_psk_char(ardop_demod *d, int start, int carrier,
 				       d->n_for_goertzel[carrier],
 				       d->freq_bin[carrier], &real, &imag);
 
-		d->mags[carrier][d->phases_len] =
-			(short)sqrtf(powf(real, 2) + powf(imag, 2));
-		phase_0 = (short)(1000 * atan2f(imag, real));
-		d->phases[carrier][d->phases_len] =
-			(short)(-compute_ang1_ang2(phase_0,
-						   d->psk_phase_1[carrier]));
-		d->psk_phase_1[carrier] = phase_0;
-		d->phases_len++;
+		store_symbol(d, carrier, real, imag);
 		start += d->psk_samp_per_sym;
 	}
 
@@ -1019,20 +1024,12 @@ int ardop_demod_qam_char(ardop_demod *d, int start, int carrier,
 
 	for (int i = 0; i < num_symbols; i++) {
 		float real, imag;
-		short phase_0;
 
 		ardop_goertzel_hanning(d->filtered_mixed,
 				       start + d->cp[carrier],
 				       d->n_for_goertzel[carrier],
 				       d->freq_bin[carrier], &real, &imag);
-		d->mags[carrier][d->phases_len] =
-			(short)sqrtf(powf(real, 2) + powf(imag, 2));
-		phase_0 = (short)(1000 * atan2f(imag, real));
-		d->phases[carrier][d->phases_len] =
-			(short)(-compute_ang1_ang2(phase_0,
-						   d->psk_phase_1[carrier]));
-		d->psk_phase_1[carrier] = phase_0;
-		d->phases_len++;
+		store_symbol(d, carrier, real, imag);
 		start += d->psk_samp_per_sym;
 	}
 

@@ -24,108 +24,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "codec/frame.h"
 #include "codec/rs.h"
 #include "modem/demodulate.h"
 
-/* Every RS parity length any frame type uses (from ALSASound.c's init call). */
-static const int kRSLens[] = {2, 4, 8, 16, 32, 36, 50, 64};
-#define NUM_RSLENS ((int)(sizeof kRSLens / sizeof kRSLens[0]))
-
-/* Read a whole file into a malloc'd buffer. Returns bytes read, or -1. */
-static long read_file(const char *path, uint8_t **out)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f)
-		return -1;
-	if (fseek(f, 0, SEEK_END) != 0) {
-		fclose(f);
-		return -1;
-	}
-	long n = ftell(f);
-	if (n < 0 || fseek(f, 0, SEEK_SET) != 0) {
-		fclose(f);
-		return -1;
-	}
-	uint8_t *buf = malloc((size_t)n);
-	if (!buf) {
-		fclose(f);
-		return -1;
-	}
-	if (n > 0 && fread(buf, 1, (size_t)n, f) != (size_t)n) {
-		free(buf);
-		fclose(f);
-		return -1;
-	}
-	fclose(f);
-	*out = buf;
-	return n;
-}
-
-/* Little-endian readers over the WAV header. */
-static uint32_t rd_u32(const uint8_t *p) {
-	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-	       (uint32_t)p[3] << 24;
-}
-static uint16_t rd_u16(const uint8_t *p) {
-	return (uint16_t)((uint16_t)p[0] | (uint16_t)p[1] << 8);
-}
-
-/*
- * Locate the PCM samples in a RIFF/WAVE file. Walks the chunk list rather than
- * assuming a fixed 44-byte header, so a file with extra chunks still parses.
- * On success sets pcm/nsamp and returns 0; on a malformed or wrong-format
- * file returns -1.
- */
-static int find_pcm(const uint8_t *buf, long len, const int16_t **pcm,
-		    long *nsamp)
-{
-	if (len < 12 || memcmp(buf, "RIFF", 4) != 0 ||
-	    memcmp(buf + 8, "WAVE", 4) != 0)
-		return -1;
-
-	uint16_t channels = 0, bits = 0;
-	uint32_t rate = 0;
-	long pos = 12;
-	while (pos + 8 <= len) {
-		const uint8_t *ck = buf + pos;
-		uint32_t sz = rd_u32(ck + 4);
-		long body = pos + 8;
-		if (memcmp(ck, "fmt ", 4) == 0 && sz >= 16 &&
-		    body + 16 <= len) {
-			channels = rd_u16(buf + body + 2);
-			rate = rd_u32(buf + body + 4);
-			bits = rd_u16(buf + body + 14);
-		} else if (memcmp(ck, "data", 4) == 0) {
-			long avail = len - body;
-			long n = (long)sz < avail ? (long)sz : avail;
-			if (channels != 1 || bits != 16 || rate != 12000)
-				return -1;
-			*pcm = (const int16_t *)(buf + body);
-			*nsamp = n / 2;
-			return 0;
-		}
-		/*
-		 * Chunks are word-aligned.
-		 *
-		 * Widen deliberately instead of letting the usual arithmetic
-		 * conversions run. `sz` is uint32_t and `long` is 32 bits on
-		 * Windows (LLP64), so `body + sz` would be evaluated unsigned
-		 * and converted back to signed -- which is a warning there and
-		 * silently fine on Linux, where `long` is 64 bits and uint32_t
-		 * widens harmlessly. Rejecting a chunk that runs past the end
-		 * of the file catches a malformed header and keeps the widened
-		 * value in range on both.
-		 */
-		long remain = len - body;   /* >= 0: body <= len above. */
-		if ((uint64_t)sz > (uint64_t)remain)
-			return -1;
-		pos = body + (long)sz + (long)(sz & 1u);
-	}
-	return -1;
-}
+#include "golden_wav.h"
 
 int main(int argc, char **argv)
 {
@@ -134,40 +38,15 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	uint8_t *buf = NULL;
-	long len = read_file(argv[1], &buf);
-	if (len < 0) {
-		fprintf(stderr, "cannot read %s\n", argv[1]);
-		return 2;
-	}
-
-	const int16_t *pcm = NULL;
 	long nsamp = 0;
-	if (find_pcm(buf, len, &pcm, &nsamp) != 0) {
-		fprintf(stderr, "%s: not a mono 16-bit 12 kHz WAV\n", argv[1]);
-		free(buf);
+	int16_t *samples = load_samples(argv[1], &nsamp);
+	if (!samples)
 		return 2;
-	}
-
-	/* The frozen recordings are trimmed to the frame with little trailing
-	 * silence, but the streaming demod holds back ~1.5 characters of
-	 * look-ahead, so the last symbol of a frame cannot be flushed until more
-	 * samples arrive. A live capture always provides them (silence after the
-	 * frame); reproduce that by copying the PCM into a zero-padded buffer. */
-	long padded = nsamp + 4800;
-	int16_t *samples = calloc((size_t)padded, sizeof *samples);
-	if (!samples) {
-		fprintf(stderr, "out of memory\n");
-		free(buf);
-		return 2;
-	}
-	memcpy(samples, pcm, (size_t)nsamp * sizeof *samples);
-	nsamp = padded;
 
 	static ardop_rs rs;
 	if (!ardop_rs_init(&rs, kRSLens, NUM_RSLENS)) {
 		fprintf(stderr, "rs init failed\n");
-		free(buf);
+		free(samples);
 		return 2;
 	}
 
@@ -235,6 +114,5 @@ int main(int argc, char **argv)
 	}
 
 	free(samples);
-	free(buf);
 	return 0;
 }

@@ -2,6 +2,7 @@
 #include "devices.h"
 #include "gateways.h"
 #include "station.h"
+#include "uppercase.h"
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -79,6 +80,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	setMinimumWidth(520);
 
 	m_call = new QLineEdit(s.callsign);
+	m_call->setValidator(new Uppercase(m_call));
 	m_locator = new QLineEdit(s.locator);
 	m_locator->setPlaceholderText(tr("For example FN20ab"));
 	m_password = new QLineEdit;
@@ -229,7 +231,13 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	stationLayout->addLayout(form);
 	stationLayout->addStretch();
 	m_tabs->addTab(station, tr("Station"));
-	m_tabs->addTab(callingPage(), tr("Calling"));
+	QWidget *calling = callingPage();
+	if (guided) {                        /* Not asked here. As a tab, it would add its height to every step. */
+		calling->setParent(this);
+		calling->hide();
+	} else {
+		m_tabs->addTab(calling, tr("Calling"));
+	}
 	m_tabs->setDocumentMode(true);
 	all->addWidget(m_tabs);
 	all->addWidget(m_checkPage);
@@ -237,19 +245,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	all->addSpacing(6);
 	all->addLayout(buttons);
 
-	connect(m_radio, &QComboBox::currentIndexChanged, this, [this] {
-		/* flrig and Thetis each have an address; do not carry one to the other. */
-		m_host->setText(radio() == Settings::Radio::Flrig ? m_base.flrigHost : m_base.tciHost);
-		m_port->setValue(radio() == Settings::Radio::Flrig ? m_base.flrigPort : m_base.tciPort);
-		if (radio() != m_base.radio) {       /* The usual speed for each make. */
-			const int usual = radio() == Settings::Radio::Icom ? 115200
-					: radio() == Settings::Radio::Yaesu ? 38400 : 9600;
-			m_baud->setCurrentIndex(m_baud->findData(usual));
-		} else {
-			m_baud->setCurrentIndex(qMax(0, m_baud->findData(m_base.baud)));
-		}
-		showRadio();
-	});
+	connect(m_radio, &QComboBox::currentIndexChanged, this, &SettingsDialog::radioChanged);
 	connect(m_modem, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(m_mercury, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(&m_list, &QProcess::finished, this, [this] {
@@ -260,7 +256,24 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	connect(m_ok, &QPushButton::clicked, this, &SettingsDialog::next);
 	connect(m_back, &QPushButton::clicked, this, [this] { showStep(Step(m_step - 1)); });
 	connect(m_cancel, &QPushButton::clicked, this, &QDialog::reject);
+	if (guided)
+		m_guidedHeight = tallestRadio();
 	showStep(guided ? You : Everything);
+}
+
+void SettingsDialog::radioChanged()
+{
+	/* flrig and Thetis each have an address; do not carry one to the other. */
+	m_host->setText(radio() == Settings::Radio::Flrig ? m_base.flrigHost : m_base.tciHost);
+	m_port->setValue(radio() == Settings::Radio::Flrig ? m_base.flrigPort : m_base.tciPort);
+	if (radio() != m_base.radio) {       /* The usual speed for each make. */
+		const int usual = radio() == Settings::Radio::Icom ? 115200
+				: radio() == Settings::Radio::Yaesu ? 38400 : 9600;
+		m_baud->setCurrentIndex(m_baud->findData(usual));
+	} else {
+		m_baud->setCurrentIndex(qMax(0, m_baud->findData(m_base.baud)));
+	}
+	showRadio();
 }
 
 QWidget *SettingsDialog::callingPage()
@@ -334,7 +347,7 @@ QWidget *SettingsDialog::callingPage()
 	return page;
 }
 
-void SettingsDialog::showStep(Step step)
+void SettingsDialog::showRows(Step step)
 {
 	m_step = step;
 	for (int i : m_youRows)
@@ -346,6 +359,11 @@ void SettingsDialog::showStep(Step step)
 	m_tabs->tabBar()->setVisible(step == Everything);
 	m_tabs->setVisible(step != Check);
 	m_checkPage->setVisible(step == Check);
+}
+
+void SettingsDialog::showStep(Step step)
+{
+	showRows(step);
 	m_back->setVisible(step == Radio || step == Check);
 	m_cancel->setVisible(step != Check);
 	m_ok->setText(step == Everything ? tr("Save") : step == Check ? tr("Finish") : tr("Next"));
@@ -363,7 +381,45 @@ void SettingsDialog::showStep(Step step)
 		m_ok->setFocus();
 	else
 		m_call->setFocus();
-	adjustSize();
+	fit();
+}
+
+/* Qt remembers how tall the rows were and only looks again once the window is up
+ * and idle. Asked before that, it makes room for the rows just hidden too. */
+void SettingsDialog::fit()
+{
+	m_form->invalidate();
+	for (QWidget *w = m_form->parentWidget(); w != this; w = w->parentWidget()) {
+		if (w->layout())
+			w->layout()->invalidate();
+		w->updateGeometry();
+	}
+	layout()->invalidate();
+	if (m_step == Everything) {
+		adjustSize();
+		return;
+	}
+	/* The guided setup keeps one height, so that its buttons stay put. */
+	setMinimumHeight(qMax(m_guidedHeight, layout()->totalMinimumSize().height()));
+	if (!isVisible())
+		resize(minimumSize());
+}
+
+/* The radio step is the tallest of the guided setup, and how tall depends on the radio. */
+int SettingsDialog::tallestRadio()
+{
+	const QSignalBlocker quiet(m_radio);
+	const int chosen = m_radio->currentIndex();
+	int tallest = 0;
+	showRows(Radio);
+	for (int i = 0; i < m_radio->count(); i++) {
+		m_radio->setCurrentIndex(i);
+		showRadioRows();
+		fit();
+		tallest = qMax(tallest, minimumHeight());
+	}
+	m_radio->setCurrentIndex(chosen);
+	return tallest;
 }
 
 void SettingsDialog::next()
@@ -425,6 +481,14 @@ void SettingsDialog::showModemChoice()
 
 void SettingsDialog::showRadio()
 {
+	showRadioRows();
+	if (m_form->isRowVisible(m_in))
+		findDevices();
+	fit();
+}
+
+void SettingsDialog::showRadioRows()
+{
 	showModemChoice();
 	const bool sound = modem() == Settings::Modem::Ardop ? radio() != Settings::Radio::Thetis : runsMercury();
 	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
@@ -452,9 +516,6 @@ void SettingsDialog::showRadio()
 		m_hint->setText(tr("Match CAT speed to the radio's menu setting. Use data mode. The "
 				   "radio's sound devices usually appear as USB Audio CODEC."));
 	}
-	if (sound)
-		findDevices();
-	adjustSize();
 }
 
 void SettingsDialog::findDevices()
@@ -533,50 +594,68 @@ Settings SettingsDialog::settings() const
 	return s;
 }
 
+QString SettingsDialog::stationProblem(const Settings &s, QWidget **where) const
+{
+	if (!Settings::validCallsign(s.callsign)) {
+		*where = m_call;
+		return tr("Enter your callsign, for example N0CALL.");
+	}
+	if (!Settings::validLocator(s.locator)) {
+		*where = m_locator;
+		return tr("Enter a grid square of four or six characters, for example FN20 or FN20ab.");
+	}
+	return {};
+}
+
+QString SettingsDialog::radioProblem(const Settings &s, QWidget **where) const
+{
+	const QString address = tr("Enter the address of the computer running "
+				   "%1. If it's this one, use 127.0.0.1.");
+	const QString host = m_host->text().trimmed();
+	if (m_form->isRowVisible(m_address) && (host.isEmpty() || host.contains(' '))) {
+		*where = m_host;
+		return address.arg(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
+	}
+	if (s.usesSerial() && s.serialPort.isEmpty()) {
+		*where = m_serial;
+		return tr("Choose the CAT port the radio is connected to.");
+	}
+	if (s.usesSound() && s.audioIn.isEmpty()) {
+		*where = m_in;
+		return tr("Choose the input device for audio from your radio.");
+	}
+	if (s.usesSound() && s.audioOut.isEmpty()) {
+		*where = m_out;
+		return tr("Choose the output device for audio to your radio.");
+	}
+	if (m_form->isRowVisible(m_modemAddress) && (s.modemHost.isEmpty() || s.modemHost.contains(' '))) {
+		*where = m_modemHost;
+		return address.arg(s.modemName());
+	}
+	if (s.startsMercury() && Station::mercury().isEmpty()) {
+		*where = m_modem;
+		return tr("Mercury isn't installed. Install it or choose ARDOP.");
+	}
+	return {};
+}
+
 bool SettingsDialog::check()
 {
 	const Settings s = settings();
 	QString wrong;
 	QWidget *where = nullptr;
-	const bool you = m_step == Everything || m_step == You, rig = m_step == Everything || m_step == Radio;
-	if (you && !Settings::validCallsign(s.callsign)) {
-		wrong = tr("Enter your callsign, for example N0CALL.");
-		where = m_call;
-	} else if (you && !Settings::validLocator(s.locator)) {
-		wrong = tr("Enter a grid square of four or six characters, for example FN20 or FN20ab.");
-		where = m_locator;
-	} else if (rig && m_form->isRowVisible(m_address)
-		   && (m_host->text().trimmed().isEmpty() || m_host->text().trimmed().contains(' '))) {
-		wrong = tr("Enter the address of the computer running "
-			   "%1. If it's this one, use 127.0.0.1.")
-				.arg(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
-		where = m_host;
-	} else if (rig && s.usesSerial() && s.serialPort.isEmpty()) {
-		wrong = tr("Choose the CAT port the radio is connected to.");
-		where = m_serial;
-	} else if (rig && s.usesSound() && s.audioIn.isEmpty()) {
-		wrong = tr("Choose the input device for audio from your radio.");
-		where = m_in;
-	} else if (rig && s.usesSound() && s.audioOut.isEmpty()) {
-		wrong = tr("Choose the output device for audio to your radio.");
-		where = m_out;
-	} else if (rig && m_form->isRowVisible(m_modemAddress)
-		   && (s.modemHost.isEmpty() || s.modemHost.contains(' '))) {
-		wrong = tr("Enter the address of the computer running "
-			   "%1. If it's this one, use 127.0.0.1.").arg(s.modemName());
-		where = m_modemHost;
-	} else if (rig && s.startsMercury() && Station::mercury().isEmpty()) {
-		wrong = tr("Mercury isn't installed. Install it or choose ARDOP.");
-		where = m_modem;
-	} else if (m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
+	if (m_step == Everything || m_step == You)
+		wrong = stationProblem(s, &where);
+	if (!where && (m_step == Everything || m_step == Radio))
+		wrong = radioProblem(s, &where);
+	if (!where && m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
 		wrong = tr("Choose at least one band to step through.");
 		where = m_bandBox;
 	}
-	if (where) {
-		m_tabs->setCurrentIndex(where == m_bandBox ? 1 : 0);
-		QMessageBox::information(this, windowTitle(), wrong);
-		where->setFocus();
-		return false;
-	}
-	return true;
+	if (!where)
+		return true;
+	m_tabs->setCurrentIndex(where == m_bandBox ? 1 : 0);
+	QMessageBox::information(this, windowTitle(), wrong);
+	where->setFocus();
+	return false;
 }

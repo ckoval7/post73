@@ -393,6 +393,14 @@ static void test_text_b_round_trip(void **state)
 
 /* --- filenames -------------------------------------------------------------- */
 
+static void assert_safe_name(const char *name, const char *expected)
+{
+	char out[ASP_MAX_NAME + 1];
+
+	assert_true(asp_safe_name(name, out, sizeof out));
+	assert_string_equal(out, expected);
+}
+
 static void test_hostile_filenames(void **state)
 {
 	(void)state;
@@ -400,34 +408,26 @@ static void test_hostile_filenames(void **state)
 	char out[ASP_MAX_NAME + 1];
 
 	/* §10 test 7, verbatim: the four names the document names. */
-	assert_true(asp_safe_name("../../etc/passwd", out, sizeof out));
-	assert_string_equal(out, "passwd");
+	assert_safe_name("../../etc/passwd", "passwd");
 
-	assert_true(asp_safe_name("C:\\Windows\\x", out, sizeof out));
-	assert_string_equal(out, "x");
+	assert_safe_name("C:\\Windows\\x", "x");
 
-	assert_true(asp_safe_name("CON", out, sizeof out));
-	assert_string_equal(out, "CON_");
+	assert_safe_name("CON", "CON_");
 
-	assert_true(asp_safe_name("two\nlines.txt", out, sizeof out));
-	assert_string_equal(out, "two_lines.txt");
+	assert_safe_name("two\nlines.txt", "two_lines.txt");
 
 	/* Mixed separators, because a Windows peer's name reaches a Unix host
 	 * unchanged and "handle my own platform's separator" is how ..\..\
 	 * survives. */
-	assert_true(asp_safe_name("..\\..\\..\\etc/shadow", out, sizeof out));
-	assert_string_equal(out, "shadow");
+	assert_safe_name("..\\..\\..\\etc/shadow", "shadow");
 
 	/* A reserved device with an extension is still a device. */
-	assert_true(asp_safe_name("nul.txt", out, sizeof out));
-	assert_string_equal(out, "nul.txt_");
+	assert_safe_name("nul.txt", "nul.txt_");
 
 	/* Leading dots hide it; trailing dots and spaces are stripped by
 	 * Windows, so the name on disk would differ from the one reported. */
-	assert_true(asp_safe_name(".hidden", out, sizeof out));
-	assert_string_equal(out, "hidden");
-	assert_true(asp_safe_name("report.txt.  ", out, sizeof out));
-	assert_string_equal(out, "report.txt");
+	assert_safe_name(".hidden", "hidden");
+	assert_safe_name("report.txt.  ", "report.txt");
 
 	/* Nothing usable left: refused rather than given a name nobody chose. */
 	assert_false(asp_safe_name("", out, sizeof out));
@@ -437,8 +437,7 @@ static void test_hostile_filenames(void **state)
 
 	/* An ordinary name survives untouched, which is the case that matters
 	 * most and the one a paranoid sanitiser gets wrong. */
-	assert_true(asp_safe_name("Field Day 2026 log.adi", out, sizeof out));
-	assert_string_equal(out, "Field Day 2026 log.adi");
+	assert_safe_name("Field Day 2026 log.adi", "Field Day 2026 log.adi");
 }
 
 int main(void)

@@ -36,6 +36,13 @@ typedef struct {
 } hostclient;
 
 /**
+ * @brief Split "HOST:PORT", "PORT" or "HOST" into its parts.
+ *
+ * Whatever is left out, or all of it if @p s is NULL, is 127.0.0.1 and 8515.
+ */
+void hc_parse_host(const char *s, char *host, size_t hostcap, int *port);
+
+/**
  * @brief Connect the command port @p port and the data port @p port + 1.
  * @return 0 on success, -1 on failure (a message is printed to stderr).
  */

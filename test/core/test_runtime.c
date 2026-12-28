@@ -281,6 +281,31 @@ static void test_runtime_other_peoples_sessions(void **state)
 	assert_int_equal(cc.frames, 0);
 }
 
+/* Put B in FEC mode, fill the payload, and have A broadcast it as 0x40 frames
+ * (4PSK.200.100: four constellation clusters). */
+static void fec_send(ardop_runtime *a, ardop_runtime *b, uint8_t *payload,
+		     size_t len)
+{
+	ardop_host_cmd bm = {0};
+	bm.kind = ARDOP_CMD_SET_MODE;
+	bm.arg = ARDOP_MODE_FEC;
+	ardop_runtime_host(b, &bm, g_now);
+
+	for (size_t i = 0; i < len; i++)
+		payload[i] = (uint8_t)(0x20 + (i % 90));
+
+	ardop_host_cmd sd = {0};
+	sd.kind = ARDOP_CMD_SEND_DATA;
+	sd.data = payload;
+	sd.data_len = len;
+	ardop_runtime_host(a, &sd, g_now);
+
+	ardop_host_cmd fs = {0};
+	fs.kind = ARDOP_CMD_FEC_SEND;
+	fs.arg = 0x40;
+	ardop_runtime_host(a, &fs, g_now);
+}
+
 /*
  * A FEC broadcast driven through the runtime: A queues a payload larger than one
  * frame, then FECSENDs it as a sequence of 4PSK.200.100.E (0x40) frames. There is
@@ -297,27 +322,9 @@ static void test_runtime_fec_broadcast(void **state)
 	setup(&a, &ca, "N0AAA", false);
 	setup(&b, &cb, "N0BBB", true);
 
-	/* B receives in FEC mode. */
-	ardop_host_cmd bm = {0};
-	bm.kind = ARDOP_CMD_SET_MODE;
-	bm.arg = ARDOP_MODE_FEC;
-	ardop_runtime_host(&b, &bm, g_now);
-
 	/* A payload spanning three 0x40 frames (capacity 64 bytes each). */
 	uint8_t payload[150];
-	for (size_t i = 0; i < sizeof(payload); i++)
-		payload[i] = (uint8_t)(0x20 + (i % 90));
-
-	ardop_host_cmd sd = {0};
-	sd.kind = ARDOP_CMD_SEND_DATA;
-	sd.data = payload;
-	sd.data_len = sizeof(payload);
-	ardop_runtime_host(&a, &sd, g_now);
-
-	ardop_host_cmd fs = {0};
-	fs.kind = ARDOP_CMD_FEC_SEND;
-	fs.arg = 0x40;
-	ardop_runtime_host(&a, &fs, g_now);
+	fec_send(&a, &b, payload, sizeof(payload));
 	assert_true(ardop_runtime_tx_active(&a));   /* first FEC frame. */
 
 	/* Carry the whole broadcast to B; the frames run on one PTT key. */
@@ -454,26 +461,8 @@ static void test_runtime_telemetry(void **state)
 	memset(&tc, 0, sizeof(tc));
 	ardop_runtime_set_telemetry(&b, tlm_observe, &tc);
 
-	/* B receives in FEC mode. */
-	ardop_host_cmd bm = {0};
-	bm.kind = ARDOP_CMD_SET_MODE;
-	bm.arg = ARDOP_MODE_FEC;
-	ardop_runtime_host(&b, &bm, g_now);
-
 	uint8_t payload[150];
-	for (size_t i = 0; i < sizeof(payload); i++)
-		payload[i] = (uint8_t)(0x20 + (i % 90));
-
-	ardop_host_cmd sd = {0};
-	sd.kind = ARDOP_CMD_SEND_DATA;
-	sd.data = payload;
-	sd.data_len = sizeof(payload);
-	ardop_runtime_host(&a, &sd, g_now);
-
-	ardop_host_cmd fs = {0};
-	fs.kind = ARDOP_CMD_FEC_SEND;
-	fs.arg = 0x40;   /* 4PSK.200.100: four constellation clusters. */
-	ardop_runtime_host(&a, &fs, g_now);
+	fec_send(&a, &b, payload, sizeof(payload));
 	carry(&a, &b);
 
 	/* The payload arrived, so the audio really was decoded. */

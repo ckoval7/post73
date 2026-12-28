@@ -71,28 +71,6 @@ static void on_line(void *ctx, const char *line)
 	fprintf(stderr, "[modem] %s\n", line);
 }
 
-/* Parse "HOST:PORT" (or "PORT", or "HOST") with defaults. */
-static void parse_host(const char *s, char *host, size_t hostcap, int *port)
-{
-	snprintf(host, hostcap, "127.0.0.1");
-	*port = 8515;
-	if (!s)
-		return;
-	const char *colon = strrchr(s, ':');
-	if (colon) {
-		size_t hl = (size_t)(colon - s);
-		if (hl > 0 && hl < hostcap) {
-			memcpy(host, s, hl);
-			host[hl] = '\0';
-		}
-		*port = atoi(colon + 1);
-	} else if (s[0] >= '0' && s[0] <= '9') {
-		*port = atoi(s);
-	} else {
-		snprintf(host, hostcap, "%s", s);
-	}
-}
-
 static void complain_about_asp(bool receiving)
 {
 	fprintf(stderr,
@@ -394,7 +372,7 @@ int main(int argc, char **argv)
 
 	char host[256];
 	int port;
-	parse_host(hostarg, host, sizeof(host), &port);
+	hc_parse_host(hostarg, host, sizeof(host), &port);
 
 	hostclient hc;
 	if (hc_open(&hc, host, port) != 0)
