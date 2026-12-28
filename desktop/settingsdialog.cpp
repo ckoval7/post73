@@ -2,6 +2,7 @@
 #include "devices.h"
 #include "gateways.h"
 #include "station.h"
+#include "uppercase.h"
 
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -79,6 +80,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	setMinimumWidth(520);
 
 	m_call = new QLineEdit(s.callsign);
+	m_call->setValidator(new Uppercase(m_call));
 	m_locator = new QLineEdit(s.locator);
 	m_locator->setPlaceholderText(tr("For example FN20ab"));
 	m_password = new QLineEdit;
