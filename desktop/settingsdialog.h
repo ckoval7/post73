@@ -36,6 +36,7 @@ private:
 	enum Step { Everything, You, Radio, Check };
 	void next();
 	void showStep(Step s);
+	void fit();                          /**< As tall as what is on show. */
 	bool check();                        /**< Says what is wrong with what is on show. */
 	void showModemChoice();              /**< Only the rows this modem uses. */
 	void showRadio();                    /**< Only the rows this radio uses. */
