@@ -261,8 +261,8 @@ static bool rig_get_ptt(void *ctx)
 	return ardop_backend_tci_keyed(ctx);
 }
 
-/* Tuning for a host program, but never in the middle of our own transmission or
- * before a closing ID that is still to come. Pat tunes back a second after a
+/* Tuning for a host program, but not until the closing ID of a session that is
+ * over has gone out. Pat tunes back a second after a
  * session ends and waits only a second for the answer, so it is told yes and the
  * radio is tuned as soon as the ID is out. */
 struct held_tune {
@@ -285,7 +285,8 @@ static uint64_t held_get_freq(void *ctx)
 static bool held_set_freq(void *ctx, uint64_t hz)
 {
 	struct held_tune *h = ctx;
-	if (tune_must_wait(h)) {
+	/* Within a session the radio refuses while it transmits, as it should. */
+	if (h->rt->link.state == ARDOP_LINK_DISC && tune_must_wait(h)) {
 		h->want = hz;
 		return true;
 	}
