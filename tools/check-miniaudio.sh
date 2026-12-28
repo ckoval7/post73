@@ -18,16 +18,16 @@ UPSTREAM=https://github.com/mackron/miniaudio
 ours="$(sed -n 's/^| Version | \*\*v\([0-9.]*\)\*\*.*/\1/p' "$HERE/third_party/README.md")"
 newest="$(git ls-remote --tags --refs "$UPSTREAM" | sed 's#.*refs/tags/v\{0,1\}##' \
 	| grep -E '^[0-9]+(\.[0-9]+)+$' | sort -V | tail -n 1)"
-[ -n "$ours" ] || { echo "Couldn't find our version in third_party/README.md." >&2; exit 1; }
-[ -n "$newest" ] || { echo "Couldn't find any releases at $UPSTREAM." >&2; exit 1; }
+[[ -n "$ours" ]] || { echo "Couldn't find our version in third_party/README.md." >&2; exit 1; }
+[[ -n "$newest" ]] || { echo "Couldn't find any releases at $UPSTREAM." >&2; exit 1; }
 
 echo "ours: $ours, newest: $newest"
-if [ "$(printf '%s\n' "$ours" "$newest" | sort -V | tail -n 1)" = "$ours" ]; then
+if [[ "$(printf '%s\n' "$ours" "$newest" | sort -V | tail -n 1)" = "$ours" ]]; then
 	echo "miniaudio is up to date."
 	exit 0
 fi
 echo "miniaudio $newest is out."
-[ "${1:-}" = --open-issue ] || exit 0
+[[ "${1:-}" = --open-issue ]] || exit 0
 
 title="Update miniaudio to $newest"
 seen="$(gh api -X GET "repos/$GH_REPO/issues" -f state=all -f creator='github-actions[bot]' \
