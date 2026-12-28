@@ -229,7 +229,13 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	stationLayout->addLayout(form);
 	stationLayout->addStretch();
 	m_tabs->addTab(station, tr("Station"));
-	m_tabs->addTab(callingPage(), tr("Calling"));
+	QWidget *calling = callingPage();
+	if (guided) {                        /* Not asked here. As a tab, it would add its height to every step. */
+		calling->setParent(this);
+		calling->hide();
+	} else {
+		m_tabs->addTab(calling, tr("Calling"));
+	}
 	m_tabs->setDocumentMode(true);
 	all->addWidget(m_tabs);
 	all->addWidget(m_checkPage);
@@ -363,6 +369,20 @@ void SettingsDialog::showStep(Step step)
 		m_ok->setFocus();
 	else
 		m_call->setFocus();
+	fit();
+}
+
+/* Qt remembers how tall the rows were and only looks again once the window is up
+ * and idle. Asked before that, it makes room for the rows just hidden too. */
+void SettingsDialog::fit()
+{
+	m_form->invalidate();
+	for (QWidget *w = m_form->parentWidget(); w != this; w = w->parentWidget()) {
+		if (w->layout())
+			w->layout()->invalidate();
+		w->updateGeometry();
+	}
+	layout()->invalidate();
 	adjustSize();
 }
 
@@ -454,7 +474,7 @@ void SettingsDialog::showRadio()
 	}
 	if (sound)
 		findDevices();
-	adjustSize();
+	fit();
 }
 
 void SettingsDialog::findDevices()
