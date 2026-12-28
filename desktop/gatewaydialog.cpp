@@ -14,6 +14,7 @@
 
 #include "gatewaymap.h"
 #include "propagation.h"
+#include "uppercase.h"
 
 class GatewayModel : public QAbstractTableModel {
 public:
@@ -185,6 +186,7 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 	m_favorite->setMinimumWidth(190);
 
 	m_search = new QLineEdit;
+	m_search->setValidator(new Uppercase(m_search));
 	m_search->setPlaceholderText(tr("Callsign"));
 	m_search->setClearButtonEnabled(true);
 	m_search->setToolTip(tr("Searches every band and distance"));
@@ -446,6 +448,7 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	setWindowTitle(tr("Enter a station"));
 	setMinimumWidth(420);
 	auto *call = new QLineEdit;
+	call->setValidator(new Uppercase(call));
 	auto *freq = new QLineEdit;
 	freq->setPlaceholderText(tr("In kHz, for example 7103.5"));
 	if (dialHz)
