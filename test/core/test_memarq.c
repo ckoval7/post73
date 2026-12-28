@@ -100,6 +100,10 @@ struct rig {
 	ardop_demod demod;
 };
 
+/* In a session, with id 0 as in modulate(): the receiver then also looks for
+ * frames too weak for the plain leader search. */
+static bool g_in_session;
+
 static void rig_init(struct rig *r)
 {
 	assert_true(ardop_rs_init(&r->rs, kRSLens, NUM_RSLENS));
@@ -108,7 +112,8 @@ static void rig_init(struct rig *r)
 	r->demod.rs = &r->rs;
 	r->demod.ft_ctx.valid_types = g_valid_types;
 	r->demod.ft_ctx.valid_len = g_valid_len;
-	r->demod.ft_ctx.rxo = true;
+	r->demod.ft_ctx.rxo = !g_in_session;
+	r->demod.ft_ctx.arq_connected = g_in_session;
 }
 
 /* RS-encode and modulate one frame; returns the sample count, with trailing
@@ -195,27 +200,24 @@ static const uint8_t kPayload[64] = {
  * from the separate effect of combining carriers recovered from different
  * copies.
  *
- * -9 dB is measured, not guessed. The S/N here is wideband -- noise across the
+ * -9.5 dB is measured, not guessed. The S/N here is wideband -- noise across the
  * full 6 kHz Nyquist against a signal occupying ~200 Hz -- so it reads about
- * 15 dB below the in-band figure an operator would quote. Sweeping 8 seeds per
- * point gave:
+ * 4 dB below the usual 2500 Hz figure. Sweeping 8 seeds per point gave:
  *
  *     wideband S/N   1 copy   6 accumulated   6 not accumulated
  *        -11 dB       0/8         0/8               0/8
- *        -10 dB       0/8         4/8               0/8
- *         -9 dB       0/8         8/8               0/8
- *         -8 dB       1/8         8/8               1/8
+ *        -10 dB       0/8         6/8               0/8
+ *       -9.5 dB       0/8         8/8               0/8
+ *         -9 dB       0/8         8/8               1/8
+ *         -8 dB       5/8         8/8               8/8
  *
- * -9 dB is where the separation is total. Below -11 dB nothing decodes even
- * accumulated, and that is not a failure of the averaging: the leader and
- * frame-type sync go first, so there is no acquired frame to accumulate into.
- * Memory ARQ extends the range over which a frame that *was* heard can be
- * recovered; it cannot help with one that was never detected.
+ * Below -11 dB nothing decodes even accumulated: outside a session the leader
+ * and frame-type sync go first, so there is no acquired frame to accumulate.
  */
 static void test_psk_decodes_from_averaged_copies(void **state)
 {
 	(void)state;
-	const double snr = -9.0;
+	const double snr = -9.5;
 	const uint64_t seed = 0xA5A5C3C3u;
 
 	int with = run_copies(0x40, kPayload, 64, snr, 6, seed, true);
@@ -243,18 +245,18 @@ static void test_psk_decodes_from_averaged_copies(void **state)
  * the averaged tones (memarq_redecode_fsk) -- without that, Memory ARQ would
  * appear to be wired up for 4FSK and do nothing.
  *
- * The control here is weaker than the PSK test's: six independent copies get
- * six independent chances, so some seeds decode without any averaging. The
- * claim is accordingly comparative -- accumulating must beat not accumulating
- * on the same audio. Measured over these seeds at -10 dB wideband:
- * 8/8 accumulated against 4/8 control, with a single copy at 0/8.
+ * This one runs as if in a session. At this strength the plain leader search
+ * finds nothing, and the weak frame search only runs in a session. Measured at
+ * -13 dB wideband over these seeds: 6/6 accumulated against 0/6 without, and a
+ * single copy at 0/6.
  */
 static void test_fsk_averaging_beats_no_averaging(void **state)
 {
 	(void)state;
-	const double snr = -10.0;
+	const double snr = -13.0;
 	int acc = 0, ctrl = 0;
 
+	g_in_session = true;
 	for (int t = 0; t < 6; t++) {
 		uint64_t sd = 0x5150u + (uint64_t)t * 104729u;
 		/* 0x48 is 4FSK.200.50S.E: 16 data bytes on one carrier. */
@@ -264,8 +266,9 @@ static void test_fsk_averaging_beats_no_averaging(void **state)
 			ctrl++;
 	}
 
-	assert_true(acc > ctrl);
+	g_in_session = false;
 	assert_true(acc >= 5);
+	assert_true(ctrl <= 1);
 }
 
 /*
@@ -309,13 +312,13 @@ static void test_stale_accumulator_is_discarded(void **state)
 	for (int stale = 0; stale < 2; stale++) {
 		rig_init(&r);
 		uint64_t now = 1000000;
-		add_noise(clean, noisy, n, -9.0, 0xA5A5C3C3u);
+		add_noise(clean, noisy, n, -9.5, 0xA5A5C3C3u);
 		assert_false(push_copy(&r, noisy, n, &now));
 		assert_int_equal(ardop_demod_memarq_count(&r.demod, 0), 1);
 
 		if (stale)
 			now += ARDOP_MEMARQ_MAX_AGE_SAMPLES * 2;
-		add_noise(clean, noisy, n, -9.0, 0xA5A5C3C3u + 7919u);
+		add_noise(clean, noisy, n, -9.5, 0xA5A5C3C3u + 7919u);
 		assert_false(push_copy(&r, noisy, n, &now));
 		assert_int_equal(ardop_demod_memarq_count(&r.demod, 0),
 				 stale ? 1 : 2);

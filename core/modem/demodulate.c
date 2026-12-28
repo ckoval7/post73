@@ -7,6 +7,7 @@
 #include "codec/crc.h"
 #include "codec/frame.h"
 #include "codec/rs.h"
+#include "modem/acquire.h"
 #include "modem/goertzel.h"
 #include "modem/rxquality.h"
 #include "modem/templates.h"
@@ -602,6 +603,8 @@ float ardop_frametype_decode_distance(const int32_t *mags, int tone_ptr,
 #define FT_END		0x2C
 #define FT_CONREJBUSY	0x2D
 #define FT_CONREJBW	0x2E
+#define FT_CONACK_MIN	0x39
+#define FT_CONACK_MAX	0x3C
 #define FT_CONREQ_MIN	0x31
 #define FT_CONREQ_MAX	0x38
 #define FT_DATAACK_MIN	0xE0
@@ -883,6 +886,7 @@ void ardop_demod_psk_init(ardop_demod *d, int num_car, int psk_mode)
 		ardop_goertzel_hanning(d->filtered_mixed, 0, d->n_for_goertzel[i],
 				       d->freq_bin[i], &real, &imag);
 		d->psk_phase_1[i] = (short)(1000 * atan2f(imag, real));
+		d->psk_symbols[i][0] = (ardop_cplx){real, -imag};
 
 		/* Reference magnitude (for QAM); the truncation to short before
 		 * the 0.75 scaling is the inherited two-step and is preserved. */
@@ -906,6 +910,9 @@ static void store_symbol(ardop_demod *d, int carrier, float real, float imag)
 					   d->psk_phase_1[carrier]));
 	d->psk_phase_1[carrier] = phase_0;
 	d->phases_len++;
+	/* The mixer inverts the sideband, so the conjugate has the phase as
+	 * sent. */
+	d->psk_symbols[carrier][d->phases_len] = (ardop_cplx){real, -imag};
 }
 
 int ardop_demod_psk_char(ardop_demod *d, int start, int carrier,
@@ -1095,6 +1102,19 @@ int ardop_decode_qam_char(ardop_demod *d, int carrier, uint8_t *decoded,
 /* ------------------------------------------------------------------------- *
  * Stage 6: the streaming push FSM (ported from ProcessNewSamples).
  * ------------------------------------------------------------------------- */
+
+/* The leader length reported for a frame the weak search found. It doesn't
+ * measure the leader, and this is what the usual one measures as. */
+#define WEAK_LEADER_MS 160
+
+/* How far ahead of the next best frame type a weak match has to be. Taking a NAK
+ * for an ACK loses data, and so does answering a data frame that can't be read
+ * as if it were another one. A data frame that can be read proves its own type,
+ * so an unsure match is worth trying, but not worth a NAK if it fails. Reading
+ * a NAK where there was an ACK only costs a repeat. */
+#define WEAK_ACK_MARGIN 14.0f
+#define WEAK_SURE_MARGIN 10.0f
+#define WEAK_MARGIN 4.0f
 
 /* Short control frames carry no data: the frame type is the whole message. */
 static bool is_short_control_frame(uint8_t t)
@@ -1329,6 +1349,7 @@ void ardop_demod_memarq_reset(ardop_demod *d)
 	/* Also the carriers already recovered: left set, one from the abandoned
 	 * frame would be taken as part of the frame now arriving. */
 	memset(d->carrier_ok, 0, sizeof(d->carrier_ok));
+	memset(d->soft_count, 0, sizeof(d->soft_count));
 	d->marq_type = -1;
 	d->marq_len = 0;
 	d->marq_tone_len = 0;
@@ -1514,6 +1535,42 @@ static void memarq_redecode_fsk(ardop_demod *d)
 	}
 }
 
+/* Bits each symbol of a modulation carries. */
+static int bits_per_symbol(ardop_modulation mod)
+{
+	switch (mod) {
+	case ARDOP_MOD_8PSK:
+		return 3;
+	case ARDOP_MOD_16QAM:
+		return 4;
+	default:
+		return 2;
+	}
+}
+
+/*
+ * Add this copy of carrier c to its log-likelihoods. Must run before Memory ARQ
+ * overwrites frame_tone_mags with the average of the copies.
+ */
+static void soft_accumulate(ardop_demod *d, int c)
+{
+	int bits = bits_per_symbol(d->frame_mod);
+	int nsym = (d->frame_data_len + d->frame_rs_len + 3) * 8 / bits;
+
+	if (nsym * (1 << bits) > ARDOP_DEMOD_MAX_LLR)
+		return;
+	if (d->soft_count[c]++ == 0)
+		memset(d->soft_llr[c], 0, sizeof(d->soft_llr[c]));
+	if (d->frame_mod == ARDOP_MOD_4FSK)
+		ardop_soft_fsk(&d->frame_tone_mags[c * nsym * 4], nsym,
+			       d->soft_llr[c]);
+	else
+		ardop_soft_psk(d->psk_symbols[c], nsym,
+			       d->frame_mod == ARDOP_MOD_4PSK ? 4 : 8,
+			       d->frame_mod == ARDOP_MOD_16QAM,
+			       d->soft_llr[c]);
+}
+
 static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 			  size_t max_events)
 {
@@ -1528,6 +1585,10 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 		deliver_content_control(d, events, nev, max_events);
 		return;
 	}
+
+	for (int c = 0; c < d->frame_num_car; c++)
+		if (!d->carrier_ok[c])
+			soft_accumulate(d, c);
 
 	for (int c = 0; c < d->frame_num_car; c++) {
 		bool ok = false;
@@ -1579,6 +1640,16 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 					      d->frame_data_len, d->frame_rs_len,
 					      d->frame_type, d->carrier_ok[c],
 					      &ok);
+		if (!ok && !d->carrier_ok[c]
+		    && ardop_soft_rs_decode(d->rs, d->soft_llr[c],
+					    bits_per_symbol(d->frame_mod),
+					    d->frame_data_len, d->frame_rs_len,
+					    d->frame_type, d->frame_data[c])) {
+			net = d->frame_data[c][0];
+			memcpy(&d->payload[frame_len], &d->frame_data[c][1],
+			       (size_t)net);
+			ok = true;
+		}
 		if (ok)
 			d->carrier_ok[c] = true;
 		frame_len += net;
@@ -1629,204 +1700,85 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 		 */
 		ardop_demod_memarq_reset(d);
 	} else {
+		if (d->type_unsure)
+			return;
 		ev.kind = ARDOP_EV_FRAME_BAD;
 	}
 	emit(events, nev, max_events, &ev);
 }
 
-size_t ardop_demod_push(ardop_demod *d, const int16_t *samples, size_t n,
-			uint64_t now_samples, ardop_event *events,
-			size_t max_events)
+/* The frame type is known: get ready to receive the data that follows. */
+static void start_data(ardop_demod *d, const ardop_frame_spec *spec,
+		       uint64_t now_samples)
 {
-	size_t nev = 0;
-	const int16_t *smp;
-	int nsmp;
+	/* Data-bearing frame: set up the streaming demod. */
+	d->frame_num_car = spec->carriers;
+	d->frame_baud = spec->baud;
+	d->frame_data_len = spec->data_bytes_per_carrier;
+	d->frame_rs_len = spec->rs_bytes_per_carrier;
+	d->frame_mod = spec->modulation;
+	d->frame_samp_per_sym = 12000 / spec->baud;
 
-	/* Append to anything held back from last time. */
-	if (d->raw_len) {
-		memcpy(&d->raw[d->raw_len], samples, n * sizeof(int16_t));
-		d->raw_len += (int)n;
-		nsmp = d->raw_len;
-		smp = d->raw;
+	/* 4FSK.2000.600 (0x7A/0x7B) is one long 4FSK carrier whose 759 bytes
+	 * are three independent [len][data(200)][crc][rs(50)] sub-blocks,
+	 * RS-corrected separately. Model it as three sequential sub-carriers:
+	 * the delivery path then decodes each part exactly as DecodeFrame's
+	 * 0x7A/0x7B branch does. The 0x7C/0x7D "short" 600 frame is a normal
+	 * single 200-byte carrier and takes the ordinary path. */
+	d->frame_600 = (d->frame_mod == ARDOP_MOD_4FSK
+			&& d->frame_data_len == 600);
+	if (d->frame_600) {
+		d->frame_num_car = 3;
+		d->frame_data_len = 200;
+		d->frame_rs_len = 50;
+	}
+
+	/* Bytes to demodulate: data frames add a length byte + 2 CRC. */
+	if (ardop_frame_is_data(d->frame_type))
+		d->symbols_left = d->frame_data_len + d->frame_rs_len + 3;
+	else
+		d->symbols_left = d->frame_data_len + d->frame_rs_len;
+	if (d->frame_600)
+		d->symbols_left *= 3;   /* three sequential sub-blocks */
+	d->char_index = 0;
+	d->tone_mags_len = 0;
+	d->phases_len = 0;
+	d->psk_init_done = false;
+
+	/*
+	 * Memory ARQ: is this a retransmission of the frame we last
+	 * failed to decode, or a new one?
+	 *
+	 * On a continuation, carrier_ok[] and frame_data[] are kept, so
+	 * a carrier that decoded from an earlier copy is not decoded
+	 * again and its bytes survive to be combined with carriers
+	 * recovered from this one. On anything else the accumulator is
+	 * dropped and the frame starts clean.
+	 */
+	if (memarq_continues(d, now_samples)) {
+		/* Keep carrier_ok / frame_data from the earlier copy. */
 	} else {
-		nsmp = (int)n;
-		smp = samples;
-	}
-	d->raw_len = 0;
-
-	if (nsmp < 1024) {
-		/* Not enough to work on yet; hold it. */
-		memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
-		d->raw_len = nsmp;
-		return nev;
+		ardop_demod_memarq_reset(d);
+		d->marq_type = (int)d->frame_type;
+		d->marq_since = now_samples;
+		for (int c = 0; c < ARDOP_DEMOD_MAX_CARRIERS; c++)
+			d->carrier_ok[c] = false;
 	}
 
-	/* --- Searching for leader (on raw, unmixed samples) --- */
-	if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
-		while (d->state == ARDOP_RX_SEARCHING_FOR_LEADER && nsmp >= 1200) {
-			int sn = 0;
-			bool found = ardop_demod_leader_search(d, smp, nsmp,
-							       now_samples, &sn);
-			if (found) {
-				ardop_event ev = {0};
+	if (d->frame_mod == ARDOP_MOD_4PSK)
+		ardop_demod_psk_init(d, d->frame_num_car, 4);
+	else if (d->frame_mod == ARDOP_MOD_8PSK)
+		ardop_demod_psk_init(d, d->frame_num_car, 8);
+	else if (d->frame_mod == ARDOP_MOD_16QAM)
+		ardop_demod_psk_init(d, d->frame_num_car, 8);
 
-				d->last_leader_detect = now_samples;
-				nsmp -= 480;
-				smp += 480;
-				/* InitializeMixedSamples: filter delay offset. */
-				d->filtered_mixed_len = 0;
-				d->mfs_read_ptr = 30;
-				d->state = ARDOP_RX_ACQUIRE_SYMBOL_SYNC;
+	d->state = ARDOP_RX_ACQUIRE_FRAME;
+}
 
-				ev.kind = ARDOP_EV_LEADER_DETECTED;
-				ev.offset_hz = d->offset_hz;
-				ev.sn = sn;
-				emit(events, &nev, max_events, &ev);
-			} else {
-				nsmp -= 240;  /* SlowCPU's 480 hop is dropped */
-				smp += 240;
-			}
-		}
-		if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
-			memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
-			d->raw_len = nsmp;
-			return nev;
-		}
-	}
-
-	/* Mix and filter all remaining samples to baseband. */
-	ardop_demod_mix_filter(d, smp, nsmp, d->offset_hz);
-
-	/* --- Acquire symbol sync --- */
-	if (d->state == ARDOP_RX_ACQUIRE_SYMBOL_SYNC) {
-		if ((d->filtered_mixed_len - d->mfs_read_ptr) > 860) {
-			if (!ardop_demod_symbol_framing(d)) {
-				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-				clear_mixed(d);
-				return nev;
-			}
-			/* symbol_framing advanced to ACQUIRE_FRAME_SYNC. */
-		}
-	}
-
-	/* --- Acquire frame sync --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME_SYNC) {
-		if (ardop_demod_frame_sync(d))
-			d->state = ARDOP_RX_ACQUIRE_FRAME_TYPE;
-		compact_mixed(d);
-		/* 1000 ms (12000 samples) without frame sync: give up. */
-		if ((now_samples - d->last_leader_detect) > 12000) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-		}
-	}
-
-	/* --- Acquire frame type --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME_TYPE) {
-		int ft = acquire_frame_type(d, now_samples);
-		const ardop_frame_spec *spec;
-
-		if (ft == -2)
-			return nev;  /* insufficient samples */
-		if (d->overheard_type >= 0) {
-			ardop_event ev = {0};
-			ev.kind = ARDOP_EV_OVERHEARD;
-			ev.frame_type = (uint8_t)d->overheard_type;
-			ev.session_id = d->overheard_session;
-			emit(events, &nev, max_events, &ev);
-		}
-		if (ft == -1) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			return nev;
-		}
-
-		compact_mixed(d);
-		spec = ardop_frame_spec_for((uint8_t)ft);
-		if (spec == NULL) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			return nev;
-		}
-
-		d->frame_type = (uint8_t)ft;
-
-		if (is_short_control_frame(d->frame_type)) {
-			/* No data follows; the frame is complete. */
-			ardop_event ev = {0};
-
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			ev.kind = ARDOP_EV_FRAME_DECODED;
-			ev.frame_type = d->frame_type;
-			emit(events, &nev, max_events, &ev);
-			return nev;
-		}
-
-		/* Data-bearing frame: set up the streaming demod. */
-		d->frame_num_car = spec->carriers;
-		d->frame_baud = spec->baud;
-		d->frame_data_len = spec->data_bytes_per_carrier;
-		d->frame_rs_len = spec->rs_bytes_per_carrier;
-		d->frame_mod = spec->modulation;
-		d->frame_samp_per_sym = 12000 / spec->baud;
-
-		/* 4FSK.2000.600 (0x7A/0x7B) is one long 4FSK carrier whose 759 bytes
-		 * are three independent [len][data(200)][crc][rs(50)] sub-blocks,
-		 * RS-corrected separately. Model it as three sequential sub-carriers:
-		 * the delivery path then decodes each part exactly as DecodeFrame's
-		 * 0x7A/0x7B branch does. The 0x7C/0x7D "short" 600 frame is a normal
-		 * single 200-byte carrier and takes the ordinary path. */
-		d->frame_600 = (d->frame_mod == ARDOP_MOD_4FSK
-				&& d->frame_data_len == 600);
-		if (d->frame_600) {
-			d->frame_num_car = 3;
-			d->frame_data_len = 200;
-			d->frame_rs_len = 50;
-		}
-
-		/* Bytes to demodulate: data frames add a length byte + 2 CRC. */
-		if (ardop_frame_is_data(d->frame_type))
-			d->symbols_left = d->frame_data_len + d->frame_rs_len + 3;
-		else
-			d->symbols_left = d->frame_data_len + d->frame_rs_len;
-		if (d->frame_600)
-			d->symbols_left *= 3;   /* three sequential sub-blocks */
-		d->char_index = 0;
-		d->tone_mags_len = 0;
-		d->phases_len = 0;
-		d->psk_init_done = false;
-
-		/*
-		 * Memory ARQ: is this a retransmission of the frame we last
-		 * failed to decode, or a new one?
-		 *
-		 * On a continuation, carrier_ok[] and frame_data[] are kept, so
-		 * a carrier that decoded from an earlier copy is not decoded
-		 * again and its bytes survive to be combined with carriers
-		 * recovered from this one. On anything else the accumulator is
-		 * dropped and the frame starts clean.
-		 */
-		if (memarq_continues(d, now_samples)) {
-			/* Keep carrier_ok / frame_data from the earlier copy. */
-		} else {
-			ardop_demod_memarq_reset(d);
-			d->marq_type = (int)d->frame_type;
-			d->marq_since = now_samples;
-			for (int c = 0; c < ARDOP_DEMOD_MAX_CARRIERS; c++)
-				d->carrier_ok[c] = false;
-		}
-
-		if (d->frame_mod == ARDOP_MOD_4PSK)
-			ardop_demod_psk_init(d, d->frame_num_car, 4);
-		else if (d->frame_mod == ARDOP_MOD_8PSK)
-			ardop_demod_psk_init(d, d->frame_num_car, 8);
-		else if (d->frame_mod == ARDOP_MOD_16QAM)
-			ardop_demod_psk_init(d, d->frame_num_car, 8);
-
-		d->state = ARDOP_RX_ACQUIRE_FRAME;
-	}
-
+/* Take as much of the frame's data as has arrived; deliver it when complete. */
+static size_t stream_data(ardop_demod *d, ardop_event *events, size_t nev,
+			  size_t max_events)
+{
 	/* --- Acquire frame: stream the data (single-carrier 4FSK) ---
 	 * The 4FSK.2000.600 frame is also a single 4FSK carrier here, streamed
 	 * sequentially; only its bytes route into three sub-blocks (frame_600). */
@@ -1989,4 +1941,284 @@ size_t ardop_demod_push(ardop_demod *d, const int16_t *samples, size_t n,
 	}
 
 	return nev;
+}
+
+/* The inherited receiver, one block of samples at a time. */
+static size_t plain_receiver(ardop_demod *d, const int16_t *samples, size_t n,
+			     uint64_t now_samples, ardop_event *events,
+			     size_t max_events)
+{
+	size_t nev = 0;
+	const int16_t *smp;
+	int nsmp;
+
+	/* Append to anything held back from last time. */
+	if (d->raw_len) {
+		memcpy(&d->raw[d->raw_len], samples, n * sizeof(int16_t));
+		d->raw_len += (int)n;
+		nsmp = d->raw_len;
+		smp = d->raw;
+	} else {
+		nsmp = (int)n;
+		smp = samples;
+	}
+	d->raw_len = 0;
+
+	if (nsmp < 1024) {
+		/* Not enough to work on yet; hold it. */
+		memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
+		d->raw_len = nsmp;
+		return nev;
+	}
+
+	/* --- Searching for leader (on raw, unmixed samples) --- */
+	if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
+		while (d->state == ARDOP_RX_SEARCHING_FOR_LEADER && nsmp >= 1200) {
+			int sn = 0;
+			bool found = ardop_demod_leader_search(d, smp, nsmp,
+							       now_samples, &sn);
+			if (found) {
+				ardop_event ev = {0};
+
+				d->last_leader_detect = now_samples;
+				nsmp -= 480;
+				smp += 480;
+				/* InitializeMixedSamples: filter delay offset. */
+				d->filtered_mixed_len = 0;
+				d->mfs_read_ptr = 30;
+				d->state = ARDOP_RX_ACQUIRE_SYMBOL_SYNC;
+
+				ev.kind = ARDOP_EV_LEADER_DETECTED;
+				ev.offset_hz = d->offset_hz;
+				ev.sn = sn;
+				emit(events, &nev, max_events, &ev);
+			} else {
+				nsmp -= 240;  /* SlowCPU's 480 hop is dropped */
+				smp += 240;
+			}
+		}
+		if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
+			memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
+			d->raw_len = nsmp;
+			return nev;
+		}
+	}
+
+	/* Mix and filter all remaining samples to baseband. */
+	ardop_demod_mix_filter(d, smp, nsmp, d->offset_hz);
+
+	/* --- Acquire symbol sync --- */
+	if (d->state == ARDOP_RX_ACQUIRE_SYMBOL_SYNC) {
+		if ((d->filtered_mixed_len - d->mfs_read_ptr) > 860) {
+			if (!ardop_demod_symbol_framing(d)) {
+				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+				clear_mixed(d);
+				return nev;
+			}
+			/* symbol_framing advanced to ACQUIRE_FRAME_SYNC. */
+		}
+	}
+
+	/* --- Acquire frame sync --- */
+	if (d->state == ARDOP_RX_ACQUIRE_FRAME_SYNC) {
+		if (ardop_demod_frame_sync(d))
+			d->state = ARDOP_RX_ACQUIRE_FRAME_TYPE;
+		compact_mixed(d);
+		/* 1000 ms (12000 samples) without frame sync: give up. */
+		if ((now_samples - d->last_leader_detect) > 12000) {
+			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+			clear_mixed(d);
+		}
+	}
+
+	/* --- Acquire frame type --- */
+	if (d->state == ARDOP_RX_ACQUIRE_FRAME_TYPE) {
+		int ft = acquire_frame_type(d, now_samples);
+		const ardop_frame_spec *spec;
+
+		if (ft == -2)
+			return nev;  /* insufficient samples */
+		if (d->overheard_type >= 0) {
+			ardop_event ev = {0};
+			ev.kind = ARDOP_EV_OVERHEARD;
+			ev.frame_type = (uint8_t)d->overheard_type;
+			ev.session_id = d->overheard_session;
+			emit(events, &nev, max_events, &ev);
+		}
+		if (ft == -1) {
+			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+			clear_mixed(d);
+			return nev;
+		}
+
+		compact_mixed(d);
+		spec = ardop_frame_spec_for((uint8_t)ft);
+		if (spec == NULL) {
+			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+			clear_mixed(d);
+			return nev;
+		}
+
+		d->frame_type = (uint8_t)ft;
+
+		if (is_short_control_frame(d->frame_type)) {
+			/* No data follows; the frame is complete. */
+			ardop_event ev = {0};
+
+			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+			clear_mixed(d);
+			ev.kind = ARDOP_EV_FRAME_DECODED;
+			ev.frame_type = d->frame_type;
+			emit(events, &nev, max_events, &ev);
+			return nev;
+		}
+
+		d->type_unsure = false;
+		start_data(d, spec, now_samples);
+	}
+
+	return stream_data(d, events, nev, max_events);
+}
+
+/* Frames worth looking for in a session, or while waiting for one to start. */
+static int weak_search_types(const ardop_demod *d, uint8_t *types)
+{
+	const ardop_frametype_decode_ctx *ctx = &d->ft_ctx;
+	int n = 0;
+
+	for (int i = 0; i < ctx->valid_len; i++) {
+		uint8_t t = ctx->valid_types[i];
+		bool conack = t >= FT_CONACK_MIN && t <= FT_CONACK_MAX;
+		bool reject = t == FT_CONREJBUSY || t == FT_CONREJBW;
+		bool answer = t >= FT_DATAACK_MIN || t <= FT_DATANAK_MAX;
+		bool data = ardop_frame_is_data(t) || t == FT_IDLE;
+		bool want = ctx->pending ? conack || reject
+					 : conack || is_short_control_frame(t)
+						   || data;
+
+		if (want && !(ctx->sending && data)
+		    && !(ctx->receiving && answer))
+			types[n++] = t;
+	}
+	return n;
+}
+
+/*
+ * Pick up a frame from the history, given where its type field starts: mix and
+ * filter again from just before the data, with the tuning error now known.
+ */
+static void take_weak_frame(ardop_demod *d, const ardop_acq_match *m)
+{
+	enum { RUN_UP = 240, FILTER_DELAY = 60, CHUNK = 1200 };
+	uint64_t at = m->start + 10 * ARDOP_ACQ_SYMBOL - RUN_UP;
+	int left = (int)(d->acq.total - at);
+	int16_t buf[2 * CHUNK];
+
+	d->offset_hz = m->offset_hz;
+	d->raw_len = 0;
+	clear_mixed(d);
+	memset(d->prior_mixed, 0, sizeof(d->prior_mixed));
+	memset(d->filt_zout_1, 0, sizeof(d->filt_zout_1));
+	memset(d->filt_zout_2, 0, sizeof(d->filt_zout_2));
+	d->filt_zin_1 = d->filt_zin_2 = 0;
+
+	/* The filter needs at least 120 samples a call, so the last chunk also
+	 * takes the remainder. */
+	while (left > 0) {
+		int n = left < 2 * CHUNK ? left : CHUNK;
+
+		for (int i = 0; i < n; i++)
+			buf[i] = d->acq.history[(at + (uint64_t)i)
+						& (ARDOP_ACQ_HISTORY - 1)];
+		ardop_demod_mix_filter(d, buf, n, d->offset_hz);
+		at += (uint64_t)n;
+		left -= n;
+	}
+	d->mfs_read_ptr = RUN_UP + FILTER_DELAY;
+	compact_mixed(d);
+}
+
+/* Look for a frame of our session that the plain receiver missed. */
+static size_t weak_receiver(ardop_demod *d, uint64_t now_samples,
+			    ardop_event *events, size_t nev, size_t max_events)
+{
+	uint8_t types[256];
+	ardop_acq_query q = {.types = types,
+			     .session_id = d->ft_ctx.session_id,
+			     .range_hz = (float)d->tuning_range};
+	ardop_acq_match m;
+
+	q.n_types = weak_search_types(d, types);
+	if (d->ft_ctx.arq_connected && d->have_session_offset) {
+		q.offset_hz = d->session_offset_hz;
+		q.range_hz = 10;
+	}
+	if (!ardop_acquire_search(&d->acq, &q, &m))
+		return nev;
+
+	bool sure = m.margin >= (m.type >= FT_DATAACK_MIN ? WEAK_ACK_MARGIN
+							  : WEAK_SURE_MARGIN);
+	bool harmless = ardop_frame_is_data(m.type) || m.type <= FT_DATANAK_MAX;
+
+	if (!sure && !(harmless && m.margin >= WEAK_MARGIN))
+		return nev;
+
+	d->session_offset_hz = m.offset_hz;
+	d->have_session_offset = true;
+	d->last_good_frametype_decode = now_samples;
+	d->last_leader_detect = now_samples;
+	d->sn_db = m.sn_db + 24.77f;
+	d->leader_rcvd_ms = WEAK_LEADER_MS;
+	d->frame_type = m.type;
+	take_weak_frame(d, &m);
+
+	ardop_event ev = {.kind = ARDOP_EV_LEADER_DETECTED,
+			  .offset_hz = m.offset_hz, .sn = (int)m.sn_db};
+	emit(events, &nev, max_events, &ev);
+
+	if (is_short_control_frame(m.type)) {
+		d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+		clear_mixed(d);
+		ev = (ardop_event){.kind = ARDOP_EV_FRAME_DECODED,
+				   .frame_type = m.type};
+		emit(events, &nev, max_events, &ev);
+		ardop_acquire_skip(&d->acq);
+		return nev;
+	}
+	d->type_unsure = !sure;
+	start_data(d, ardop_frame_spec_for(m.type), now_samples);
+	return stream_data(d, events, nev, max_events);
+}
+
+size_t ardop_demod_push(ardop_demod *d, const int16_t *samples, size_t n,
+			uint64_t now_samples, ardop_event *events,
+			size_t max_events)
+{
+	const ardop_frametype_decode_ctx *ctx = &d->ft_ctx;
+	bool had_frame = d->state == ARDOP_RX_ACQUIRE_FRAME;
+
+	/* We were transmitting, so what came before doesn't lead up to this. */
+	if (now_samples > d->last_push + n + 2 * ARDOP_ACQ_SYMBOL)
+		ardop_acquire_skip(&d->acq);
+	d->last_push = now_samples;
+
+	ardop_acquire_feed(&d->acq, samples, (int)n);
+	size_t nev = plain_receiver(d, samples, n, now_samples, events,
+				    max_events);
+
+	for (size_t i = 0; i < nev; i++)
+		had_frame = had_frame
+			    || events[i].kind == ARDOP_EV_FRAME_DECODED
+			    || events[i].kind == ARDOP_EV_FRAME_BAD;
+	if (had_frame || d->state == ARDOP_RX_ACQUIRE_FRAME) {
+		if (d->last_good_frametype_decode == now_samples) {
+			d->session_offset_hz = d->offset_hz;
+			d->have_session_offset = true;
+		}
+		ardop_acquire_skip(&d->acq);
+		return nev;
+	}
+	if (ctx->rxo || !(ctx->arq_connected || ctx->pending))
+		return nev;
+	return weak_receiver(d, now_samples, events, nev, max_events);
 }

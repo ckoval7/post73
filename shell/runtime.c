@@ -204,6 +204,11 @@ static void sync_frametype_ctx(ardop_runtime *rt)
 	c->pending = l->state == ARDOP_LINK_ISS_CON_REQ
 		     || l->state == ARDOP_LINK_IRS_CON_ACK;
 	c->arq_connected = l->state != ARDOP_LINK_DISC && !c->pending;
+	c->sending = l->state == ARDOP_LINK_ISS_CON_ACK
+		     || l->state == ARDOP_LINK_ISS
+		     || l->state == ARDOP_LINK_IDLE;
+	c->receiving = l->state == ARDOP_LINK_IRS_DATA
+		       || l->state == ARDOP_LINK_IRS_FROM_ISS;
 	c->session_id = l->state == ARDOP_LINK_DISC ? 0xFF : l->session_id;
 	c->last_arq_session_id = l->last_session_id;
 }

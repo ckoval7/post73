@@ -8,6 +8,8 @@
 
 #include "codec/frame.h"
 #include "codec/rs.h"
+#include "modem/acquire.h"
+#include "modem/softdecode.h"
 
 /**
  * @file demodulate.h
@@ -45,6 +47,9 @@ typedef enum {
 
 /** Maximum gross bytes in one carrier's block ([len][data][CRC][RS]). */
 #define ARDOP_DEMOD_MAX_CARRIER_BYTES 256
+
+/** Maximum log-likelihoods per carrier: 16QAM, 195 bytes x 2 symbols x 16. */
+#define ARDOP_DEMOD_MAX_LLR 6240
 
 /** Maximum decoded payload bytes handed out with a FRAME_DECODED event. */
 #define ARDOP_DEMOD_MAX_PAYLOAD 1024
@@ -93,6 +98,10 @@ typedef struct {
 	uint8_t session_id;         /**< Decode key for the 2nd byte (bytSessionID). */
 	bool pending;               /**< ARQ connection pending (blnPending). */
 	bool arq_connected;         /**< ARQ session up (blnARQConnected). */
+	bool sending;               /**< Ours is the sending side of the session, so
+	                             *   answers are due and data isn't. */
+	bool receiving;             /**< The other way round. With neither set, any
+	                             *   frame could come. */
 	uint8_t last_arq_session_id;/**< Prior session id (bytLastARQSessionID). */
 	bool rxo;                   /**< Receive-only mode: session-independent
 	                             *   frame-type decode (as `--decodewav`). */
@@ -233,6 +242,27 @@ typedef struct {
 	int marq_type;               /**< Frame type being accumulated, -1 none. */
 	int marq_len;                /**< phases_len the accumulator was built at. */
 	uint64_t marq_since;         /**< Sample count when accumulation began. */
+
+	/* --- Second attempt (softdecode.h) --------------------------------
+	 *
+	 * What the plain decoder throws away: each PSK/QAM symbol as received,
+	 * and how likely each value of each symbol is, summed over the copies
+	 * of the frame. Used only for a carrier the plain decoder failed on.
+	 */
+	ardop_cplx psk_symbols[ARDOP_DEMOD_MAX_CARRIERS]
+			      [ARDOP_DEMOD_MAX_PSK_SYMBOLS + 1];
+	                             /**< [0] is the reference symbol. */
+	float soft_llr[ARDOP_DEMOD_MAX_CARRIERS][ARDOP_DEMOD_MAX_LLR];
+	uint16_t soft_count[ARDOP_DEMOD_MAX_CARRIERS];
+	                             /**< Copies in soft_llr, per carrier. */
+
+	/* --- Weak frame search (acquire.h) --- */
+	ardop_acquire acq;
+	float session_offset_hz;     /**< Tuning error of the last sure frame. */
+	bool have_session_offset;
+	bool type_unsure;            /**< The frame type is a weak match, so say
+	                              *   nothing unless the data proves it. */
+	uint64_t last_push;          /**< now_samples of the previous push. */
 } ardop_demod;
 
 /**

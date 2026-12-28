@@ -23,7 +23,7 @@ static void accumulate(int32_t others, int32_t sum, int *rad,
 		       float *distance_sum)
 {
 	if (sum > 0) {
-		*rad = 42 - (int)(80 * others / sum);
+		*rad = 42 - (int)((int64_t)80 * others / sum);
 		if (*rad < 5)
 			*rad = 5;
 	}

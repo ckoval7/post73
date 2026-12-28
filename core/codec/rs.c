@@ -415,3 +415,130 @@ int ardop_rs_correct(const ardop_rs *rs, uint8_t *data, int combinedlen,
 	}
 	return corrcount;
 }
+
+/* Product of two field elements in polynomial form. */
+static int gf_mul(const ardop_rs *rs, int a, int b)
+{
+	if (a == 0 || b == 0)
+		return 0;
+	return rs->alpha_to[(rs->index_of[a] + rs->index_of[b]) % NN];
+}
+
+/* poly(x) at x = alpha^e, for a polynomial of the given degree. */
+static int gf_eval(const ardop_rs *rs, const int *poly, int degree, int e)
+{
+	int x = rs->alpha_to[e % NN];
+	int v = 0;
+
+	for (int i = degree; i >= 0; i--)
+		v = gf_mul(rs, v, x) ^ poly[i];
+	return v;
+}
+
+/*
+ * Errors-and-erasures decoding: Berlekamp-Massey started from the erasure
+ * locator, then a Chien search and Forney's formula. Separate from decode_rs()
+ * because that one is a faithful copy of the reference and stays that way.
+ */
+int ardop_rs_correct_erasures(const ardop_rs *rs, uint8_t *data,
+			      int combinedlen, int rslen,
+			      const uint8_t *erased, int n_erased)
+{
+	int synd[ARDOP_RS_MAX_RSLEN];
+	int lambda[ARDOP_RS_MAX_RSLEN + 1] = {1};
+	int prev[ARDOP_RS_MAX_RSLEN + 1];
+	int omega[ARDOP_RS_MAX_RSLEN] = {0};
+	uint8_t fixed[NN];
+	bool any = false;
+
+	if (rs_gg(rs, rslen) == NULL || combinedlen > NN || n_erased > rslen
+	    || n_erased < 0)
+		return -2;
+
+	/* data[i] is the coefficient of x^(combinedlen - 1 - i) counted from
+	 * the far end of the padded codeword, i.e. power i + pad. */
+	const int pad = NN - combinedlen;
+
+	for (int i = 0; i < rslen; i++) {
+		synd[i] = 0;
+		for (int j = 0; j < combinedlen; j++)
+			if (data[j] != 0)
+				synd[i] ^= rs->alpha_to[
+					(rs->index_of[data[j]]
+					 + (i + 1) * (j + pad)) % NN];
+		any = any || synd[i] != 0;
+	}
+	if (!any)
+		return 0;
+
+	for (int k = 0; k < n_erased; k++) {
+		int x = rs->alpha_to[(erased[k] + pad) % NN];
+
+		for (int i = k + 1; i > 0; i--)
+			lambda[i] ^= gf_mul(rs, lambda[i - 1], x);
+	}
+
+	int degree = n_erased;
+	for (int i = 0; i <= rslen; i++)
+		prev[i] = lambda[i];
+	for (int r = n_erased; r < rslen; r++) {
+		int delta = 0;
+
+		for (int i = 0; i <= degree && i <= r; i++)
+			delta ^= gf_mul(rs, lambda[i], synd[r - i]);
+		for (int i = rslen; i > 0; i--)   /* prev *= x */
+			prev[i] = prev[i - 1];
+		prev[0] = 0;
+		if (delta == 0)
+			continue;
+
+		int inv = rs->alpha_to[(NN - rs->index_of[delta]) % NN];
+		bool grow = 2 * degree <= r + n_erased;
+
+		for (int i = 0; i <= rslen; i++) {
+			int old = lambda[i];
+
+			lambda[i] ^= gf_mul(rs, delta, prev[i]);
+			if (grow)
+				prev[i] = gf_mul(rs, old, inv);
+		}
+		if (grow)
+			degree = r + 1 + n_erased - degree;
+	}
+	if (2 * degree > rslen + n_erased)
+		return -1;
+	for (int i = 0; i < rslen; i++)
+		for (int j = 0; j <= i && j <= degree; j++)
+			omega[i] ^= gf_mul(rs, lambda[j], synd[i - j]);
+
+	int roots = 0, changed = 0;
+	for (int i = 0; i < combinedlen; i++) {
+		int e = NN - (i + pad) % NN;   /* the inverse locator */
+
+		fixed[i] = data[i];
+		if (gf_eval(rs, lambda, degree, e) != 0)
+			continue;
+		roots++;
+
+		/* Forney with first root alpha^1: omega / lambda'. */
+		int deriv = 0;
+		for (int j = 1; j <= degree; j += 2)
+			deriv ^= gf_mul(rs, lambda[j],
+					rs->alpha_to[(j - 1) * e % NN]);
+		if (deriv == 0)
+			return -1;
+		int num = gf_eval(rs, omega, rslen - 1, e);
+		int fix = gf_mul(rs, num, rs->alpha_to[
+				(NN - rs->index_of[deriv]) % NN]);
+		if (fix != 0) {
+			fixed[i] = (uint8_t)(data[i] ^ fix);
+			changed++;
+		}
+	}
+	/* A root in the zero padding, or a missing one: not a real answer. */
+	if (roots != degree)
+		return -1;
+	for (int i = 0; i < combinedlen; i++)
+		data[i] = fixed[i];
+	return changed;
+}
