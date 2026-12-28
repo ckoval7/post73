@@ -43,8 +43,7 @@ File > Print is available only if your Qt build includes PrintSupport.
     Raspberry Pi OS, for the release it is built on and later ones.
   - `tools/package-appimage.sh` makes the AppImage, which carries its own Qt.
 
-All take their version from `desktop/CMakeLists.txt`, and both replace an installed
-Better ARDOP, the app's name up to version 0.4.
+All take their version from `desktop/CMakeLists.txt`.
 
 ## Radios
 
@@ -202,9 +201,6 @@ you run Post73, it copies your callsign, grid square and password from Pat
 without changing Pat's settings file. Post73 doesn't copy your schedule or
 listeners. Unless you turn on automatic answering, you have to press Connect
 to transmit.
-
-The app was called Better ARDOP up to version 0.4. On the first start, Post73 gives
-that folder its new name, with everything in it.
 
 `--data-dir FOLDER` keeps everything, mail included, in one folder of its own.
 

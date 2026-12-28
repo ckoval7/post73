@@ -206,7 +206,7 @@ Function WhoPageLeave
 	ClearErrors
 	ReadRegStr $0 HKLM "${KEY}" "SetupToken"
 	${If} $0 == $4
-		Call RemoveUserCopies
+		Call RemoveUserCopy
 		Quit
 	${EndIf}
 	ShowWindow $HWNDPARENT ${SW_SHOW}   ; Cancelled, or no administrator. Ask again.
@@ -250,19 +250,18 @@ FunctionEnd
 !insertmacro CHECK_CLOSED ""
 !insertmacro CHECK_CLOSED "un."
 
-; Removes a copy that this user has of their own. $4 is its registry key, $5 its
-; program, $6 its shortcut and $7 its name.
+; After installing for everyone, removes the copy that this user has of their own.
 Function RemoveUserCopy
-	ReadRegStr $2 HKCU $4 "InstallLocation"
+	ReadRegStr $2 HKCU "${KEY}" "InstallLocation"
 	StrCmp $2 "" done
 	StrCmp $2 $INSTDIR forget   ; The new one took its place.
 	IfFileExists "$2\uninstall.exe" 0 forget
 	again:
 	StrCpy $1 0
-	!insertmacro CHECK_FILE "$2\$5"
+	!insertmacro CHECK_FILE "$2\post73.exe"
 	!insertmacro CHECK_FILE "$2\ardopb.exe"
 	StrCmp $1 0 closed
-	MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$7 is running. Close it, then choose Retry." /SD IDCANCEL IDRETRY again
+	MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Post73 (Just me) is running. Close it, then choose Retry." /SD IDCANCEL IDRETRY again
 	Goto failed
 	closed:
 	ClearErrors
@@ -275,33 +274,14 @@ Function RemoveUserCopy
 	RMDir "$2"
 	forget:
 	SetShellVarContext current
-	Delete "$SMPROGRAMS\$6"
-	DeleteRegKey HKCU $4
+	Delete "$SMPROGRAMS\Post73.lnk"
+	DeleteRegKey HKCU "${KEY}"
 	Goto done
 	failed:
-	MessageBox MB_OK|MB_ICONEXCLAMATION "Couldn't remove $7. Uninstall it in Windows Settings." /SD IDOK
+	MessageBox MB_OK|MB_ICONEXCLAMATION "Couldn't remove Post73 (Just me). Uninstall it in Windows Settings." /SD IDOK
 	done:
-	${If} $AllUsers = 1
-		SetShellVarContext all
-	${EndIf}
+	SetShellVarContext all
 	ClearErrors
-FunctionEnd
-
-; This app was called Better ARDOP up to version 0.4. Its uninstaller leaves mail
-; and settings alone, and Post73 takes those over when it starts.
-Function RemoveUserCopies
-	StrCpy $4 "Software\Microsoft\Windows\CurrentVersion\Uninstall\BetterARDOP"
-	StrCpy $5 "better-ardop.exe"
-	StrCpy $6 "Better ARDOP.lnk"
-	StrCpy $7 "Better ARDOP (the earlier version of Post73)"
-	Call RemoveUserCopy
-	${If} $AllUsers = 1
-		StrCpy $4 "${KEY}"
-		StrCpy $5 "post73.exe"
-		StrCpy $6 "Post73.lnk"
-		StrCpy $7 "Post73 (Just me)"
-		Call RemoveUserCopy
-	${EndIf}
 FunctionEnd
 
 ; Before installing for one user. Its uninstaller asks for the administrator.
@@ -360,8 +340,8 @@ Section
 	WriteRegDWORD SHCTX "${KEY}" "EstimatedSize" "$0"
 	${If} $Token != ""
 		WriteRegStr HKLM "${KEY}" "SetupToken" $Token
-	${Else}
-		Call RemoveUserCopies
+	${ElseIf} $AllUsers = 1
+		Call RemoveUserCopy
 	${EndIf}
 SectionEnd
 
