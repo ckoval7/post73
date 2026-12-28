@@ -46,7 +46,7 @@ You need an amateur radio license to transmit, and a Winlink account to get your
 
 ## Get it
 
-Download Post73 from the [releases page](../../releases). So far these are all test releases.
+Download Post73 from the [releases page](../../releases).
 
 - **Windows:** Run the `-setup.exe` file. Choose Just me to install
   without admin rights. You need admin rights to install or

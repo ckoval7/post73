@@ -13,17 +13,22 @@ environment directly.
 
 ## Make a release
 
-1. Set the version in the `project(...)` line of `desktop/CMakeLists.txt` and commit it.
-2. Tag that commit with the same version and push the tag:
-   `git tag v0.2.0 && git push origin v0.2.0`
-   Or make a release on GitHub's website and let it create the tag. The setup program
-   and Linux downloads are added to it about 20 minutes later.
+1. Update the version in the `project(...)` line of `desktop/CMakeLists.txt`.
+   If you want to introduce the release, write the introduction in
+   `docs/releases/VERSION.md` (for example, `docs/releases/0.5.0.md`).
+   It belongs above the downloads in the release notes. Commit both changes together.
+2. Tag the commit with the version number and push the tag. For 0.2.0, run
+   `git tag v0.2.0 && git push origin v0.2.0`.
+   You can also create the tag when you make a release on GitHub.
+   The workflow adds the Windows installer and Linux downloads about 6 minutes
+   after you push or create the tag, or about 16 minutes if it has to build Qt first.
+   It also writes the release notes and replaces any notes you entered on GitHub.
 
 To try the process without making a finished release, add a suffix, such as `v0.2.0-rc.1`.
 It is signed and scanned the same way, and published as a prerelease.
 
-A release takes about ten minutes longer when Qt for Windows has to be built first. GitHub
-keeps the finished one for later runs, but forgets it after a week without use.
+Building Qt for Windows accounts for the extra 10 minutes. GitHub caches the
+build for later runs and removes it after a week without use.
 
 If a job fails for a reason outside the code, use **Re-run failed jobs**. The jobs that
 passed are not run again.

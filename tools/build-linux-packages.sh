@@ -45,7 +45,7 @@ cmake --build desktop/build
 [[ -z "${NAME:-}" ]] || export DEB_VERSION=${NAME/-/\~}   # 0.5.0~rc.1 comes before 0.5.0.
 tools/package-desktop-deb.sh /out
 tools/package-appimage.sh /out
-if [[ -n "${NAME:-}" ]]; then   # GitHub changes a ~ in a file name.
+if [[ "${DEB_VERSION:-}" != "${NAME:-}" ]]; then   # GitHub changes a ~ in a file name.
 	mv "/out/post73_${DEB_VERSION}_$(dpkg --print-architecture).deb" \
 		"/out/post73_${NAME}_$(dpkg --print-architecture).deb"
 fi
