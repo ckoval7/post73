@@ -186,6 +186,9 @@ static void test_runtime_other_peoples_sessions(void **state)
 	ardop_runtime_host(&a, &call, g_now);
 	run_near(&a, &b, &c);
 	assert_int_equal(b.link.state, ARDOP_LINK_IRS_DATA);
+	assert_int_equal(h.named, 1);
+	assert_string_equal(h.from, "N0AAA");
+	assert_string_equal(h.to, "N0BBB");
 
 	/* B is given another session, so that A's DISC is somebody else's. */
 	b.link.session_id ^= 0x55;
@@ -205,9 +208,10 @@ static void test_runtime_other_peoples_sessions(void **state)
 	run_near(&a, &b, &c);
 	assert_int_equal(b.link.state, ARDOP_LINK_DISC);
 
-	assert_int_equal(h.named, 1);
+	/* A ended the session, so it identifies, and then lets go of the key. */
+	assert_int_equal(h.named, 2);
 	assert_string_equal(h.from, "N0AAA");
-	assert_string_equal(h.to, "N0BBB");
+	assert_false(ca.ptt);
 	assert_true(h.inside > 4);
 	assert_int_equal(h.ended, 1);
 	assert_int_equal(cc.ptt_edges, 0);

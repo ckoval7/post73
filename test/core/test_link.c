@@ -1455,6 +1455,7 @@ static void test_host_disconnect_as_irs(void **state)
 
 	ardop_link l;
 	connected_as_irs(&l);
+	l.rs = &g_rs;
 	ardop_action acts[8];
 	size_t n = host_disconnect(&l, 3000, acts, 8);
 	assert_int_equal(n, 0);
@@ -1482,6 +1483,103 @@ static void test_host_disconnect_as_irs(void **state)
 			    ARDOP_ACT_NOTIFY_HOST)->data, "DISCONNECTED");
 	assert_int_equal(l.state, ARDOP_LINK_DISC);
 	assert_int_equal(l.disc_repeat_count, 0);
+	/* We ended it, so our ID goes at once. The peer sends its own later. */
+	s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ARDOP_FT_ID);
+}
+
+/* The closing ID waits while the channel is busy, as the other station may be
+ * sending its own, but not forever. A new call drops it: it names us anyway. */
+static void test_closing_id_waits_for_channel(void **state)
+{
+	(void)state;
+
+	const uint64_t second = 12000;
+	const ardop_link_input none = {.kind = ARDOP_IN_NONE};
+	ardop_action acts[8];
+	for (int stuck = 0; stuck < 2; stuck++) {
+		ardop_link l;
+		iss_idle(&l);
+		l.rs = &g_rs;
+		const ardop_link_input disc = rx_frame(ARDOP_FT_DISC);
+		(void)ardop_link_step(&l, &disc, second, acts, 8);
+		l.channel_busy = true;
+		size_t n = ardop_link_step(&l, &none, 13 * second, acts, 8);
+		assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+		if (!stuck)
+			l.channel_busy = false;
+		n = ardop_link_step(&l, &none, (stuck ? 14 : 13) * second, acts, 8);
+		const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		assert_int_equal(s->frame_type, ARDOP_FT_ID);
+	}
+
+	ardop_link l;
+	iss_idle(&l);
+	l.rs = &g_rs;
+	ardop_link_input in = rx_frame(ARDOP_FT_DISC);
+	(void)ardop_link_step(&l, &in, second, acts, 8);
+	in = (ardop_link_input){.kind = ARDOP_IN_HOST};
+	in.as.host.kind = ARDOP_CMD_CONNECT;
+	assert_int_equal(ardop_stationid_from_str("W1ABC", &in.as.host.target),
+			 ARDOP_STATIONID_OK);
+	(void)ardop_link_step(&l, &in, 2 * second, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_ISS_CON_REQ);
+	assert_int_equal(l.final_id_deadline, 0);
+}
+
+/* A long session is identified every 9 minutes, only in our own turn, and what we
+ * were about to send follows. While receiving we ask for the link to do it. */
+static void test_id_in_long_session(void **state)
+{
+	(void)state;
+
+	const uint64_t due = 541 * 12000;
+	ardop_action acts[8];
+	for (int queued = 0; queued < 2; queued++) {
+		ardop_link l;
+		if (queued)
+			iss_sending(&l, 500);
+		else
+			iss_idle(&l);
+		l.rs = &g_rs;
+		ardop_link_input ack = dataack(90);
+		size_t n = ardop_link_step(&l, &ack, due - 24000, acts, 8);
+		const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_true(s == NULL || s->frame_type != ARDOP_FT_ID);
+
+		n = ardop_link_step(&l, &ack, due, acts, 8);
+		s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		assert_int_equal(s->frame_type, ARDOP_FT_ID);
+
+		const ardop_link_input done = {.kind = ARDOP_IN_TX_DONE};
+		n = ardop_link_step(&l, &done, due + 20000, acts, 8);
+		s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		if (queued)
+			assert_true(ardop_frame_is_data(s->frame_type));
+		else
+			assert_int_equal(s->frame_type, ARDOP_FT_IDLE);
+
+		/* Once is enough. */
+		n = ardop_link_step(&l, &ack, due + 60000, acts, 8);
+		s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_true(s == NULL || s->frame_type != ARDOP_FT_ID);
+	}
+
+	ardop_link l;
+	connected_as_irs(&l);
+	l.rs = &g_rs;
+	ardop_link_input in = rx_frame(ARDOP_FT_IDLE);
+	size_t n = ardop_link_step(&l, &in, due, acts, 8);
+	assert_int_equal(find_action(acts, n, ARDOP_ACT_SEND_FRAME)->frame_type,
+			 ARDOP_FT_BREAK);
+	in = dataack(90);
+	n = ardop_link_step(&l, &in, due + 12000, acts, 8);
+	assert_int_equal(find_action(acts, n, ARDOP_ACT_SEND_FRAME)->frame_type,
+			 ARDOP_FT_ID);
 }
 
 /* While receiving from a sender that has vanished, DISC goes after 10 s. */
@@ -1734,6 +1832,8 @@ int main(void)
 		cmocka_unit_test(test_fast_start),
 		cmocka_unit_test(test_host_disconnect),
 		cmocka_unit_test(test_host_disconnect_as_irs),
+		cmocka_unit_test(test_closing_id_waits_for_channel),
+		cmocka_unit_test(test_id_in_long_session),
 		cmocka_unit_test(test_host_disconnect_quiet_peer),
 		cmocka_unit_test(test_host_disconnect_ignored),
 		cmocka_unit_test(test_host_disconnect_gives_up),

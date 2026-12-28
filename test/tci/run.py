@@ -141,9 +141,17 @@ async def session():
               f"({r.cut_queue} queued, {r.cut_dsp} in filters)")
         check(r.gaps == 0, f"radio {r.name}: no gaps in transmit audio ({r.gaps})")
 
+    # Hosts tune back as soon as a session ends. The closing ID comes first.
+    a.cmd("DISCONNECT")
+    check(await until(lambda: not a.connected, 30), "disconnected")
+    check(await until(lambda: ra.mox, 5), "the closing ID follows")
+    got = await rig(BASE + 19, "\\set_freq 14105000")
+    check(got == ["RPRT 0"] and ra.mox and ra.freq == 7103500, "tuning waits for the ID")
+    check(await until(lambda: ra.freq == 14105000, 10) and not ra.mox,
+          "the radio is unkeyed and tuned after the ID")
+
     # Leaving in the middle of a transmission must not leave the radio keyed.
     a.cmd("SENDID")
-    a.send(random.Random(3).randbytes(n))
     if await until(lambda: ra.mox, 20):
         check(await a.stop() == 0 and not ra.mox, "stopping unkeys the radio")
     else:

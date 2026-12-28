@@ -2261,11 +2261,14 @@ void MainWindow::openWithOutbox(QMessageBox *b, const QString &reason)
 	m_pat->list("out", [box = QPointer<QMessageBox>(b), reason](bool ok, const QList<MailMessage> &l) {
 		if (!box)
 			return;
-		const QString mail = !ok ? tr("Any messages Post73 didn't finish sending are still in the outbox.")
-			: l.isEmpty() ? tr("Your outbox is empty, so you don't have any mail waiting to go out.")
-			: l.size() == 1 ? tr("1 message is still in the outbox. Post73 will send it the next time you connect.")
-					: tr("%1 messages are still in the outbox. Post73 will send them the next time you connect.")
-						  .arg(l.size());
+		QString mail = tr("%1 messages are still in the outbox. Post73 will send them the next time you connect.")
+				       .arg(l.size());
+		if (!ok)
+			mail = tr("Any messages Post73 didn't finish sending are still in the outbox.");
+		else if (l.isEmpty())
+			mail = tr("Your outbox is empty, so you don't have any mail waiting to go out.");
+		else if (l.size() == 1)
+			mail = tr("1 message is still in the outbox. Post73 will send it the next time you connect.");
 		box->setInformativeText(reason + "\n\n" + mail);
 		box->open();
 	});
