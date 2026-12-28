@@ -36,10 +36,13 @@ private:
 	enum Step { Everything, You, Radio, Check };
 	void next();
 	void showStep(Step s);
-	void fit();                          /**< As tall as what is on show. */
+	void showRows(Step s);
+	void fit();                          /**< As tall as what is on show. The guided setup keeps one height. */
+	int tallestRadio();
 	bool check();                        /**< Says what is wrong with what is on show. */
 	void showModemChoice();              /**< Only the rows this modem uses. */
-	void showRadio();                    /**< Only the rows this radio uses. */
+	void showRadio();                    /**< Only the rows this radio uses, and looks for its devices. */
+	void showRadioRows();
 	void findDevices();
 	QWidget *callingPage();
 	void fillPorts();
@@ -63,6 +66,7 @@ private:
 	QList<int> m_youRows, m_radioRows, m_otherRows;
 	Step m_step = Everything;
 	bool m_up = false;
+	int m_guidedHeight = 0;
 	QProcess m_list;
 	QCheckBox *m_record, *m_tryNext;
 };

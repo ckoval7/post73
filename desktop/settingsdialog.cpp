@@ -268,6 +268,8 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	connect(m_ok, &QPushButton::clicked, this, &SettingsDialog::next);
 	connect(m_back, &QPushButton::clicked, this, [this] { showStep(Step(m_step - 1)); });
 	connect(m_cancel, &QPushButton::clicked, this, &QDialog::reject);
+	if (guided)
+		m_guidedHeight = tallestRadio();
 	showStep(guided ? You : Everything);
 }
 
@@ -342,7 +344,7 @@ QWidget *SettingsDialog::callingPage()
 	return page;
 }
 
-void SettingsDialog::showStep(Step step)
+void SettingsDialog::showRows(Step step)
 {
 	m_step = step;
 	for (int i : m_youRows)
@@ -354,6 +356,11 @@ void SettingsDialog::showStep(Step step)
 	m_tabs->tabBar()->setVisible(step == Everything);
 	m_tabs->setVisible(step != Check);
 	m_checkPage->setVisible(step == Check);
+}
+
+void SettingsDialog::showStep(Step step)
+{
+	showRows(step);
 	m_back->setVisible(step == Radio || step == Check);
 	m_cancel->setVisible(step != Check);
 	m_ok->setText(step == Everything ? tr("Save") : step == Check ? tr("Finish") : tr("Next"));
@@ -385,7 +392,31 @@ void SettingsDialog::fit()
 		w->updateGeometry();
 	}
 	layout()->invalidate();
-	adjustSize();
+	if (m_step == Everything) {
+		adjustSize();
+		return;
+	}
+	/* The guided setup keeps one height, so that its buttons stay put. */
+	setMinimumHeight(qMax(m_guidedHeight, layout()->totalMinimumSize().height()));
+	if (!isVisible())
+		resize(minimumSize());
+}
+
+/* The radio step is the tallest of the guided setup, and how tall depends on the radio. */
+int SettingsDialog::tallestRadio()
+{
+	const QSignalBlocker quiet(m_radio);
+	const int chosen = m_radio->currentIndex();
+	int tallest = 0;
+	showRows(Radio);
+	for (int i = 0; i < m_radio->count(); i++) {
+		m_radio->setCurrentIndex(i);
+		showRadioRows();
+		fit();
+		tallest = qMax(tallest, minimumHeight());
+	}
+	m_radio->setCurrentIndex(chosen);
+	return tallest;
 }
 
 void SettingsDialog::next()
@@ -447,6 +478,14 @@ void SettingsDialog::showModemChoice()
 
 void SettingsDialog::showRadio()
 {
+	showRadioRows();
+	if (m_form->isRowVisible(m_in))
+		findDevices();
+	fit();
+}
+
+void SettingsDialog::showRadioRows()
+{
 	showModemChoice();
 	const bool sound = modem() == Settings::Modem::Ardop ? radio() != Settings::Radio::Thetis : runsMercury();
 	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
@@ -474,9 +513,6 @@ void SettingsDialog::showRadio()
 		m_hint->setText(tr("Match CAT speed to the radio's menu setting. Use data mode. The "
 				   "radio's sound devices usually appear as USB Audio CODEC."));
 	}
-	if (sound)
-		findDevices();
-	fit();
 }
 
 void SettingsDialog::findDevices()
