@@ -37,7 +37,7 @@
  * ::ardop_net_listen and ::ardop_net_connect. It is deliberately *not* a
  * `main()` responsibility: an init that must happen before first use, on one
  * platform only, is a latent ordering bug, and it would otherwise have to be
- * repeated in three `apps/` mains plus every future front end.
+ * repeated in every program that uses sockets.
  */
 
 #ifdef _WIN32

@@ -33,30 +33,6 @@ uint64_t ardop_mono_ms(void);
 uint64_t ardop_wall_ms(void);
 
 /**
- * @brief Put stdin and stdout into binary mode.
- *
- * A no-op on POSIX and **mandatory** on Windows for anything that pipes data.
- * In the default text mode the C runtime turns every 0x0A written into 0x0D
- * 0x0A, and treats 0x1A on input as end-of-file. `ardop-cat` reads payload from
- * stdin and writes payload to stdout, so without this a file moved
- * over the radio is silently corrupted at both ends -- and the corruption
- * depends on the file's contents, so small tests pass.
- */
-void ardop_stdio_binary(void);
-
-/**
- * @brief True if stdin has input ready within @p timeout_ms.
- *
- * Exists because Winsock's `select()` accepts sockets only -- a console handle,
- * a pipe and a file are all invalid there -- while `apps/ardop_chat.c` must
- * watch the keyboard and two sockets at once. Callers poll this next to
- * ::ardop_net_wait rather than selecting over a mixed set.
- *
- * @param timeout_ms 0 to poll without blocking.
- */
-bool ardop_stdin_ready(int timeout_ms);
-
-/**
  * @brief Install handlers so an interrupt sets ::ardop_stop_requested.
  *
  * Matters more than usual here: PTT keyed over a CAT link (rigctld) does *not*

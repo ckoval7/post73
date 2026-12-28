@@ -15,15 +15,12 @@ it speaks the same TCP host protocol, so host programs (Pat, WoAD, …) work
 unchanged.
 
 ```
-make                 # builds ardopb + the host-client apps
+make                 # builds ardopb
 ./ardopb N0CALL --audio --host 8515
 ```
 
-**Looking for the application rather than the modem?** `ardop-station` is one
-window with the modem inside it — it finds your radio, sets the station up, and
-does chat and file transfer over the link. See
-**[`app/ui/README.md`](app/ui/README.md)** for screenshots, and for the checklist
-we would like testers to work through.
+This page is about the modem. For the app you open to read and send mail, see the
+[README](README.md).
 
 ## Why this fork exists
 
@@ -55,10 +52,10 @@ device, reads no clock of its own, binds no socket, and never blocks. All state
 lives in caller-owned structs. Dependencies point one way.
 
 ```
-  apps/     ardop-cat  ardop-chat                 TCP host-protocol clients
-    |  (host protocol over TCP)                   app/   the station app's spine
-  shell/    runtime . driver loop . host iface      |    -- embeds the modem
-    |        . miniaudio / null backends           /        instead of dialling it
+  Post73, or any host program                       TCP host-protocol clients
+    |  (host protocol over TCP)
+  shell/    runtime . driver loop . host iface
+    |        . miniaudio / TCI / null backends
   core/     codec -> modem -> link                  pure: no I/O, no clock,
              (frames/RS/CRC) (mod/demod) (ARQ/FEC)   no allocation, no globals
 ```
@@ -84,11 +81,10 @@ core is held to.
 |---|---|
 | [`core/`](core/) | The pure modem + protocol library: `codec` (frame table, Reed–Solomon, CRC, callsign/grid coding), `modem` (modulator, demodulator, sync, busy detector, FFT), `link` (the ARQ/FEC state machine). No I/O, no globals. |
 | [`shell/`](shell/) | The impure program around the core: the sans-I/O `runtime`, the single-clocked driver `loop`, the TCP host interface, the portable socket/system layer (`net`, `sys`), settings, and the platform layer — miniaudio, keying, device enumeration. See [`shell/README.md`](shell/README.md). |
-| [`apps/`](apps/) | Host-client CLI tools — see [`apps/README.md`](apps/README.md). |
-| [`app/`](app/) | The station application's embedding spine: the modem embedded rather than talked to, with backpressure and a TNC-ownership rule. [`analysis/14`](analysis/14-station-application.md); see [`app/README.md`](app/README.md). |
-| [`app/ui/`](app/ui/) | **`ardop-station` — the windowed application**: devices, station setup, chat, file transfer, session history, guests and a TNC console, with the modem compiled in. Screenshots and a tester's checklist in [`app/ui/README.md`](app/ui/README.md). |
+| [`desktop/`](desktop/) | Post73 itself, which runs the modem and Pat. See [`desktop/README.md`](desktop/README.md). |
+| [`gui/`](gui/) | The part of ardopb's own window that Post73 uses: the reader for the modem's telemetry. |
 | [`test/`](test/) | In-process tests (`test/core`) and the frozen golden-vector corpus (`test/golden`). |
-| [`tools/`](tools/) | `loopback.sh` — a virtual-audio-cable harness for running two stations against each other with no radio; `package-windows.sh` and `package-linux.sh` — assemble the release downloads. |
+| [`tools/`](tools/) | `loopback.sh` — a virtual-audio-cable harness for running two stations against each other with no radio, `ardop_pcap_dump.c` — prints a session saved with `--capture` (`make pcap-dump`), and the scripts that build Post73's downloads. |
 | [`third_party/`](third_party/) | Vendored dependencies, pinned by version and checksum. Currently miniaudio. |
 | [`analysis/`](analysis/) | The written architecture review and rebuild design — *how we got here*. |
 | [`docs/refs/`](docs/refs/) | The ARDOP specification and host-interface reference PDFs. |
@@ -98,11 +94,11 @@ core is held to.
 Requirements (Debian/Ubuntu):
 
 ```
-sudo apt install build-essential                     # ardopb + apps
+sudo apt install build-essential                     # ardopb
 sudo apt install libcmocka-dev                        # to run the tests
 ```
 
-`make` builds `ardopb` and the apps. The modem is a long-running process that
+`make` builds `ardopb`. The modem is a long-running process that
 owns the sound card and exposes the TCP host interface:
 
 ```
@@ -113,16 +109,12 @@ ardopb MYCALL [--listen] [--host PORT] [--telemetry [PORT]]
 
 ### Which build am I running?
 
-Every program prints its build identifier and exits:
+`ardopb` prints its build identifier and exits:
 
 ```
 $ ardopb --version
 ardopb 56a7de4-dirty (2026-08-04)
 ```
-
-`ardop-cat --version` and `ardop-chat --version` do the same. The station
-application shows it under **Help > About**, and writes it as the first line of
-the panel log, so a log attached to a fault report carries it.
 
 **The build.** `git describe --tags --always --dirty --match 'v*'` at build
 time. Without a release tag the value is the
@@ -132,9 +124,8 @@ changes, so the build cannot be reproduced from any commit. A build with no git
 repository, such as one from a release tarball, reports `unknown` and relies on
 the date.
 
-`--match 'v*'` is deliberate. The `continuous` tag moves on every push to main,
-and the tags `1.0.4.1.3` and `2.0.3.2.1` are inherited `ardopcf` releases;
-neither describes a build of this software.
+`--match 'v*'` is deliberate. The tags `1.0.4.1.3` and `2.0.3.2.1` are inherited
+`ardopcf` releases, so they don't describe a build of this software.
 
 The host command `VERSION` reports the same value, as
 `VERSION ardopb_56a7de4-dirty`. There is one identity, not two: the string a
@@ -164,23 +155,13 @@ silently: a Xiegu or an Icom keys by CAT command and ignores RTS entirely, while
 a DigiRig Mobile keys by RTS and a DigiRig Lite by CM108 GPIO. All three look
 identically connected and only one of them transmits.
 
-`app/ardop-spine --detect` works it out for you where it can, by pairing a sound
-card with the keying interface on the same USB hardware. It prints what it found
-and applies nothing — confirm it keys before trusting it.
-
 **Only some of the keying methods have met real hardware.**
-[`analysis/20`](analysis/20-field-results.md) has the results so far. If you own a
-radio and can help, [`analysis/19`](analysis/19-field-testing.md) says exactly
-what to try and what to send back.
+[`analysis/20`](analysis/20-field-results.md) has the results so far.
 
 CM108 on Linux needs a udev rule; the diagnostic prints it, and it is also in
 [`shell/README.md`](shell/README.md).
 
-### Settings
-
-`$XDG_CONFIG_HOME/ardop/station.conf` (or `$HOME/.config/ardop/...`), and
-`%APPDATA%\ardop\station.conf` on Windows. Plain `key=value`, safe to edit by
-hand, and unknown keys are preserved.
+### Sound cards
 
 `--audio` is the sound card, on every platform: one backend (miniaudio) over
 WASAPI, CoreAudio, AAudio, ALSA, PulseAudio and JACK. `--list-devices` prints
@@ -210,27 +191,22 @@ server and need no extra configuration — `--audio` finds them, and
 
 ### Prebuilt binaries
 
-Post73's installers include the modem. For the modem or `ardop-station` on their own,
-see [ardopb's releases](https://github.com/rfb/ardopb/releases). Those do not have the
+Post73's installers include the modem. For the modem on its own, build it yourself or
+see [ardopb's releases](https://github.com/rfb/ardopb/releases). Those don't have the
 changes made here: the Thetis connection, tuning over CAT and flrig, and the fixes to
 sessions.
 
+We removed ardopb's own programs from this repository, because Post73 doesn't use them.
+That's `ardop-station`, `ardop-spine`, `ardop-cat` and `ardop-chat`. You can still get
+them from [ardopb](https://github.com/rfb/ardopb).
+
 ### Windows
 
-`ardopb.exe` is a statically linked single file; `ardop-station.exe` ships with
-its Qt DLLs beside it. Start with `ardopb.exe --list-devices`, then
+`ardopb.exe` is a statically linked single file. Start with `ardopb.exe --list-devices`, then
 
 ```
 ardopb.exe MYCALL --audio --ptt rts:COM3 --host 8515 --telemetry
-ardop-station.exe --remote 127.0.0.1:8515
 ```
-
-`ardop-station.exe` on its own runs the modem itself, with screens for the
-devices, the station, chat, files, guests and a TNC console — see
-**[`app/ui/README.md`](app/ui/README.md)**, which has screenshots and a
-validation checklist for testers. With `--remote` it runs no modem and only
-watches one: read-only, because a telemetry stream is one-way and a display
-cannot key a transmitter.
 
 COM ports above COM9 work as written — the `\\.\` prefix is applied for you.
 
@@ -241,30 +217,6 @@ and run `make`. Binaries get a `.exe` suffix. `check-pure`, `check-headers` and
 refuse to run there rather than passing vacuously, because they prove properties
 of source both platforms share and are run once on the Linux CI job.
 
-The **apps** are thin clients that connect to a running modem's host port:
-
-```
-ardop-cat --host 127.0.0.1:8515 N0DEST < file        # a raw pipe over ARQ
-ardop-cat --host 127.0.0.1:8515 --listen > file      # the receiving end
-ardop-chat --host 127.0.0.1:8515 --call N0DEST       # basic two-way chat
-```
-
-`ardop-cat` is a pipe and nothing more — no filename, no length, no checksum,
-netcat's guarantee. For a transfer with a name and a checksum on it, both ends
-run `ardop-station`, which speaks a real protocol
-([ASP](analysis/17-application-protocol.md)). The two do not mix, and `ardop-cat`
-says so rather than writing framing into your file:
-
-| the other end is | `ardop-cat` | `ardop-chat` | `ardop-station` |
-|---|---|---|---|
-| **`ardop-cat`** | a pipe | — | refuses: it is not chat |
-| **`ardop-chat`** | — | chat | chat, in both directions |
-| **`ardop-station`** | refuses, and says which to use | chat | files, chat, resume, checksums |
-
-Chat works across all of it because ASP degrades to plain UTF-8 with a station
-that does not answer its greeting, which is deliberate — most stations on the air
-are not running this program.
-
 ## Testing without a radio
 
 `tools/loopback.sh` creates a pair of virtual audio cables (PulseAudio/PipeWire
@@ -273,7 +225,6 @@ null sinks) so two `ardopb` instances can talk over real audio on one machine:
 ```
 tools/loopback.sh check     # confirm the virtual cable carries audio
 tools/loopback.sh demo      # run a full ARQ connect + data exchange
-tools/loopback.sh pipe      # transfer a file with ardop-cat, verify it
 ```
 
 ## Verification and guarantees

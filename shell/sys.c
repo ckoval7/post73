@@ -15,10 +15,7 @@
 #    define WIN32_LEAN_AND_MEAN
 #  endif
 #  include <windows.h>
-#  include <fcntl.h>
-#  include <io.h>
 #else
-#  include <sys/select.h>
 #  include <sys/stat.h>
 #  include <sys/time.h>
 #  include <pthread.h>
@@ -163,80 +160,6 @@ uint64_t ardop_wall_ms(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_REALTIME, &ts);
 	return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
-#endif
-}
-
-/* --- stdio ----------------------------------------------------------------- */
-
-void ardop_stdio_binary(void)
-{
-#ifdef _WIN32
-	(void)_setmode(_fileno(stdin), _O_BINARY);
-	(void)_setmode(_fileno(stdout), _O_BINARY);
-#endif
-}
-
-bool ardop_stdin_ready(int timeout_ms)
-{
-#ifdef _WIN32
-	HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
-	if (h == INVALID_HANDLE_VALUE || h == NULL)
-		return false;
-
-	DWORD type = GetFileType(h);
-	if (type == FILE_TYPE_DISK)
-		return true;   /* a redirected file is always readable. */
-
-	if (type == FILE_TYPE_PIPE) {
-		/* PeekNamedPipe does not block and does not consume. Poll it,
-		 * because a pipe handle is not waitable for "has data". */
-		DWORD waited = 0;
-		for (;;) {
-			DWORD avail = 0;
-			if (!PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL))
-				return true;   /* broken: let the read report it. */
-			if (avail > 0)
-				return true;
-			if (timeout_ms >= 0 && waited >= (DWORD)timeout_ms)
-				return false;
-			Sleep(5);
-			waited += 5;
-		}
-	}
-
-	/* A console. Waiting on the handle wakes for key-up, focus and mouse
-	 * events too, so filter to actual key presses or the caller spins. */
-	DWORD ms = (timeout_ms < 0) ? INFINITE : (DWORD)timeout_ms;
-	for (;;) {
-		if (WaitForSingleObject(h, ms) != WAIT_OBJECT_0)
-			return false;
-
-		INPUT_RECORD rec[16];
-		DWORD got = 0;
-		if (!PeekConsoleInput(h, rec, 16, &got) || got == 0)
-			return false;
-		for (DWORD i = 0; i < got; i++)
-			if (rec[i].EventType == KEY_EVENT
-			    && rec[i].Event.KeyEvent.bKeyDown)
-				return true;
-		/* Only noise was pending: drain it and go round again. */
-		ReadConsoleInput(h, rec, got, &got);
-		if (ms == 0)
-			return false;
-	}
-#else
-	fd_set r;
-	FD_ZERO(&r);
-	FD_SET(0, &r);
-	struct timeval tv;
-	struct timeval *tvp = NULL;
-	if (timeout_ms >= 0) {
-		tv.tv_sec = timeout_ms / 1000;
-		tv.tv_usec = (timeout_ms % 1000) * 1000;
-		tvp = &tv;
-	}
-	int s = select(1, &r, NULL, NULL, tvp);
-	return s > 0 && FD_ISSET(0, &r);
 #endif
 }
 

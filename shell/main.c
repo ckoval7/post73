@@ -135,8 +135,7 @@ static void app_observe(void *ctx, const ardop_obs *o)
 /* Surfaces the host command channel's own traffic -- what a client sent and
  * what it got back -- which app_observe() above never sees: ardop_obs only
  * carries the link's own unsolicited notifications, not the raw command/reply
- * exchange. Text mirrors app/tnc_host_tcp.c's watch_observer() so a captured
- * ardopb log reads the same as ardop-station's guest log. Always on when
+ * exchange. Always on when
  * --host is given (not gated on --trace): this is the session narrative a
  * client's own log would otherwise be the only record of. */
 static void app_host_watch(void *ctx, ardop_host_ev_kind kind,
@@ -209,7 +208,7 @@ static void usage(const char *me)
 		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
 		"                   narrative around them, to a .pcap file for\n"
-		"                   offline review (apps/ardop-pcap-dump).\n"
+		"                   offline review (make pcap-dump).\n"
 		"  --record FILE    write raw RX audio (12 kHz mono WAV, the\n"
 		"                   modem's own rate) for replay through\n"
 		"                   --decodewav-style tools while trying a\n"
@@ -697,14 +696,12 @@ int main(int argc, char **argv)
 
 			/*
 			 * Pat has no host command that cancels a call in
-			 * progress (confirmed live; app/spine.c's
-			 * cmd_is_session doc comment has the full reasoning) --
+			 * progress (confirmed live) --
 			 * dropping the TNC connection is the only cancellation
 			 * signal it ever gives. A client that leaves mid-call,
 			 * before anyone has answered, is the one case this
 			 * loop can resolve on its own. Scoped to ISS_CON_REQ
-			 * for the same reason app/spine.c's app_step scopes
-			 * its own copy of this: any other state is a real
+			 * because any other state is a real
 			 * session an operator or a reconnecting guest may
 			 * still want.
 			 */

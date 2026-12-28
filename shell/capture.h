@@ -13,7 +13,7 @@
  * narrative around them -- leader acquisitions, link-state transitions, PTT
  * timing, negotiated bandwidth, busy-detector state and delivered application
  * data -- as one time-ordered stream, so a session can be examined afterward
- * instead of relayed live. `apps/ardop-pcap-dump` reads it back as text;
+ * instead of relayed live. `ardop-pcap-dump` (tools/) reads it back as text;
  * `wireshark -r FILE` also opens it, as raw `LINKTYPE_USER0` frames (147, one
  * of tcpdump/Wireshark's private-use range -- nothing here is a real protocol
  * a dissector already knows).
