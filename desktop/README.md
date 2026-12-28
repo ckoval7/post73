@@ -141,6 +141,12 @@ through Pat over telnet. You don't need a radio or modem. To use a different
 server, change `cms` in `settings.json`. As on the air, the connection isn't
 encrypted. Pat uses your account password only to answer a challenge.
 
+## Station ID
+
+Post73 sends your station ID when a session ends, and every 9 to 10 minutes
+during a long one. We've checked the ID at the end of a session on the air. The
+one during a long session has only been tested with simulated radios.
+
 ## Answering calls
 
 Choose Radio > Answer calls from other stations to listen for your callsign
@@ -173,8 +179,16 @@ reply form, you can choose that when you click Reply.
 
 Tools > Request weather and bulletins writes a message to Saildocs (GRIB files) or
 to Winlink's `INQUIRY` address (the catalog). Only a few catalog names are built in.
-Asking for `LIST` gets the rest, and any name can be added. Tools > Send position
-report writes to `QTH`. The answers come as mail.
+Asking for `LIST` gets the rest, and any name can be added. The answers come as mail.
+
+Tools > Send position report writes to `QTH`. You can give your grid square, or
+your latitude and longitude if you want to be more exact. Post73 shows you the
+position before you send it. Reports hold degrees and minutes, with four decimals.
+
+Tools > Delete a position report lists the reports in your mail. Winlink deletes a
+report when it gets the same one again, with the same date and time and the comment
+`DELETE`, so Post73 copies those from the message you sent. If you've emptied that
+message out of Deleted, Post73 can't delete the report for you.
 
 ## Folders
 
@@ -241,6 +255,7 @@ replace with their own build.
 | `formsdialog.*` | Winlink forms |
 | `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
 | `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
+| `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |

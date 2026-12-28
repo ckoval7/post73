@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrl>
 
 namespace {
@@ -165,6 +166,21 @@ void PatClient::finish(QNetworkReply *r, const Reply &done) const
 	});
 }
 
+void PatClient::followReason(const QString &line, QString *reason)
+{
+	/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
+	 * the first star, and then leaves the reason out of its own error. */
+	static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
+	/* Gateways report progress the same way: "*** N0CALL Connected to CMS". */
+	static const QRegularExpression progress("\\bconnect(ed|ing) to\\b", QRegularExpression::CaseInsensitiveOption);
+	/* Lines Pat wrote itself start with the time, and those it sent with ">". */
+	static const QRegularExpression ours("^(\\d{4}/\\d\\d/\\d\\d |>)");
+	if (const auto m = gaveUp.match(line); m.hasMatch() && !progress.match(line).hasMatch())
+		*reason = m.captured(1);
+	else if (!ours.match(line).hasMatch())
+		reason->clear();         /* It went on, so that was not the end. */
+}
+
 void PatClient::list(const QString &box, std::function<void(bool, QList<MailMessage>)> done)
 {
 	finish(m_net.get(request(inBox(box))), [done](bool ok, const QByteArray &b) {
@@ -288,12 +304,15 @@ QUrl PatClient::formViewUrl(const QString &box, const QString &mid, const QStrin
 
 void PatClient::check(const QUrl &url, Reply done) { finish(m_net.get(QNetworkRequest(url)), done); }
 
-void PatClient::sendPosition(double lat, double lon, const QString &comment, Reply done)
+void PatClient::sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, Reply done)
 {
+	/* Pat leaves out N, S, E or W at exactly 0. */
+	const auto placed = [](double v) { return v == 0 ? 1e-9 : v; };
 	QNetworkRequest q = request("posreport");
 	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-	finish(m_net.post(q, QJsonDocument(QJsonObject {{"lat", lat}, {"lon", lon}, {"comment", comment}})
-				     .toJson(QJsonDocument::Compact)), done);
+	finish(m_net.post(q, QJsonDocument(QJsonObject {
+		{"date", when.toUTC().toString(Qt::ISODate)}, {"lat", placed(lat)}, {"lon", placed(lon)},
+		{"comment", comment}}).toJson(QJsonDocument::Compact)), done);
 }
 
 void PatClient::connectTo(const QString &url, Reply done)

@@ -229,6 +229,9 @@ typedef struct {
 
 	/* --- timers, as absolute sample deadlines (0 = inactive) --- */
 	uint64_t final_id_deadline; /**< tmrFinalID: when the closing ID may go. */
+	uint64_t id_since;          /**< First transmission since our last ID (LastIDFrameTime). */
+	bool id_then_send;          /**< An ID is going out ahead of the next frame. */
+	bool channel_busy;          /**< The busy detector's word, kept by the shell. */
 	uint64_t pending_deadline;  /**< tmrIRSPendingTimeout: auto-abort a stuck pending. */
 	uint64_t stall_deadline;    /**< dttTimeoutTrip + ARQTimeout: give up on silence. */
 	uint64_t idle_deadline;     /**< IdleTimeout: give up on going nowhere. */

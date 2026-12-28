@@ -29,6 +29,16 @@
 /** The closing ID hold after sending END: 3000 ms (ARQ.c tmrFinalID). */
 #define FINAL_ID_HOLD_MS 3000
 
+/** Longest the closing ID waits for a busy channel. The other station's own ID
+ *  fits in this, with a CW one after it. */
+#define FINAL_ID_LATEST_MS 13000
+
+/** Identify this long after the first transmission since the last ID. The rule is
+ *  10 minutes, and our turn can take a while to come (ARQ.c, 540000 ms). */
+#ifndef ID_INTERVAL_MS
+#define ID_INTERVAL_MS 540000
+#endif
+
 /** Auto-abort a pending IRS connection after 10 s (ARQ.c tmrIRSPendingTimeout). */
 #define IRS_PENDING_TIMEOUT_MS 10000
 
@@ -151,7 +161,26 @@ static void reset_to_disc(ardop_link *l)
 	l->disc_pending = false;
 	l->disc_deadline = 0;
 	l->disc_repeat_count = 0;
+	l->id_then_send = false;
 	l->tx_len = 0;
+}
+
+/* Whether it is time for our callsign again. */
+static bool id_due(const ardop_link *l, uint64_t now)
+{
+	return l->id_since && now - l->id_since >= ARDOP_MS_TO_SAMPLES((uint64_t)ID_INTERVAL_MS);
+}
+
+/* Send our ID, under the call this session uses. False if it can't be built. */
+static bool send_id(ardop_link *l, ardop_action *actions, size_t *n, size_t max)
+{
+	const ardop_stationid *call = l->final_id_call.str[0]
+				      ? &l->final_id_call : &l->mycall;
+	size_t len = build_id_frame(l, call);
+	if (len == 0)
+		return false;
+	send_frame(l, actions, n, max, ARDOP_FT_ID, len);
+	return true;
 }
 
 /* (Re)arm the silence deadline: rule 1.7. Called once a connection completes
@@ -246,6 +275,7 @@ static void repeat_disconnect(ardop_link *l, uint64_t now,
 	if (++l->disc_repeat_count > 5) {
 		notify_host(l, actions, n, max, "DISCONNECTED");
 		reset_to_disc(l);
+		l->final_id_deadline = now;
 		return;
 	}
 	send_control(l, actions, n, max, ARDOP_FT_DISC);
@@ -255,8 +285,9 @@ static void repeat_disconnect(ardop_link *l, uint64_t now,
 /*
  * Teardown frames common to every connected state: a DISC from the peer is
  * answered with END and returns us to DISC; an END (the peer's answer to our own
- * DISC, or their disconnect) drops us straight to DISC. Returns true, with
- * actions filled, if @p ev was a teardown frame.
+ * DISC, or their disconnect) drops us straight to DISC. Our ID goes at once then:
+ * the peer has finished sending, and holds its own ID until ours is over.
+ * Returns true, with actions filled, if @p ev was a teardown frame.
  */
 static bool connected_teardown(ardop_link *l, const ardop_event *ev,
 			       uint64_t now, ardop_action *actions, size_t *n,
@@ -272,6 +303,7 @@ static bool connected_teardown(ardop_link *l, const ardop_event *ev,
 	if (ev->frame_type == ARDOP_FT_END) {
 		notify_host(l, actions, n, max, "DISCONNECTED");
 		reset_to_disc(l);
+		(void)send_id(l, actions, n, max);
 		return true;
 	}
 	return false;
@@ -615,6 +647,15 @@ static void apply_shift(ardop_link *l)
 static void iss_send_next(ardop_link *l, uint64_t now, ardop_action *actions,
 			  size_t *n, size_t max)
 {
+	/* Our turn, so nobody else is sending: identify first if it is time. What
+	 * was to be sent follows when the ID has gone out (ARDOP_IN_TX_DONE). */
+	if (id_due(l, now) && send_id(l, actions, n, max)) {
+		l->state = l->tx_len > 0 ? ARDOP_LINK_ISS : ARDOP_LINK_IDLE;
+		l->repeat_deadline = 0;
+		l->id_then_send = true;
+		return;
+	}
+
 	apply_shift(l);
 
 	if (l->tx_len == 0) {
@@ -684,6 +725,7 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 		l->stall_deadline = 0;
 		notify_host(l, actions, &n, max, "DISCONNECTED");
 		reset_to_disc(l);
+		l->final_id_deadline = now;
 		return n;
 	}
 
@@ -710,17 +752,14 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 		return n;
 	}
 
-	/* The closing ID after END: once the hold expires, send our ID frame.
-	 * The original also waits for the busy detector to clear; that gate lands
-	 * with the BUSY_CHANGED events. */
-	if (l->final_id_deadline && now >= l->final_id_deadline) {
+	/* The closing ID: once the hold expires and the channel is clear, as the
+	 * other station may be sending its own. */
+	if (l->final_id_deadline && now >= l->final_id_deadline
+	    && (!l->channel_busy
+		|| now - l->final_id_deadline
+			   >= ARDOP_MS_TO_SAMPLES(FINAL_ID_LATEST_MS - FINAL_ID_HOLD_MS))) {
 		l->final_id_deadline = 0;
-		/* Use the session's local call if we captured one, else ours. */
-		const ardop_stationid *call = l->final_id_call.str[0]
-					      ? &l->final_id_call : &l->mycall;
-		size_t len = build_id_frame(l, call);
-		if (len > 0)
-			send_frame(l, actions, &n, max, ARDOP_FT_ID, len);
+		(void)send_id(l, actions, &n, max);
 		return n;
 	}
 
@@ -798,35 +837,6 @@ static void iss_begin_sending(ardop_link *l)
 	memset(l->mode_naks, 0, sizeof(l->mode_naks));
 }
 
-static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
-				 uint64_t now, ardop_action *actions, size_t max)
-{
-	size_t n = 0;
-
-	if (ev->kind != ARDOP_EV_FRAME_DECODED)
-		return 0;
-
-	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
-		l->pending = false;
-		l->last_data_acked = 1;   /* odd -> first data frame is even. */
-		iss_begin_sending(l);
-		arm_stall(l, now);
-		arm_idle(l, now);
-
-		char msg[64];
-		snprintf(msg, sizeof(msg), "CONNECTED %s %d", l->remote.str,
-			 l->session_bw);
-		notify_host(l, actions, &n, max, msg);
-
-		iss_send_next(l, now, actions, &n, max);
-		return n;
-	}
-
-	return 0;
-}
-
-/* --- ISS: connected, sending data ---------------------------------------- */
-
 /*
  * The IRS sent BREAK: ACK it and yield the link, becoming IRS (settling out of
  * IRS_FROM_ISS on the first frame received). Applies whether we were actively
@@ -872,6 +882,41 @@ static void iss_yield_on_break(ardop_link *l, ardop_action *actions, size_t *n,
 	l->state = ARDOP_LINK_IRS_FROM_ISS;
 	send_control(l, actions, n, max, ardop_quality_to_ack_type(100));
 }
+
+static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
+				 uint64_t now, ardop_action *actions, size_t max)
+{
+	size_t n = 0;
+
+	if (ev->kind != ARDOP_EV_FRAME_DECODED)
+		return 0;
+
+	/* A BREAK here is an ACK too: the IRS had our ConAck, its ACK was lost,
+	 * and it already wants the link. */
+	const bool brk = ev->frame_type == ARDOP_FT_BREAK;
+	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN || brk) {
+		l->pending = false;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
+		iss_begin_sending(l);
+		arm_stall(l, now);
+		arm_idle(l, now);
+
+		char msg[64];
+		snprintf(msg, sizeof(msg), "CONNECTED %s %d", l->remote.str,
+			 l->session_bw);
+		notify_host(l, actions, &n, max, msg);
+
+		if (brk)
+			iss_yield_on_break(l, actions, &n, max);
+		else
+			iss_send_next(l, now, actions, &n, max);
+		return n;
+	}
+
+	return 0;
+}
+
+/* --- ISS: connected, sending data ---------------------------------------- */
 
 /*
  * Connected and sending. On a DataACK the outstanding frame's bytes are
@@ -962,7 +1007,7 @@ static size_t step_idle_rx(ardop_link *l, const ardop_event *ev, uint64_t now,
 	}
 
 	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
-		if (l->tx_len > 0)
+		if (l->tx_len > 0 || id_due(l, now))
 			iss_send_next(l, now, actions, &n, max);
 		return n;
 	}
@@ -1066,6 +1111,49 @@ static void send_break(ardop_link *l, uint64_t now, ardop_action *actions,
 }
 
 /*
+ * The control frames an ISS sends while we receive. Returns true, with actions
+ * filled, if @p ev was one.
+ */
+static bool irs_control_rx(ardop_link *l, const ardop_event *ev, uint64_t now,
+			   ardop_action *actions, size_t *n, size_t max)
+{
+	if (ev->kind != ARDOP_EV_FRAME_DECODED)
+		return false;
+
+	/* The ISS repeats its ConAck: it missed the ACK that completed the
+	 * handshake, and sends nothing else until it hears one. */
+	if (ev->frame_type >= ARDOP_FT_CON_ACK_MIN
+	    && ev->frame_type <= ARDOP_FT_CON_ACK_MAX) {
+		send_control(l, actions, n, max,
+			     ardop_quality_to_ack_type(ev->quality));
+		return true;
+	}
+
+	/* The new ISS repeats the BREAK it took the link with: it missed our ACK,
+	 * and sends nothing else until it hears one. Seen on the air: a gateway
+	 * repeated it for 90 seconds, then gave up on the session. */
+	if (ev->frame_type == ARDOP_FT_BREAK) {
+		send_control(l, actions, n, max, ardop_quality_to_ack_type(100));
+		return true;
+	}
+
+	/* The ISS is idle: if we have data queued and want the link, BREAK;
+	 * otherwise keep the link alive with an ACK. This holds before the first
+	 * data frame of its turn too. It may have taken the link only to send its
+	 * ID, and then no data frame ever comes. Our own ID needs the link too. */
+	if (ev->frame_type == ARDOP_FT_IDLE) {
+		if ((l->tx_len > 0 && (l->break_pending || l->auto_break))
+		    || id_due(l, now))
+			send_break(l, now, actions, n, max);
+		else
+			send_control(l, actions, n, max,
+				     ardop_quality_to_ack_type(ev->quality));
+		return true;
+	}
+	return false;
+}
+
+/*
  * Connected and receiving. A good data frame is delivered to the host unless it
  * repeats the last one delivered (already_delivered), and is always ACKed with the decode quality --
  * the ISS may have missed the previous ACK. A failed decode is re-ACKed if it
@@ -1074,8 +1162,8 @@ static void send_break(ardop_link *l, uint64_t now, ardop_action *actions,
  * If we hold data and a break was requested (host BREAK) or is automatic, we
  * BREAK to take the link -- on a new data frame (rule 3.4) or when the ISS goes
  * IDLE. This handler also serves the IRS_FROM_ISS settling state, which cannot
- * break until it has received a frame (rule 3.5). Ported from the IRS/IRSData +
- * IRSfromISS arm of ProcessRcvdARQFrame.
+ * break on a data frame until it has received one (rule 3.5). Ported from the
+ * IRS/IRSData + IRSfromISS arm of ProcessRcvdARQFrame.
  */
 static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 			       uint64_t now, ardop_action *actions, size_t max)
@@ -1086,29 +1174,8 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 	if (connected_teardown(l, ev, now, actions, &n, max))
 		return n;
 
-	/* The ISS repeats its ConAck: it missed the ACK that completed the
-	 * handshake, and sends nothing else until it hears one. */
-	if (ev->kind == ARDOP_EV_FRAME_DECODED
-	    && ev->frame_type >= ARDOP_FT_CON_ACK_MIN
-	    && ev->frame_type <= ARDOP_FT_CON_ACK_MAX) {
-		send_control(l, actions, &n, max,
-			     ardop_quality_to_ack_type(ev->quality));
+	if (irs_control_rx(l, ev, now, actions, &n, max))
 		return n;
-	}
-
-	/* The ISS is idle: if we have data queued and want the link, BREAK;
-	 * otherwise keep the link alive with an ACK. */
-	if (ev->kind == ARDOP_EV_FRAME_DECODED
-	    && ev->frame_type == ARDOP_FT_IDLE) {
-		if (can_break && l->tx_len > 0
-		    && (l->break_pending || l->auto_break)) {
-			send_break(l, now, actions, &n, max);
-			return n;
-		}
-		send_control(l, actions, &n, max,
-			     ardop_quality_to_ack_type(ev->quality));
-		return n;
-	}
 
 	/* A good data frame. */
 	if (ev->kind == ARDOP_EV_FRAME_DECODED
@@ -1185,7 +1252,12 @@ static size_t step_irs_to_iss_rx(ardop_link *l, const ardop_event *ev,
 		return n;
 	}
 
-	return 0;
+	/* Still sending data, so it missed our BREAK. Answer with another while it
+	 * listens: the repeat timer alone can keep landing on its next frame. */
+	if (ardop_frame_is_data(ev->frame_type))
+		send_break(l, now, actions, &n, max);
+
+	return n;
 }
 
 /* --- host commands ------------------------------------------------------- */
@@ -1585,7 +1657,7 @@ static size_t step_rxo_rx(ardop_link *l, const ardop_event *ev,
 	return n;
 }
 
-size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
+static size_t step_input(ardop_link *l, const ardop_link_input *in,
 		       uint64_t now_samples, ardop_action *actions,
 		       size_t max_actions)
 {
@@ -1639,7 +1711,7 @@ size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
 						  actions, max_actions);
 		case ARDOP_LINK_IRS_FROM_ISS:
 			/* Behaves like IRS receiving; settles to IRS_DATA on the
-			 * first frame. It cannot break until then (rule 3.5). */
+			 * first data frame (rule 3.5). */
 			return step_irs_data_rx(l, &in->as.rx, now_samples,
 						actions, max_actions);
 		case ARDOP_LINK_FEC_SEND:
@@ -1659,6 +1731,12 @@ size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
 		/* Drives the back-to-back FEC broadcast. */
 		if (l->state == ARDOP_LINK_FEC_SEND)
 			return step_fec_tx_done(l, actions, max_actions);
+		if (l->id_then_send) {
+			size_t n = 0;
+			l->id_then_send = false;
+			iss_send_next(l, now_samples, actions, &n, max_actions);
+			return n;
+		}
 		/* ARQ: the reply/repeat window is time spent *waiting* for the
 		 * other station, so it starts when our transmission actually
 		 * finishes -- not when the frame was queued, which would count
@@ -1677,4 +1755,28 @@ size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
 		return 0;
 	}
 	return 0;
+}
+
+size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
+		       uint64_t now_samples, ardop_action *actions,
+		       size_t max_actions)
+{
+	const bool was_disc = l->state == ARDOP_LINK_DISC;
+	const size_t n = step_input(l, in, now_samples, actions, max_actions);
+
+	/* A new session starts its own ID clock, and an ID still owed for the last
+	 * one must not go out in the middle of it. */
+	if (was_disc && l->state != ARDOP_LINK_DISC) {
+		l->id_since = 0;
+		l->final_id_deadline = 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (actions[i].kind != ARDOP_ACT_SEND_FRAME)
+			continue;
+		if (actions[i].frame_type == ARDOP_FT_ID)
+			l->id_since = 0;
+		else if (l->id_since == 0)
+			l->id_since = now_samples ? now_samples : 1;
+	}
+	return n;
 }

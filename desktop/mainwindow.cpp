@@ -244,6 +244,7 @@ void MainWindow::buildMenus()
 	tools->addSeparator();
 	add(tools, tr("&Request weather and bulletins\u2026"), [this] { request(); });
 	add(tools, tr("Send &position report\u2026"), [this] { sendPosition(); });
+	add(tools, tr("&Delete a position report\u2026"), [this] { deletePosition(); });
 	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { messageLog(); });
 	tools->addSeparator();
 	add(tools, tr("&Live log"), [this] { showLog(); }, QKeySequence("Ctrl+L"));
@@ -662,11 +663,7 @@ void MainWindow::onPatLog(const QString &l)
 	static const QRegularExpression title("(Transmitting|Receiving) \\[(.*)\\] \\[offset \\d+\\]$");
 	if (const auto m = title.match(l); m.hasMatch())
 		(m.captured(1) == QLatin1String("Receiving") ? m_receivedTitle : m_sentTitle) = m.captured(2);
-	/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
-	 * the first star, and then leaves the reason out of its own error. */
-	static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
-	if (const auto m = gaveUp.match(l); m.hasMatch())
-		m_farEnd = m.captured(1);
+	PatClient::followReason(l, &m_farEnd);
 }
 
 /* --- starting up and settings ---------------------------------------------- */
@@ -1433,11 +1430,42 @@ void MainWindow::sendPosition()
 	PositionDialog d(m_settings, this);
 	if (d.exec() != QDialog::Accepted)
 		return;
-	m_pat->sendPosition(d.lat(), d.lon(), d.comment(), [this](bool ok, const QByteArray &why) {
+	m_pat->sendPosition(QDateTime::currentDateTimeUtc(), d.lat(), d.lon(), d.comment(), [this](bool ok, const QByteArray &why) {
 		if (ok)
 			queued();
 		else
 			failed(tr("Couldn't add the position report to the outbox."), why);
+	});
+}
+
+void MainWindow::deletePosition()
+{
+	if (!m_pat->ready())
+		return;
+	QStringList sent;
+	for (const QString &b : QStringList {"sent", "archive", "deleted"} + MailFolders::own(boxDir({})))
+		sent << boxDir(b);
+	DeletePositionDialog d(PositionReport::find(boxDir("out"), sent), this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	const PositionReport p = d.chosen();
+	if (p.state == PositionReport::Waiting) {
+		m_pat->remove("out", p.mid, [this](bool ok, const QByteArray &why) {
+			refresh();
+			if (ok)
+				statusBar()->showMessage(tr("Took the position report out of the outbox."), 6000);
+			else
+				failed(tr("Couldn't take the position report out of the outbox. "
+					  "Post73 may have just sent it."), why);
+		});
+		return;
+	}
+	/* Winlink deletes the report that has this time. */
+	m_pat->sendPosition(p.when, p.lat, p.lon, "DELETE", [this](bool ok, const QByteArray &why) {
+		if (ok)
+			queued();
+		else
+			failed(tr("Couldn't add the request to the outbox."), why);
 	});
 }
 
@@ -2223,6 +2251,11 @@ void MainWindow::explainFailure(bool answered, bool noAnswer, bool triedAll, con
 		reason = QString::fromUtf8(why);
 	if (answered && !m_farEnd.isEmpty())
 		reason = tr("The other end said: %1").arg(m_farEnd);
+	else if (answered && reason.contains("connection lost"))
+		reason = m_internet
+			? tr("The connection was lost before the session finished. Check your internet connection and try again.")
+			: tr("The radio link was lost before the session finished. This can happen when signals are weak "
+			     "or fading. You can call again or try another gateway.");
 	auto *b = new QMessageBox(QMessageBox::Information, windowTitle(), QString(), QMessageBox::Ok, this);
 	b->setAttribute(Qt::WA_DeleteOnClose);
 	if (triedAll) {
@@ -2243,13 +2276,34 @@ void MainWindow::explainFailure(bool answered, bool noAnswer, bool triedAll, con
 		b->setInformativeText(tr("It may be off the air, busy, or out of range on this band."));
 	} else if (answered) {
 		b->setText(tr("The session with %1 ended early.").arg(m_gateway.call));
-		b->setInformativeText(tr("Any messages Post73 didn't finish sending are still in the outbox.\n\n%1").arg(reason));
+		m_station->note(b->text() + ' ' + reason);
+		openWithOutbox(b, reason);
+		return;
 	} else {
 		b->setText(tr("Couldn't start the call to %1.").arg(m_gateway.call));
 		b->setInformativeText(reason);
 	}
 	m_station->note(b->text() + ' ' + reason);
 	b->open();
+}
+
+/* Says what is still waiting to be sent, once Pat has counted it. */
+void MainWindow::openWithOutbox(QMessageBox *b, const QString &reason)
+{
+	m_pat->list("out", [box = QPointer<QMessageBox>(b), reason](bool ok, const QList<MailMessage> &l) {
+		if (!box)
+			return;
+		QString mail = tr("%1 messages are still in the outbox. Post73 will send them the next time you connect.")
+				       .arg(l.size());
+		if (!ok)
+			mail = tr("Any messages Post73 didn't finish sending are still in the outbox.");
+		else if (l.isEmpty())
+			mail = tr("Your outbox is empty, so you don't have any mail waiting to go out.");
+		else if (l.size() == 1)
+			mail = tr("1 message is still in the outbox. Post73 will send it the next time you connect.");
+		box->setInformativeText(reason + "\n\n" + mail);
+		box->open();
+	});
 }
 
 /* A box to tick for each message. The answer is what tells Pat which ones were. */

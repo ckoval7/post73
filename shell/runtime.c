@@ -667,6 +667,7 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 void ardop_runtime_timer(ardop_runtime *rt, uint64_t now_samples)
 {
 	rt->now = now_samples;
+	rt->link.channel_busy = rt->busy_state;
 	ardop_link_input in = {0};
 	in.kind = ARDOP_IN_NONE;
 	step_and_perform(rt, &in, now_samples);
