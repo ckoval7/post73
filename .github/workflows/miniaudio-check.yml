@@ -1,0 +1,36 @@
+# Opens an issue when miniaudio, the sound card library copied into
+# third_party/, has a newer release than ours. Nothing else would tell us.
+#
+# It runs once a month for a few seconds, to go easy on runner minutes. Each
+# release gets one issue: close it to skip that release. GitHub runs schedules
+# from the default branch only, but the version compared is the one on dev,
+# because that's where updates land first.
+
+name: miniaudio check
+
+on:
+  schedule:
+    - cron: '23 4 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+          sparse-checkout: |
+            third_party/README.md
+            tools/check-miniaudio.sh
+          sparse-checkout-cone-mode: false
+
+      - run: bash tools/check-miniaudio.sh --open-issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
