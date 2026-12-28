@@ -244,6 +244,7 @@ void MainWindow::buildMenus()
 	tools->addSeparator();
 	add(tools, tr("&Request weather and bulletins\u2026"), [this] { request(); });
 	add(tools, tr("Send &position report\u2026"), [this] { sendPosition(); });
+	add(tools, tr("&Delete a position report\u2026"), [this] { deletePosition(); });
 	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { messageLog(); });
 	tools->addSeparator();
 	add(tools, tr("&Live log"), [this] { showLog(); }, QKeySequence("Ctrl+L"));
@@ -1433,11 +1434,42 @@ void MainWindow::sendPosition()
 	PositionDialog d(m_settings, this);
 	if (d.exec() != QDialog::Accepted)
 		return;
-	m_pat->sendPosition(d.lat(), d.lon(), d.comment(), [this](bool ok, const QByteArray &why) {
+	m_pat->sendPosition(QDateTime::currentDateTimeUtc(), d.lat(), d.lon(), d.comment(), [this](bool ok, const QByteArray &why) {
 		if (ok)
 			queued();
 		else
 			failed(tr("Couldn't add the position report to the outbox."), why);
+	});
+}
+
+void MainWindow::deletePosition()
+{
+	if (!m_pat->ready())
+		return;
+	QStringList sent;
+	for (const QString &b : QStringList {"sent", "archive", "deleted"} + MailFolders::own(boxDir({})))
+		sent << boxDir(b);
+	DeletePositionDialog d(PositionReport::find(boxDir("out"), sent), this);
+	if (d.exec() != QDialog::Accepted)
+		return;
+	const PositionReport p = d.chosen();
+	if (p.state == PositionReport::Waiting) {
+		m_pat->remove("out", p.mid, [this](bool ok, const QByteArray &why) {
+			refresh();
+			if (ok)
+				statusBar()->showMessage(tr("Took the position report out of the outbox."), 6000);
+			else
+				failed(tr("Couldn't take the position report out of the outbox. "
+					  "Post73 may have just sent it."), why);
+		});
+		return;
+	}
+	/* Winlink deletes the report that has this time. */
+	m_pat->sendPosition(p.when, p.lat, p.lon, "DELETE", [this](bool ok, const QByteArray &why) {
+		if (ok)
+			queued();
+		else
+			failed(tr("Couldn't add the request to the outbox."), why);
 	});
 }
 

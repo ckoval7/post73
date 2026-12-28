@@ -77,6 +77,51 @@ int main(int argc, char **argv)
 	CHECK(parsePlace("CN87uo", &lat, &lon) && qAbs(lat - 47.604) < 0.001 && qAbs(lon + 122.292) < 0.001);
 	CHECK(parsePlace("47.61, -122.33", &lat, &lon) && lat == 47.61 && lon == -122.33);
 	CHECK(!parsePlace("CN8", &lat, &lon) && !parsePlace("95, 10", &lat, &lon) && !parsePlace("", &lat, &lon));
+	CHECK(parsePlace("CN87uo12", &lat, &lon) && qAbs(lat - 47.59375) < 1e-6 && qAbs(lon + 122.320833) < 1e-6);
+	CHECK(parsePlace("47.61 -122.33", &lat, &lon) && lat == 47.61 && lon == -122.33);
+	CHECK(parsePlace("47 36.6 N, 122 19.8 W", &lat, &lon) && qAbs(lat - 47.61) < 1e-9 && qAbs(lon + 122.33) < 1e-9);
+	CHECK(!parsePlace("CN87uo1", &lat, &lon) && !parsePlace("1,2,3", &lat, &lon));
+
+	double v;
+	for (const char *same : {"47.61", "+47.61", "N47.61", "47-36.6N", "47 36.6", "47\u00b0 36' 36\" N", "47:36:36n"})
+		CHECK(parseCoordinate(QString::fromUtf8(same), true, &v) && qAbs(v - 47.61) < 1e-9);
+	CHECK(parseCoordinate("-122 19.8", false, &v) && qAbs(v + 122.33) < 1e-9);
+	CHECK(parseCoordinate("0-06.0S", true, &v) && qAbs(v + 0.1) < 1e-9);
+	for (const char *bad : {"", "N", "91", "47 60", "47.5 30", "-47 S", "47 E", "N 47 N", "47,6", "4a"})
+		CHECK(!parseCoordinate(bad, true, &v));
+	CHECK(!parseCoordinate("180.1", false, &v) && parseCoordinate("180", false, &v));
+	CHECK(coordinateText(-47.61, true) == QString::fromUtf8("47\u00b0 36.6000' S"));
+	CHECK(coordinateText(46.99999999, false) == QString::fromUtf8("47\u00b0 0.0000' E"));
+	CHECK(reportable(46.99999999) == 47);
+
+	/* Position reports, as Pat 1.1.0 stores them. */
+	{
+		auto report = [](const char *mid, const char *date, const char *comment) {
+			const QByteArray body = QByteArray("DATE: ") + date + "\r\nLATITUDE: 47-36.6000N\r\n"
+				"LONGITUDE: 122-19.8000W\r\n" + (*comment ? QByteArray("COMMENT: ") + comment + "\r\n" : QByteArray());
+			return QByteArray("Mid: ") + mid + "\r\nBody: " + QByteArray::number(body.size())
+				+ "\r\nDate: 2026/12/28 15:00\r\nFrom: N0CALL\r\nMbo: N0CALL\r\n"
+				  "Subject: POSITION REPORT\r\nTo: QTH\r\nType: Position Report\r\n\r\n" + body + "\r\n";
+		};
+		PositionReport p;
+		CHECK(PositionReport::parse(report("AAA", "2026/12/28 14:05", "At home: all well"), &p));
+		CHECK(p.when.toString(Qt::ISODate) == "2026-12-28T14:05:00Z" && p.comment == "At home: all well");
+		CHECK(qAbs(p.lat - 47.61) < 1e-9 && qAbs(p.lon + 122.33) < 1e-9 && !p.deletes());
+		CHECK(!PositionReport::parse(head + "hello\r\n", &p));
+		CHECK(!PositionReport::parse(report("AAA", "yesterday", ""), &p));
+
+		const QString d = tmp.path() + "/positions/";
+		write(d + "sent/AAA.b2f", report("AAA", "2026/12/28 14:05", "one"));
+		write(d + "sent/BBB.b2f", report("BBB", "2026/12/28 14:06", ""));
+		write(d + "deleted/CCC.b2f", report("CCC", "2026/12/27 10:00", ""));
+		write(d + "sent/CCD.b2f", report("CCD", "2026/12/27 10:00", "DELETE"));
+		write(d + "out/BBD.b2f", report("BBD", "2026/12/28 14:06", "DELETE"));
+		write(d + "out/EEE.b2f", report("EEE", "2026/12/28 15:00", "two"));
+		QStringList got;
+		for (const PositionReport &r : PositionReport::find(d + "out", {d + "sent", d + "deleted"}))
+			got << r.mid + QString::number(r.state);
+		CHECK(got == QStringList({"EEE0", "BBB2", "AAA1", "CCC3"}));
+	}
 	CHECK(RequestDialog::gribRequest(47.6, -122.3, 5, "1", 2, {"WIND", "PRMSL"})
 	      == "send gfs:53N,43N,129W,115W|1,1|0,6..48|WIND,PRMSL");
 	CHECK(RequestDialog::gribRequest(-1, 179, 3, "0.5", 1, {"WIND"}) == "send gfs:2N,4S,176E,178W|0.5,0.5|0,6..24|WIND");

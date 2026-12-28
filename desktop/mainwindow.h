@@ -98,6 +98,7 @@ private:
 	void viewForm(const QString &file);
 	void request();
 	void sendPosition();
+	void deletePosition();
 	void messageLog();
 	void queued();
 	void saveAttachment(const QString &name);

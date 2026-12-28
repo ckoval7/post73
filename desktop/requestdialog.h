@@ -8,10 +8,12 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QTableWidget>
 #include <QTabWidget>
 
 #include "patclient.h"
+#include "positions.h"
 #include "settings.h"
 
 /**
@@ -51,11 +53,24 @@ public:
 
 private:
 	void read();
-	QLineEdit *m_where, *m_comment;
+	QRadioButton *m_useGrid, *m_useExact;
+	QLineEdit *m_grid, *m_lat, *m_lon, *m_comment;
 	QLabel *m_shown;
 	QPushButton *m_ok;
 	struct { double lat = 0, lon = 0; } m_place;
 };
 
-/** Reads "CN87uo" or "47.61, -122.33". */
-bool parsePlace(const QString &text, double *lat, double *lon);
+/** Picks a position report to take off Winlink's map. */
+class DeletePositionDialog : public QDialog {
+	Q_OBJECT
+public:
+	explicit DeletePositionDialog(const QList<PositionReport> &reports, QWidget *parent = nullptr);
+	PositionReport chosen() const;     /**< An empty mid if none is. */
+
+private:
+	void explain();
+	QList<PositionReport> m_reports;
+	QTableWidget *m_table;
+	QLabel *m_about;
+	QPushButton *m_ok;
+};
