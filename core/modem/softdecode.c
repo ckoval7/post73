@@ -409,7 +409,7 @@ static bool try_candidate(const struct block *b, const uint8_t *cand, int erase)
 {
 	uint8_t work[MAX_BLOCK];
 
-	memcpy(work, cand, (size_t)b->total);
+	memcpy(work, cand, sizeof(work));   /* cand is as long */
 	if (ardop_rs_correct_erasures(b->rs, work, b->total, b->rs_len,
 				      b->order, erase) < 0)
 		return false;
@@ -466,20 +466,22 @@ bool ardop_soft_rs_decode(const ardop_rs *rs, const float *llr, int bits,
 	float flip_margin[MAX_FLIPS] = {0};
 	int flips = 0;
 
-	if (b.total > MAX_BLOCK)
+	if (data_len < 1 || rs_len < 1 || b.total > MAX_BLOCK || bits < 2
+	    || bits > 4)
 		return false;
-	for (int i = 0; i < b.total; i++)
+	for (int i = 0; i < MAX_BLOCK; i++)
 		byte_margin[i] = 1e9f;
 
 	for (int s = 0; s < nsym; s++) {
 		const float *v = &llr[s * size];
-		int best = 0, next = -1;
+		int best = v[1] > v[0] ? 1 : 0;
+		int next = 1 - best;
 
-		for (int k = 1; k < size; k++) {
+		for (int k = 2; k < size; k++) {
 			if (v[k] > v[best]) {
 				next = best;
 				best = k;
-			} else if (next < 0 || v[k] > v[next]) {
+			} else if (v[k] > v[next]) {
 				next = k;
 			}
 		}
