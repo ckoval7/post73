@@ -30,6 +30,7 @@ class ComposeWindow;
 class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
+class QMessageBox;
 class QSplitter;
 class QVBoxLayout;
 
@@ -120,6 +121,7 @@ private:
 	void sessionOver(bool ok, const QByteArray &why);
 	void showOnMap(bool noAnswer);
 	void explainFailure(bool answered, bool noAnswer, bool triedAll, const QByteArray &why);
+	void openWithOutbox(QMessageBox *b, const QString &reason);
 	void afterSession();
 	void onStatus(bool connected, const QString &remote, bool listening);
 	void setAnswering(bool on);

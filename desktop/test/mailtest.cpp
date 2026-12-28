@@ -13,6 +13,7 @@
 #include "redact.h"
 #include "signalreport.h"
 #include "mailfolders.h"
+#include "patclient.h"
 #include "projection.h"
 #include "requestdialog.h"
 #include "settings.h"
@@ -148,6 +149,21 @@ int main(int argc, char **argv)
 	h.clear();
 	hear(0, 0x30, 0xff, "N0CCC");
 	CHECK(says(0) == "Heard at 14:30: N0CCC");
+
+	/* Why the far end ended a session. The first is a real one that faded out. */
+	const auto reason = [](const QStringList &log) {
+		QString r;
+		for (const QString &l : log)
+			PatClient::followReason(l, &r);
+		return r;
+	};
+	CHECK(reason({"2026/12/28 12:08:17 Connected to N0AAA-10 (ardop)", "*** N0CALL Connected to CMS",
+		      "[WL2K-5.0-B2FWIHJM$]", "CMS via N0AAA >", ">FC EM ABC123DEF456 289 236 0", ">F> 6D",
+		      "2026/12/28 12:11:58 Exchange failed: connection lost"}).isEmpty());
+	CHECK(reason({"*** N0CALL Connected to CMS", "2026/12/28 12:11:58 Exchange failed: connection lost"}).isEmpty());
+	CHECK(reason({"*** N0CALL Connected to CMS", "** [1] Unknown callsign - Disconnecting (1.2.3.4)", ">FQ",
+		      "2026/12/28 12:11:58 Exchange failed: Got error from CMS: "}) == "Unknown callsign - Disconnecting");
+	CHECK(reason({"*** The gateway is slow today", "CMS via N0AAA >"}).isEmpty());
 
 	/* Grid squares, and distance and direction on the map. */
 	const Propagation::Place hartford = Propagation::fromLocator("FN31pr");

@@ -1298,6 +1298,116 @@ static void test_turnover_keeps_parity(void **state)
 	assert_int_not_equal(s->frame_type & 1, before & 1);
 }
 
+/* The ACK for a BREAK can be lost, and the new ISS then repeats the BREAK until it
+ * hears one. Every repeat must be ACKed, or the session dies there. */
+static void test_repeated_break_is_acked(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	iss_idle(&l);
+	ardop_action acts[8];
+	const uint8_t bytes[] = {1, 2, 3};
+	const ardop_link_state expected[] = {ARDOP_LINK_IRS_FROM_ISS, ARDOP_LINK_IRS_DATA};
+	for (int settled = 0; settled < 2; settled++) {
+		for (int i = 0; i < 3; i++) {
+			ardop_link_input in = rx_frame(ARDOP_FT_BREAK);
+			size_t n = ardop_link_step(&l, &in, 500 + 1000 * (uint64_t)i, acts, 8);
+			const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+			assert_non_null(s);
+			assert_int_equal(s->frame_type, ardop_quality_to_ack_type(100));
+			assert_int_equal(l.state, expected[settled]);
+		}
+		/* An ACK is an answer: nothing may repeat it. */
+		assert_int_equal(l.repeat_deadline, 0);
+		ardop_link_input in = data_frame(0x4C, bytes, sizeof(bytes), 90);
+		size_t n = ardop_link_step(&l, &in, 9000, acts, 8);
+		if (settled == 0)
+			assert_non_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
+	}
+}
+
+/* A station may take the link only to send its ID, and then go idle. Data waiting
+ * here must still get the link back, though no data frame has come. */
+static void test_idle_after_turnover_can_be_broken(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	iss_idle(&l);
+	ardop_action acts[8];
+	const uint8_t bytes[] = {1, 2, 3};
+	ardop_link_input in = rx_frame(ARDOP_FT_BREAK);
+	(void)ardop_link_step(&l, &in, 500, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_IRS_FROM_ISS);
+	in = host_send(bytes, sizeof(bytes));
+	(void)ardop_link_step(&l, &in, 600, acts, 8);
+
+	in = rx_frame(ARDOP_FT_IDLE);
+	size_t n = ardop_link_step(&l, &in, 1000, acts, 8);
+	const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ARDOP_FT_BREAK);
+	assert_int_equal(l.state, ARDOP_LINK_IRS_TO_ISS);
+}
+
+/* The ACK that completes the handshake can be lost. If the other station already
+ * wants the link, its BREAK says that it had our ConAck. */
+static void test_break_completes_handshake(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	iss_to_con_ack(&l);
+	ardop_action acts[8];
+	ardop_link_input in = rx_frame(ARDOP_FT_BREAK);
+	size_t n = ardop_link_step(&l, &in, 400, acts, 8);
+	const ardop_action *host = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+	assert_non_null(host);
+	assert_memory_equal(host->data, "CONNECTED ", 10);
+	const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ardop_quality_to_ack_type(100));
+	assert_int_equal(l.state, ARDOP_LINK_IRS_FROM_ISS);
+
+	/* The ConAck is not repeated on top of the new sender. */
+	ardop_link_input none = {0};
+	none.kind = ARDOP_IN_NONE;
+	n = ardop_link_step(&l, &none, 40000, acts, 8);
+	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+}
+
+/* A data frame heard while we ask for the link means that our BREAK was missed.
+ * It is answered with another BREAK, whether or not it could be read. */
+static void test_data_is_answered_with_break(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	connected_as_irs(&l);
+	l.tx_data = g_tx;
+	l.tx_cap = sizeof(g_tx);
+	const uint8_t bytes[] = {1, 2, 3};
+	ardop_action acts[8];
+	ardop_link_input in = host_send(bytes, sizeof(bytes));
+	(void)ardop_link_step(&l, &in, 3000, acts, 8);
+	in = rx_frame(ARDOP_FT_IDLE);
+	(void)ardop_link_step(&l, &in, 4000, acts, 8);
+	assert_int_equal(l.state, ARDOP_LINK_IRS_TO_ISS);
+
+	for (int bad = 0; bad < 2; bad++) {
+		in = data_frame(0x4C, bytes, sizeof(bytes), 90);
+		if (bad)
+			in.as.rx.kind = ARDOP_EV_FRAME_BAD;
+		size_t n = ardop_link_step(&l, &in, 5000 + 1000 * (uint64_t)bad, acts, 8);
+		const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		assert_int_equal(s->frame_type, ARDOP_FT_BREAK);
+		assert_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
+		assert_int_equal(l.state, ARDOP_LINK_IRS_TO_ISS);
+	}
+}
+
 /* FASTSTART: the first data frame is midway up the ladder, and one NAK there
  * steps down. */
 static void test_fast_start(void **state)
@@ -1616,6 +1726,10 @@ int main(void)
 		cmocka_unit_test(test_irs_reacks_repeated_conack),
 		cmocka_unit_test(test_irs_answers_repeated_conreq),
 		cmocka_unit_test(test_turnover_forgets_acked_type),
+		cmocka_unit_test(test_repeated_break_is_acked),
+		cmocka_unit_test(test_idle_after_turnover_can_be_broken),
+		cmocka_unit_test(test_break_completes_handshake),
+		cmocka_unit_test(test_data_is_answered_with_break),
 		cmocka_unit_test(test_turnover_keeps_parity),
 		cmocka_unit_test(test_fast_start),
 		cmocka_unit_test(test_host_disconnect),

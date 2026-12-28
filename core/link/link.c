@@ -798,35 +798,6 @@ static void iss_begin_sending(ardop_link *l)
 	memset(l->mode_naks, 0, sizeof(l->mode_naks));
 }
 
-static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
-				 uint64_t now, ardop_action *actions, size_t max)
-{
-	size_t n = 0;
-
-	if (ev->kind != ARDOP_EV_FRAME_DECODED)
-		return 0;
-
-	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
-		l->pending = false;
-		l->last_data_acked = 1;   /* odd -> first data frame is even. */
-		iss_begin_sending(l);
-		arm_stall(l, now);
-		arm_idle(l, now);
-
-		char msg[64];
-		snprintf(msg, sizeof(msg), "CONNECTED %s %d", l->remote.str,
-			 l->session_bw);
-		notify_host(l, actions, &n, max, msg);
-
-		iss_send_next(l, now, actions, &n, max);
-		return n;
-	}
-
-	return 0;
-}
-
-/* --- ISS: connected, sending data ---------------------------------------- */
-
 /*
  * The IRS sent BREAK: ACK it and yield the link, becoming IRS (settling out of
  * IRS_FROM_ISS on the first frame received). Applies whether we were actively
@@ -872,6 +843,41 @@ static void iss_yield_on_break(ardop_link *l, ardop_action *actions, size_t *n,
 	l->state = ARDOP_LINK_IRS_FROM_ISS;
 	send_control(l, actions, n, max, ardop_quality_to_ack_type(100));
 }
+
+static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
+				 uint64_t now, ardop_action *actions, size_t max)
+{
+	size_t n = 0;
+
+	if (ev->kind != ARDOP_EV_FRAME_DECODED)
+		return 0;
+
+	/* A BREAK here is an ACK too: the IRS had our ConAck, its ACK was lost,
+	 * and it already wants the link. */
+	const bool brk = ev->frame_type == ARDOP_FT_BREAK;
+	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN || brk) {
+		l->pending = false;
+		l->last_data_acked = 1;   /* odd -> first data frame is even. */
+		iss_begin_sending(l);
+		arm_stall(l, now);
+		arm_idle(l, now);
+
+		char msg[64];
+		snprintf(msg, sizeof(msg), "CONNECTED %s %d", l->remote.str,
+			 l->session_bw);
+		notify_host(l, actions, &n, max, msg);
+
+		if (brk)
+			iss_yield_on_break(l, actions, &n, max);
+		else
+			iss_send_next(l, now, actions, &n, max);
+		return n;
+	}
+
+	return 0;
+}
+
+/* --- ISS: connected, sending data ---------------------------------------- */
 
 /*
  * Connected and sending. On a DataACK the outstanding frame's bytes are
@@ -1074,8 +1080,8 @@ static void send_break(ardop_link *l, uint64_t now, ardop_action *actions,
  * If we hold data and a break was requested (host BREAK) or is automatic, we
  * BREAK to take the link -- on a new data frame (rule 3.4) or when the ISS goes
  * IDLE. This handler also serves the IRS_FROM_ISS settling state, which cannot
- * break until it has received a frame (rule 3.5). Ported from the IRS/IRSData +
- * IRSfromISS arm of ProcessRcvdARQFrame.
+ * break on a data frame until it has received one (rule 3.5). Ported from the
+ * IRS/IRSData + IRSfromISS arm of ProcessRcvdARQFrame.
  */
 static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 			       uint64_t now, ardop_action *actions, size_t max)
@@ -1096,11 +1102,22 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 		return n;
 	}
 
+	/* The new ISS repeats the BREAK it took the link with: it missed our ACK,
+	 * and sends nothing else until it hears one. Seen on the air: a gateway
+	 * repeated it for 90 seconds, then gave up on the session. */
+	if (ev->kind == ARDOP_EV_FRAME_DECODED
+	    && ev->frame_type == ARDOP_FT_BREAK) {
+		send_control(l, actions, &n, max, ardop_quality_to_ack_type(100));
+		return n;
+	}
+
 	/* The ISS is idle: if we have data queued and want the link, BREAK;
-	 * otherwise keep the link alive with an ACK. */
+	 * otherwise keep the link alive with an ACK. This holds before the first
+	 * data frame of its turn too. It may have taken the link only to send its
+	 * ID, and then no data frame ever comes. */
 	if (ev->kind == ARDOP_EV_FRAME_DECODED
 	    && ev->frame_type == ARDOP_FT_IDLE) {
-		if (can_break && l->tx_len > 0
+		if (l->tx_len > 0
 		    && (l->break_pending || l->auto_break)) {
 			send_break(l, now, actions, &n, max);
 			return n;
@@ -1185,7 +1202,12 @@ static size_t step_irs_to_iss_rx(ardop_link *l, const ardop_event *ev,
 		return n;
 	}
 
-	return 0;
+	/* Still sending data, so it missed our BREAK. Answer with another while it
+	 * listens: the repeat timer alone can keep landing on its next frame. */
+	if (ardop_frame_is_data(ev->frame_type))
+		send_break(l, now, actions, &n, max);
+
+	return n;
 }
 
 /* --- host commands ------------------------------------------------------- */
@@ -1639,7 +1661,7 @@ size_t ardop_link_step(ardop_link *l, const ardop_link_input *in,
 						  actions, max_actions);
 		case ARDOP_LINK_IRS_FROM_ISS:
 			/* Behaves like IRS receiving; settles to IRS_DATA on the
-			 * first frame. It cannot break until then (rule 3.5). */
+			 * first data frame (rule 3.5). */
 			return step_irs_data_rx(l, &in->as.rx, now_samples,
 						actions, max_actions);
 		case ARDOP_LINK_FEC_SEND:
