@@ -8,6 +8,7 @@
 #include "gateways.h"
 #include "projection.h"
 
+class QDataStream;
 class QPainter;
 class QToolButton;
 
@@ -84,7 +85,11 @@ private:
 		QPainterPath path;
 		QRectF bounds;
 	};
+	static void addLine(QList<Line> &to, const QPolygonF &points);
 	void loadOutlines(const Propagation::Place &home);
+	/** One line of the file. @p far is opposite the station, and @p aroundFar is whether it goes around that. */
+	QPolygonF loadLine(QDataStream &in, int count, bool filled, const Propagation::Place &far,
+			   QList<Line> &outline, bool *aroundFar);
 	void fit();
 	void updateReach();
 	void zoom(double factor, const QPointF &around);
@@ -95,6 +100,10 @@ private:
 	void drawOutlines(QPainter &p) const;
 	void drawRings(QPainter &p) const;
 	void drawStations(QPainter &p) const;
+	QRectF freeSpot(const QPointF &c, const QSizeF &size, double gap, bool must, const QList<QRectF> &taken,
+			const QList<QPointF> &at) const;
+	/** @p at is where each of m_stations is drawn. */
+	void drawNames(QPainter &p, QList<QPointF> at, const MapStation *chosen) const;
 	void drawCalls(QPainter &p) const;
 	void drawLegend(QPainter &p) const;
 

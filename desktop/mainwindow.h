@@ -2,6 +2,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QJsonArray>
 #include <QMainWindow>
 #include <QMenu>
 #include <QPointer>
@@ -9,6 +10,7 @@
 #include <QTableView>
 #include <QTextBrowser>
 #include <QToolButton>
+#include <functional>
 #include <memory>
 
 #include "gateways.h"
@@ -27,6 +29,7 @@ class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
 class QSplitter;
+class QVBoxLayout;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -47,6 +50,9 @@ private:
 	void buildCentre();
 	void about();
 	void connectStation();
+	void connectTimers();
+	void connectTelemetry();
+	void connectPat();
 
 	/* Mail. */
 	Folder folder() const;
@@ -71,6 +77,7 @@ private:
 	void updateCounts();
 	void compose(const MailMessage &m);
 	void reply(bool all);
+	void replyToForm(const MailMessage &m, const QString &file);
 	void forward();
 	void editAsNew();
 	void composeWith(const MailMessage &m);
@@ -109,16 +116,34 @@ private:
 	void connectInternet();
 	void stopSession();
 	void sessionOver(bool ok, const QByteArray &why);
+	void showOnMap(bool noAnswer);
+	void explainFailure(bool answered, bool noAnswer, bool triedAll, const QByteArray &why);
 	void afterSession();
 	void onStatus(bool connected, const QString &remote, bool listening);
 	void setAnswering(bool on);
 	void onCall(const QString &from);
 	void callOver();
 	void onPrompt(const QJsonObject &p);
+	std::function<QString()> addChoices(QVBoxLayout *l, const QJsonArray &options);
+	void onFrequency(quint64 hz);
+	void onPatReady(bool ready);
+	void onProgress(const QJsonObject &p);
+	void onPatLog(const QString &l);
 	void onLink(const LinkStatus &s);
 	void setModem(bool up, const QString &why);
 	void onFrame(const FrameRecord &f);
 	void updateSession();
+	void enableActions();
+	/** What the status bar and the panel say of the session. */
+	struct Words {
+		QString session, note;
+		RadioPanel::Activity card;
+	};
+	Words idleWords() const;
+	Words callingWords() const;
+	Words connectedWords() const;
+	Words endingWords() const;
+	QString addHeard(QString *note);
 	RadioPanel::Activity activity(const QString &detail) const;
 	void updateSignals();
 	void showLog();

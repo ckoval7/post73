@@ -78,7 +78,15 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 {
 	m_mailbox = Files::isolated() ? Files::path("mailbox") : patDefaultMailbox();
 
-	tieToThisProcess(&m_pat);
+	connectModem();
+	connectPat();
+	connectMercury();
+	connectLook();
+	connectRig();
+}
+
+void Station::connectModem()
+{
 	m_modem.setProcessChannelMode(QProcess::MergedChannels);
 	connect(&m_modem, &QProcess::readyRead, this, &Station::readModem);
 	connect(&m_modem, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
@@ -103,20 +111,13 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	m_modemRetry.setSingleShot(true);
 	m_modemRetry.setInterval(kModemRetryMs);
 	connect(&m_modemRetry, &QTimer::timeout, this, &Station::startModem);
+}
 
+void Station::connectPat()
+{
+	tieToThisProcess(&m_pat);
 	m_pat.setProcessChannelMode(QProcess::MergedChannels);
-	connect(&m_pat, &QProcess::readyRead, this, [this] {
-		m_patLine += m_pat.readAll();
-		/* It passes on what the far end sends, whose lines end in CR. */
-		m_patLine.replace('\r', '\n');
-		for (qsizetype n; (n = m_patLine.indexOf('\n')) >= 0; m_patLine.remove(0, n + 1)) {
-			QString line = QString::fromUtf8(m_patLine.left(n)).trimmed();
-			static const QRegularExpression time("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d ");
-			line.remove(time);
-			if (!line.isEmpty())
-				emit logged(QStringLiteral("Pat"), redacted(line, m_secrets));   /* It keeps pat.log itself. */
-		}
-	});
+	connect(&m_pat, &QProcess::readyRead, this, &Station::readPat);
 	connect(&m_pat, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
 		if (e == QProcess::FailedToStart)
 			emit patFailed(tr("Can't find the mail program (pat). Reinstall Post73."));
@@ -132,19 +133,27 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	m_patRetry.setSingleShot(true);
 	m_patRetry.setInterval(3000);
 	connect(&m_patRetry, &QTimer::timeout, this, &Station::startPat);
+}
 
+void Station::readPat()
+{
+	m_patLine += m_pat.readAll();
+	/* It passes on what the far end sends, whose lines end in CR. */
+	m_patLine.replace('\r', '\n');
+	for (qsizetype n; (n = m_patLine.indexOf('\n')) >= 0; m_patLine.remove(0, n + 1)) {
+		QString line = QString::fromUtf8(m_patLine.left(n)).trimmed();
+		static const QRegularExpression time("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d ");
+		line.remove(time);
+		if (!line.isEmpty())
+			emit logged(QStringLiteral("Pat"), redacted(line, m_secrets));   /* It keeps pat.log itself. */
+	}
+}
+
+void Station::connectMercury()
+{
 	tieToThisProcess(&m_mercury);
 	m_mercury.setProcessChannelMode(QProcess::MergedChannels);
-	connect(&m_mercury, &QProcess::readyRead, this, [this] {
-		while (m_mercury.canReadLine()) {
-			const QByteArray line = m_mercury.readLine();
-			m_mercuryLog.write(line);
-			emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
-			if (line.contains("Audio failed to start"))
-				m_problem = tr("Mercury couldn't open the radio's sound device. Check your audio settings");
-		}
-		m_mercuryLog.flush();
-	});
+	connect(&m_mercury, &QProcess::readyRead, this, &Station::readMercury);
 	connect(&m_mercury, &QProcess::finished, this, [this] {
 		if (!m_wanted)
 			return;
@@ -155,7 +164,22 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	m_mercuryRetry.setSingleShot(true);
 	m_mercuryRetry.setInterval(kMercuryRetryMs);
 	connect(&m_mercuryRetry, &QTimer::timeout, this, &Station::startMercury);
+}
 
+void Station::readMercury()
+{
+	while (m_mercury.canReadLine()) {
+		const QByteArray line = m_mercury.readLine();
+		m_mercuryLog.write(line);
+		emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
+		if (line.contains("Audio failed to start"))
+			m_problem = tr("Mercury couldn't open the radio's sound device. Check your audio settings");
+	}
+	m_mercuryLog.flush();
+}
+
+void Station::connectLook()
+{
 	/* Mercury and VARA take one client, which is Pat. So this only connects
 	 * until it has found one of them, and then leaves its port alone. */
 	m_look.setProxy(QNetworkProxy::NoProxy);
@@ -172,7 +196,10 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			emit modemDown(tr("Couldn't reach %1 at %2:%3. Check that it's running").arg(m_settings.modemName(), m_settings.modemHost)
 					       .arg(m_settings.modemPort));
 	});
+}
 
+void Station::connectRig()
+{
 	m_tuneTimer.setInterval(500);
 	connect(&m_tuneTimer, &QTimer::timeout, this, &Station::tryTune);
 
@@ -182,28 +209,31 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 			checkSilence();
 		pollRig();
 	});
-	connect(&m_rig, &QTcpSocket::readyRead, this, [this] {
-		m_rigBuf += m_rig.readAll();
-		int nl;
-		while ((nl = m_rigBuf.indexOf('\n')) >= 0) {
-			bool ok = false;
-			const QByteArray line = m_rigBuf.left(nl).trimmed();
-			const quint64 hz = line.toULongLong(&ok);
-			m_rigBuf.remove(0, nl + 1);
-			if (!ok)
-				continue;
-			if (hz > 0)
-				rigIsUp();
-			if (hz == m_tuneTo)
-				m_tuneTo = 0;
-			emit frequency(hz);
-			if (m_tuned && hz == m_tuneHz) {
-				m_tuneTimer.stop();
-				/* Time for the modem to hear whether the new channel is in use. */
-				QTimer::singleShot(kSettleMs, this, [done = std::exchange(m_tuned, nullptr)] { done(true); });
-			}
+	connect(&m_rig, &QTcpSocket::readyRead, this, &Station::readRig);
+}
+
+void Station::readRig()
+{
+	m_rigBuf += m_rig.readAll();
+	int nl;
+	while ((nl = m_rigBuf.indexOf('\n')) >= 0) {
+		bool ok = false;
+		const QByteArray line = m_rigBuf.left(nl).trimmed();
+		const quint64 hz = line.toULongLong(&ok);
+		m_rigBuf.remove(0, nl + 1);
+		if (!ok)
+			continue;
+		if (hz > 0)
+			rigIsUp();
+		if (hz == m_tuneTo)
+			m_tuneTo = 0;
+		emit frequency(hz);
+		if (m_tuned && hz == m_tuneHz) {
+			m_tuneTimer.stop();
+			/* Time for the modem to hear whether the new channel is in use. */
+			QTimer::singleShot(kSettleMs, this, [done = std::exchange(m_tuned, nullptr)] { done(true); });
 		}
-	});
+	}
 }
 
 Station::~Station() { stop(); }

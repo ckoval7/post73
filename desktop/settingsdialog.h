@@ -37,6 +37,10 @@ private:
 	void next();
 	void showStep(Step s);
 	bool check();                        /**< Says what is wrong with what is on show. */
+	/* What is wrong with these, if anything, and the field to fix it in. */
+	QString stationProblem(const Settings &s, QWidget **where) const;
+	QString radioProblem(const Settings &s, QWidget **where) const;
+	void radioChanged();
 	void showModemChoice();              /**< Only the rows this modem uses. */
 	void showRadio();                    /**< Only the rows this radio uses. */
 	void findDevices();

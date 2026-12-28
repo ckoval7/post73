@@ -182,6 +182,16 @@ void GatewayMap::setHome(const QString &call, const QString &locator, bool miles
 	moved();
 }
 
+/* In short pieces, so that only those in view need drawing. */
+void GatewayMap::addLine(QList<Line> &to, const QPolygonF &points)
+{
+	constexpr int kPiece = 60;
+	for (int i = 0; i + 1 < points.size(); i += kPiece) {
+		const QPolygonF piece = points.mid(i, kPiece + 1);
+		to << Line {piece, piece.boundingRect()};
+	}
+}
+
 /* See tools/build-map-data.py for the file. */
 void GatewayMap::loadOutlines(const Propagation::Place &home)
 {
@@ -190,16 +200,7 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 		return;
 	const QByteArray all = f.readAll();
 	QDataStream in(all);
-	const double farLat = -home.lat, farLon = home.lon > 0 ? home.lon - 180 : home.lon + 180;
-
-	auto addLine = [](QList<Line> &to, const QPolygonF &points) {
-		/* In short pieces, so that only those in view need drawing. */
-		constexpr int kPiece = 60;
-		for (int i = 0; i + 1 < points.size(); i += kPiece) {
-			const QPolygonF piece = points.mid(i, kPiece + 1);
-			to << Line {piece, piece.boundingRect()};
-		}
-	};
+	const Propagation::Place far {-home.lat, home.lon > 0 ? home.lon - 180 : home.lon + 180};
 
 	for (int layer = 0; layer < 4; layer++) {
 		const bool filled = layer < 2;
@@ -211,49 +212,8 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 			quint8 first = 0;
 			quint16 count = 0;
 			in >> first >> count;
-			QPolygonF points, run;
-			bool runIsSeam = false;
-			auto endRun = [&] {
-				addLine(runIsSeam ? m_seams : outline, run);
-				run.clear();
-			};
-			quint16 x = 0, y = 0;
-			double lat = 0, lon = 0;
 			bool aroundFar = false;
-			for (int i = 0; i < count; i++) {
-				quint16 dx = 0, dy = 0;
-				in >> dx >> dy;
-				x += dx;
-				y += dy;
-				const double lon1 = lon, lat1 = lat;
-				lon = qint16(x) / 180.0;
-				lat = qint16(y) / 180.0;
-				if (i == 0) {
-					points << m_projection(lat, lon);
-					run = points;
-					continue;
-				}
-				/* The data is cut at 180 degrees and along the south pole.
-				 * Those edges are not coast. */
-				const bool seam = filled && ((std::abs(lon) == 180 && lon == lon1)
-							     || (lat < -89.9 && lat1 < -89.9));
-				if (seam != runIsSeam) {
-					endRun();
-					run << points.last();
-					runIsSeam = seam;
-				}
-				/* A long edge follows its parallel or meridian, which is a curve here. */
-				const int steps = 1 + int(std::max(std::abs(lon - lon1), std::abs(lat - lat1)) / 2);
-				for (int s = 1; s <= steps; s++) {
-					const double t = double(s) / steps;
-					points << m_projection(lat1 + t * (lat - lat1), lon1 + t * (lon - lon1));
-					run << points.last();
-				}
-				if ((lat > farLat) != (lat1 > farLat)
-				    && farLon < lon1 + (farLat - lat1) / (lat - lat1) * (lon - lon1))
-					aroundFar = !aroundFar;
-			}
-			endRun();
+			const QPolygonF points = loadLine(in, count, filled, far, outline, &aroundFar);
 			if (!filled)
 				continue;
 			if (first || shapes.isEmpty())
@@ -269,6 +229,54 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 			shapes.last().bounds = path.boundingRect();
 		}
 	}
+}
+
+QPolygonF GatewayMap::loadLine(QDataStream &in, int count, bool filled, const Propagation::Place &far,
+			       QList<Line> &outline, bool *aroundFar)
+{
+	QPolygonF points, run;
+	bool runIsSeam = false;
+	auto endRun = [&] {
+		addLine(runIsSeam ? m_seams : outline, run);
+		run.clear();
+	};
+	quint16 x = 0, y = 0;
+	double lat = 0, lon = 0;
+	for (int i = 0; i < count; i++) {
+		quint16 dx = 0, dy = 0;
+		in >> dx >> dy;
+		x += dx;
+		y += dy;
+		const double lon1 = lon, lat1 = lat;
+		lon = qint16(x) / 180.0;
+		lat = qint16(y) / 180.0;
+		if (i == 0) {
+			points << m_projection(lat, lon);
+			run = points;
+			continue;
+		}
+		/* The data is cut at 180 degrees and along the south pole.
+		 * Those edges are not coast. */
+		const bool seam = filled && ((std::abs(lon) == 180 && lon == lon1)
+					     || (lat < -89.9 && lat1 < -89.9));
+		if (seam != runIsSeam) {
+			endRun();
+			run << points.last();
+			runIsSeam = seam;
+		}
+		/* A long edge follows its parallel or meridian, which is a curve here. */
+		const int steps = 1 + int(std::max(std::abs(lon - lon1), std::abs(lat - lat1)) / 2);
+		for (int s = 1; s <= steps; s++) {
+			const double t = double(s) / steps;
+			points << m_projection(lat1 + t * (lat - lat1), lon1 + t * (lon - lon1));
+			run << points.last();
+		}
+		if ((lat > far.lat) != (lat1 > far.lat)
+		    && far.lon < lon1 + (far.lat - lat1) / (lat - lat1) * (lon - lon1))
+			*aroundFar = !*aroundFar;
+	}
+	endRun();
+	return points;
 }
 
 void GatewayMap::setStations(const QList<MapStation> &l, double km)
@@ -462,13 +470,43 @@ void GatewayMap::drawStations(QPainter &p) const
 		p.drawEllipse(c, 11, 11);
 		drawMark(p, c, markFor(chosen->chance), chosen->favorite);
 	}
+	drawNames(p, at, chosen);
+}
 
+/* Beside a dot at c, or above or below it, clear of the other names and dots. Empty if there is
+ * no such place, unless it must have one. */
+QRectF GatewayMap::freeSpot(const QPointF &c, const QSizeF &size, double gap, bool must, const QList<QRectF> &taken,
+			    const QList<QPointF> &at) const
+{
+	const double w = size.width(), h = size.height();
+	QRectF spots[] = {{c.x() + gap, c.y() - h / 2, w, h}, {c.x() - gap - w, c.y() - h / 2, w, h},
+				{c.x() - w / 2, c.y() - gap - h, w, h}, {c.x() - w / 2, c.y() + gap, w, h}};
+	if (must && c.x() < toScreen({0, 0}).x())            /* Clear of the line to it. */
+		std::swap(spots[0], spots[1]);
+	QRectF crowded;
+	for (const QRectF &r : spots) {
+		if (!area().contains(r))
+			continue;
+		const bool hidden = std::any_of(taken.begin(), taken.end(), [&](const QRectF &t) { return t.intersects(r); })
+			|| std::any_of(at.begin(), at.end(), [&](const QPointF &d) {
+				   return d != c && r.adjusted(-4, -3, 4, 3).contains(d);
+			   });
+		if (!hidden)
+			return r;
+		if (crowded.isNull())
+			crowded = r;
+	}
+	return must ? crowded : QRectF();
+}
+
+/* Names where there is room: the chosen one, those called, this station, favorites, then the
+ * best. The chosen one and favorites get theirs even where it is crowded. */
+void GatewayMap::drawNames(QPainter &p, QList<QPointF> at, const MapStation *chosen) const
+{
+	const QPointF home = toScreen({0, 0});
 	QSet<QString> called;
 	for (const MapCall &c : m_calls)
 		called << c.call;
-
-	/* Names where there is room: the chosen one, those called, this station, favorites, then the
-	 * best. The chosen one and favorites get theirs even where it is crowded. */
 	QFont f = font();
 	f.setPixelSize(12);
 	f.setWeight(QFont::DemiBold);
@@ -482,29 +520,11 @@ void GatewayMap::drawStations(QPainter &p) const
 		at << toScreen(c.at);
 	auto label = [&](const QPointF &c, const QString &text, const QColor &color, double gap, bool must) {
 		const double w = m.horizontalAdvance(text), h = m.height();
-		QRectF spots[] = {{c.x() + gap, c.y() - h / 2, w, h}, {c.x() - gap - w, c.y() - h / 2, w, h},
-					{c.x() - w / 2, c.y() - gap - h, w, h}, {c.x() - w / 2, c.y() + gap, w, h}};
-		if (must && c.x() < home.x())            /* Clear of the line to it. */
-			std::swap(spots[0], spots[1]);
-		const QRectF *free = nullptr;
-		for (const QRectF &r : spots) {
-			if (!area().contains(r))
-				continue;
-			const bool hidden = std::any_of(taken.begin(), taken.end(), [&](const QRectF &t) { return t.intersects(r); })
-				|| std::any_of(at.begin(), at.end(), [&](const QPointF &d) {
-					   return d != c && r.adjusted(-4, -3, 4, 3).contains(d);
-				   });
-			if (!hidden) {
-				free = &r;
-				break;
-			}
-			if (must && !free)
-				free = &r;
-		}
-		if (!free)
+		const QRectF free = freeSpot(c, {w, h}, gap, must, taken, at);
+		if (free.isNull())
 			return;
-		taken << free->adjusted(-3, 0, 3, 0);
-		drawText(p, {free->x(), free->y() + m.ascent()}, text, color);
+		taken << free.adjusted(-3, 0, 3, 0);
+		drawText(p, {free.x(), free.y() + m.ascent()}, text, color);
 	};
 	if (chosen)
 		label(toScreen(chosen->at), chosen->call, kChosen, 15, true);

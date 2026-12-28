@@ -13,26 +13,31 @@ constexpr int kKeepS = 30 * 60;
 constexpr int kMost = 20;
 }
 
+int Heard::find(const HeardFrame &f, const QDateTime &now) const
+{
+	for (int i = 0; i < m_list.size(); i++) {
+		const Contact &c = m_list[i];
+		const qint64 age = c.last.secsTo(now);
+		if (f.frameType == ARDOP_FT_ID) {
+			if (c.from == f.from || c.to == f.from
+			    || (c.frames > 1 && (c.from.isEmpty() || c.to.isEmpty()) && age <= kNameS))
+				return i;
+		} else if (!f.from.isEmpty()) {
+			if (c.from == f.from && c.to == f.to)
+				return i;
+		} else if (c.session == f.session && !(c.ended && age > kLiveS)) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 void Heard::add(const HeardFrame &f, const QDateTime &now)
 {
 	m_list.removeIf([&now](const Contact &c) { return c.last.secsTo(now) > kKeepS; });
 
 	const bool isId = f.frameType == ARDOP_FT_ID;
-	int at = -1;
-	for (int i = 0; i < m_list.size() && at < 0; i++) {
-		const Contact &c = m_list[i];
-		const qint64 age = c.last.secsTo(now);
-		if (isId) {
-			if (c.from == f.from || c.to == f.from
-			    || (c.frames > 1 && (c.from.isEmpty() || c.to.isEmpty()) && age <= kNameS))
-				at = i;
-		} else if (!f.from.isEmpty()) {
-			if (c.from == f.from && c.to == f.to)
-				at = i;
-		} else if (c.session == f.session && !(c.ended && age > kLiveS)) {
-			at = i;
-		}
-	}
+	const int at = find(f, now);
 	Contact c = at < 0 ? Contact() : m_list.takeAt(at);
 	c.last = now;
 	if (isId) {

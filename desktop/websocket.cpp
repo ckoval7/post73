@@ -29,6 +29,13 @@ WebSocket::WebSocket(QObject *parent) : QObject(parent)
 	});
 }
 
+/* The socket closes as it is destroyed, which is after the members that
+ * onDisconnected() uses. */
+WebSocket::~WebSocket()
+{
+	m_sock.disconnect(this);
+}
+
 void WebSocket::open(quint16 port, const QByteArray &path)
 {
 	close();
@@ -85,58 +92,68 @@ void WebSocket::frame(quint8 opcode, QByteArray p)
 void WebSocket::onReadyRead()
 {
 	m_buf += m_sock.readAll();
-	if (!m_open) {
-		const int end = m_buf.indexOf("\r\n\r\n");
-		if (end < 0)
-			return;
-		if (!m_buf.startsWith("HTTP/1.1 101")) {
-			m_sock.abort();
-			return;
-		}
-		m_buf.remove(0, end + 4);
-		m_open = true;
-		emit opened();
+	if (!m_open && !readHandshake())
+		return;
+	while (m_open && readFrame()) {
 	}
-	while (m_open && m_buf.size() >= 2) {
-		const auto *b = reinterpret_cast<const uchar *>(m_buf.constData());
-		quint64 len = b[1] & 0x7f;
-		int head = 2;
-		if (len == 126)
-			head = 4;
-		else if (len == 127)
-			head = 10;
-		if (m_buf.size() < head)
-			return;
-		if (head == 4)
-			len = qFromBigEndian<quint16>(b + 2);
-		else if (head == 10)
-			len = qFromBigEndian<quint64>(b + 2);
-		if (len > kMaxMessage) {
-			m_sock.abort();
-			return;
-		}
-		if (quint64(m_buf.size()) < head + len)
-			return;
-		const bool fin = b[0] & 0x80;
-		const int op = b[0] & 0x0f;
-		const QByteArray payload = m_buf.mid(head, int(len));
-		m_buf.remove(0, head + int(len));
+}
 
-		if (op == 8) {
-			m_sock.disconnectFromHost();
-			return;
-		}
-		if (op == 9) {
-			frame(10, payload);
-			continue;
-		}
-		if (op > 2)
-			continue;
-		m_text += payload;
-		if (!fin)
-			continue;
-		const QByteArray text = m_text;
-		m_text.clear();
-		emit message(QJsonDocument::fromJson(text).object());
+bool WebSocket::readHandshake()
+{
+	const int end = m_buf.indexOf("\r\n\r\n");
+	if (end < 0)
+		return false;
+	if (!m_buf.startsWith("HTTP/1.1 101")) {
+		m_sock.abort();
+		return false;
 	}
+	m_buf.remove(0, end + 4);
+	m_open = true;
+	emit opened();
+	return true;
+}
+
+bool WebSocket::readFrame()
+{
+	if (m_buf.size() < 2)
+		return false;
+	const auto *b = reinterpret_cast<const uchar *>(m_buf.constData());
+	quint64 len = b[1] & 0x7f;
+	int head = 2;
+	if (len == 126)
+		head = 4;
+	else if (len == 127)
+		head = 10;
+	if (m_buf.size() < head)
+		return false;
+	if (head == 4)
+		len = qFromBigEndian<quint16>(b + 2);
+	else if (head == 10)
+		len = qFromBigEndian<quint64>(b + 2);
+	if (len > kMaxMessage) {
+		m_sock.abort();
+		return false;
+	}
+	if (quint64(m_buf.size()) < head + len)
+		return false;
+	const bool fin = b[0] & 0x80;
+	const int op = b[0] & 0x0f;
+	const QByteArray payload = m_buf.mid(head, int(len));
+	m_buf.remove(0, head + int(len));
+
+	if (op == 8) {
+		m_sock.disconnectFromHost();
+		return false;
+	}
+	if (op == 9)
+		frame(10, payload);
+	if (op > 2)
+		return true;
+	m_text += payload;
+	if (!fin)
+		return true;
+	const QByteArray text = m_text;
+	m_text.clear();
+	emit message(QJsonDocument::fromJson(text).object());
+	return true;
 }

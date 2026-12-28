@@ -29,6 +29,8 @@ private:
 		bool ended = false;
 		QDateTime last;
 	};
+	/** Which contact a frame belongs to, or -1 for a new one. */
+	int find(const HeardFrame &f, const QDateTime &now) const;
 	static QString past(const Contact &c);
 	static bool shown(const Contact &c, const QDateTime &now);
 
