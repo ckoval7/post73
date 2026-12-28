@@ -261,6 +261,55 @@ static bool rig_get_ptt(void *ctx)
 	return ardop_backend_tci_keyed(ctx);
 }
 
+/* Tuning for a host program, but not until the closing ID of a session that is
+ * over has gone out. Pat tunes back a second after a
+ * session ends and waits only a second for the answer, so it is told yes and the
+ * radio is tuned as soon as the ID is out. */
+struct held_tune {
+	ardop_rigctl_ops rig;
+	const ardop_runtime *rt;
+	uint64_t want;                               /* Hz; 0 for none. */
+};
+
+static bool tune_must_wait(const struct held_tune *h)
+{
+	return ardop_runtime_tx_active(h->rt) || h->rt->link.final_id_deadline != 0;
+}
+
+static uint64_t held_get_freq(void *ctx)
+{
+	const struct held_tune *h = ctx;
+	return h->rig.get_freq(h->rig.ctx);
+}
+
+static bool held_set_freq(void *ctx, uint64_t hz)
+{
+	struct held_tune *h = ctx;
+	/* Within a session the radio refuses while it transmits, as it should. */
+	if (h->rt->link.state == ARDOP_LINK_DISC && tune_must_wait(h)) {
+		h->want = hz;
+		return true;
+	}
+	h->want = 0;
+	return h->rig.set_freq(h->rig.ctx, hz);
+}
+
+static bool held_get_ptt(void *ctx)
+{
+	const struct held_tune *h = ctx;
+	return h->rig.get_ptt(h->rig.ctx);
+}
+
+static void tune_if_held(struct held_tune *h)
+{
+	if (h->want == 0 || tune_must_wait(h))
+		return;
+	if (!h->rig.set_freq(h->rig.ctx, h->want))
+		fprintf(stderr, "rigctl: the radio didn't tune to %llu Hz\n",
+			(unsigned long long)h->want);
+	h->want = 0;
+}
+
 static bool named_device_ok(const char *want, ardop_audio_match how)
 {
 	if (!want || !*want || !strcmp(want, "default")
@@ -596,20 +645,27 @@ int main(int argc, char **argv)
 	}
 
 	ardop_rigctl_tcp *rig = NULL;
+	struct held_tune tune = {.rt = &rt};
 	if (rigctl_port != 0) {
-		ardop_rigctl_ops ro = {
+		tune.rig = (ardop_rigctl_ops){
 			.ctx = tb,
 			.get_freq = rig_get_freq,
 			.set_freq = rig_set_freq,
 			.get_ptt = rig_get_ptt,
 		};
 		if (kind != BACKEND_TCI)
-			ro = (ardop_rigctl_ops){
+			tune.rig = (ardop_rigctl_ops){
 				.ctx = ptt,
 				.get_freq = cat_get_freq,
 				.set_freq = cat_set_freq,
 				.get_ptt = cat_get_ptt,
 			};
+		const ardop_rigctl_ops ro = {
+			.ctx = &tune,
+			.get_freq = held_get_freq,
+			.set_freq = held_set_freq,
+			.get_ptt = held_get_ptt,
+		};
 		rig = ardop_rigctl_tcp_open(rigctl_port, &ro);
 		if (!rig) {
 			if (mb)
@@ -718,6 +774,7 @@ int main(int argc, char **argv)
 		}
 		ardop_telemetry_tcp_service(app.tlm, &rt);
 		ardop_rigctl_tcp_service(rig);
+		tune_if_held(&tune);
 		ardop_loop_step(&lp);
 
 		/*

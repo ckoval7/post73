@@ -63,4 +63,5 @@ the radio when that program disconnects, when ardopb stops, and after 60 seconds
 ## Tuning
 
 While the modem is transmitting it refuses to retune, and reports the last known
-frequency.
+frequency. After a session ends, it waits until your station ID has gone out
+before it retunes.

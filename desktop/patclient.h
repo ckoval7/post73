@@ -48,6 +48,10 @@ public:
 	void stop();
 	bool ready() const { return m_ws.isOpen(); }
 
+	/** Follows Pat's log to keep the reason the far end gave for ending the
+	 * session, in its words. Empty if it gave none. */
+	static void followReason(const QString &line, QString *reason);
+
 	void list(const QString &box, std::function<void(bool, QList<MailMessage>)> done);
 	void fetch(const QString &box, const QString &mid, std::function<void(bool, MailMessage)> done);
 	void fetchAttachment(const QString &box, const QString &mid, const QString &name, Reply done);

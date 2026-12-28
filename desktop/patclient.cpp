@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrl>
 
 namespace {
@@ -163,6 +164,21 @@ void PatClient::finish(QNetworkReply *r, const Reply &done) const
 			done(false, body.trimmed().isEmpty() ? r->errorString().toUtf8()
 							     : body.trimmed());
 	});
+}
+
+void PatClient::followReason(const QString &line, QString *reason)
+{
+	/* "*** [1] Reason (address)" is the far end giving up. Pat may lose
+	 * the first star, and then leaves the reason out of its own error. */
+	static const QRegularExpression gaveUp("^\\*+\\s*(?:\\[\\d+\\]\\s*)*(.+?)(?:\\s*\\([\\d.]+\\))?\\s*$");
+	/* Gateways report progress the same way: "*** N0CALL Connected to CMS". */
+	static const QRegularExpression progress("\\bconnect(ed|ing) to\\b", QRegularExpression::CaseInsensitiveOption);
+	/* Lines Pat wrote itself start with the time, and those it sent with ">". */
+	static const QRegularExpression ours("^(\\d{4}/\\d\\d/\\d\\d |>)");
+	if (const auto m = gaveUp.match(line); m.hasMatch() && !progress.match(line).hasMatch())
+		*reason = m.captured(1);
+	else if (!ours.match(line).hasMatch())
+		reason->clear();         /* It went on, so that was not the end. */
 }
 
 void PatClient::list(const QString &box, std::function<void(bool, QList<MailMessage>)> done)
