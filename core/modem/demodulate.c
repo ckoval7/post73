@@ -63,7 +63,7 @@ bool ardop_demod_leader_search(ardop_demod *d, const int16_t *samples,
 {
 	float gr[56], gi[56], mag[56];
 	float power, left_mag, right_mag;
-	float max_peak = 0.0f, max_peak_sn = 0.0f, bin_adj;
+	float max_peak_sn = 0.0f, bin_adj;
 	int interp_cnt = 0;
 	int i_at_max = 0;
 	float interp_threshold = 1.0f;
@@ -85,7 +85,6 @@ bool ardop_demod_leader_search(ardop_demod *d, const int16_t *samples,
 		/* Full search over the whole tuning range. */
 		start_bin = (200 - d->tuning_range) / 10;
 		stop_bin = 55 - start_bin;
-		max_peak = 0;
 
 		for (int i = start_bin; i <= stop_bin; i++) {
 			ardop_goertzel_hamming(samples, ptr, 1200,
@@ -97,7 +96,7 @@ bool ardop_demod_leader_search(ardop_demod *d, const int16_t *samples,
 			power = sqrtf(mag[i] * mag[i + 5]);
 			avg_noise = (mag[i - 5] + mag[i - 3] + mag[i + 8]
 				     + mag[i + 10]) / 4;
-			max_peak = power / avg_noise;
+			float max_peak = power / avg_noise;
 			if (max_peak > max_peak_sn) {
 				max_peak_sn = max_peak;
 				i_at_max = i + 122;
@@ -1697,7 +1696,6 @@ size_t ardop_demod_push(ardop_demod *d, const int16_t *samples, size_t n,
 
 	/* Mix and filter all remaining samples to baseband. */
 	ardop_demod_mix_filter(d, smp, nsmp, d->offset_hz);
-	nsmp = 0;
 
 	/* --- Acquire symbol sync --- */
 	if (d->state == ARDOP_RX_ACQUIRE_SYMBOL_SYNC) {

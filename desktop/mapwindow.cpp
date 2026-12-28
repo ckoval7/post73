@@ -209,7 +209,7 @@ void MapWindow::showCalls()
 		if (!known)
 			return false;
 		/* Only the latest at each station. */
-		marks.removeIf([&](const MapCall &m) { return m.call == g.call; });
+		marks.removeIf([&g](const MapCall &m) { return m.call == g.call; });
 		marks << MapCall {g.call, at, state, tip};
 		return true;
 	};

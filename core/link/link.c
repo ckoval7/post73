@@ -207,8 +207,8 @@ static int conack_bandwidth(uint8_t frame_type)
 	case ARDOP_FT_CON_ACK_500:  return 500;
 	case ARDOP_FT_CON_ACK_1000: return 1000;
 	case ARDOP_FT_CON_ACK_2000: return 2000;
+	default:                    return 0;
 	}
-	return 0;
 }
 
 /* A DISC was received while connected: tell the host, answer END, hold the

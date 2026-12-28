@@ -97,6 +97,7 @@ void WebSocket::onReadyRead()
 	if (!m_open && !readHandshake())
 		return;
 	while (m_open && readFrame()) {
+		/* readFrame() does the work. */
 	}
 }
 

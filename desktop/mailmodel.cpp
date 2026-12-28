@@ -51,6 +51,7 @@ QVariant MailModel::data(const QModelIndex &i, int role) const
 		case Subject: return m.subject.isEmpty() ? tr("(no subject)") : m.subject;
 		case When: return whenText(m.date);
 		case Size: return sizeText(m.size);
+		default: break;
 		}
 		break;
 	case Qt::FontRole:
@@ -70,6 +71,7 @@ QVariant MailModel::data(const QModelIndex &i, int role) const
 		case Subject: return m.subject.toUpper();
 		case When: return m.date;
 		case Size: return m.size;
+		default: break;
 		}
 		break;
 	case SearchRole:

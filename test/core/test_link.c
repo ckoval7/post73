@@ -994,7 +994,7 @@ static void test_break_disarms_stale_repeat(void **state)
 
 	/* The IRS BREAKs: we yield the link. */
 	in = rx_frame(ARDOP_FT_BREAK);
-	n = ardop_link_step(&l, &in, 500, acts, 8);
+	(void)ardop_link_step(&l, &in, 500, acts, 8);
 	assert_int_equal(l.state, ARDOP_LINK_IRS_FROM_ISS);
 	assert_int_equal(l.repeat_deadline, 0);
 
@@ -1227,7 +1227,7 @@ static void test_idle_timeout_disconnects_when_unproductive(void **state)
  * content counts, not the keepalive exchange idle_timeout exists to detect.
  * This is the ISS side (sending real data and getting it ACKed);
  * step_irs_data_rx's mirror (receiving real data) is exercised implicitly by
- * every field/* golden case and by test_irs_data_deliver_and_dedup.
+ * every golden case in field/ and by test_irs_data_deliver_and_dedup.
  */
 static void test_idle_timeout_resets_on_real_data(void **state)
 {

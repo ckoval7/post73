@@ -150,7 +150,7 @@ QString PatClient::inBox(const QString &box, const QString &mid, const QString &
 	return p;
 }
 
-void PatClient::finish(QNetworkReply *r, Reply done)
+void PatClient::finish(QNetworkReply *r, Reply done) const
 {
 	connect(r, &QNetworkReply::finished, this, [r, done] {
 		r->deleteLater();

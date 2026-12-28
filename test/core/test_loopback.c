@@ -382,7 +382,7 @@ static void test_loopback_connect_data_disconnect(void **state)
 	assert_non_null(send);
 
 	/* DataACK B->A: queue drained, A falls to IDLE. */
-	n = hop(&a, send, acts, 16);
+	(void)hop(&a, send, acts, 16);
 	assert_int_equal(a.link.state, ARDOP_LINK_IDLE);
 	assert_int_equal(a.link.tx_len, 0);
 

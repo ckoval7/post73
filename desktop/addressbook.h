@@ -25,7 +25,7 @@ signals:
 	void writeTo(const QString &address);
 
 private:
-	void save();
+	void save() const;
 	QTableWidget *m_table;
 };
 

@@ -210,7 +210,7 @@ static void test_rigctl_keying(void **state)
 				      .set_freq = set_freq,
 				      .get_ptt = get_ptt,
 				      .set_ptt = set_ptt};
-	static const struct { const char *ask, *reply; bool keyed; } t[] = {
+	static const struct { const char *ask, *reply; bool want_keyed; } t[] = {
 		{"\\set_ptt 1", "RPRT 0\n", true},
 		{"t", "1\n", true},
 		{"T 0", "RPRT 0\n", false},
@@ -225,7 +225,7 @@ static void test_rigctl_keying(void **state)
 		char out[80];
 		(void)ardop_rigctl_answer(&ops, t[i].ask, out, sizeof out);
 		assert_string_equal(out, t[i].reply);
-		assert_int_equal(keyed, t[i].keyed);
+		assert_int_equal(keyed, t[i].want_keyed);
 	}
 }
 

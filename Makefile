@@ -130,7 +130,7 @@ core/%.o: core/%.c
 # --- shell/ : the I/O-free runtime + the platform backends -----------------
 SHELL_OBJS = shell/runtime.o shell/loop.o shell/host.o shell/telemetry.o \
 	shell/capture.o shell/wavwriter.o shell/ring.o shell/resample.o \
-	shell/net.o shell/sys.o shell/fault.o shell/settings.o shell/build.o
+	shell/net.o shell/sys.o shell/fault.o shell/build.o
 
 shell/%.o: shell/%.c
 	$(CC) -I. $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) -c -o $@ $<
@@ -329,7 +329,6 @@ CORE_TESTS = \
 	test/core/test_ring$(EXE) \
 	test/core/test_resample$(EXE) \
 	test/core/test_audio_devices$(EXE) \
-	test/core/test_settings$(EXE) \
 	test/core/test_ptt$(EXE) \
 	test/core/test_usbtopo$(EXE) \
 	test/core/test_memarq$(EXE) \

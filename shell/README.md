@@ -8,7 +8,7 @@ requires without contaminating it.
 Two halves that are worth telling apart:
 
 - **The sans-I/O runtime** — `runtime.c`, `loop.c`, `host.c`, `telemetry.c`,
-  `ring.c`, `resample.c`, `settings.c`, `fault.c`. Portable C11 with no
+  `ring.c`, `resample.c`, `fault.c`. Portable C11 with no
   feature-test macros and no OS headers. This is `SHELL_OBJS` in the Makefile.
 - **The device and transport layer** — `backend_ma.c`, `ptt*.c`,
   `audio_devices.c`, `usbtopo.c`, `net.c`, `sys.c`, `host_tcp.c`,
@@ -149,16 +149,3 @@ something you can hand to somebody who owns a radio.
   device's functions under a shared Container ID, which is the same idea as the
   Linux ancestor walk with none of the walking; it is a reader to write, not a
   design to redo.
-
----
-
-## Settings
-
-`$XDG_CONFIG_HOME/ardop/station.conf`, falling back to `$HOME/.config`, and
-`%APPDATA%\ardop\station.conf` on Windows. Plain `key=value` with `#` comments.
-
-**Unknown keys are preserved**, which is the rule that makes the format
-extensible: load reads everything and save writes everything back, so one part of
-the program adding a key cannot delete another's. A missing file is success — first
-run is not an error — and a malformed line is skipped and counted rather than
-being fatal, because one bad hand edit must not cost an operator their callsign.

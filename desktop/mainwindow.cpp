@@ -1832,8 +1832,7 @@ RadioPanel::Activity MainWindow::activity(const QString &detail) const
 		all << (t.busy ? tr("%1: the channel stayed busy") : tr("%1: no answer")).arg(t.gateway.label());
 	}
 	a.steps << A::Now;
-	for (int i = 0; i < m_queue.size(); i++)
-		a.steps << A::Ahead;
+	a.steps.append(QList<A::Step>(m_queue.size(), A::Ahead));
 	QStringList about;
 	if (!m_answered && !m_stopped && !m_queue.isEmpty())
 		about << tr("Next is %1.").arg(m_queue.first().call);

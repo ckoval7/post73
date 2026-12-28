@@ -64,55 +64,6 @@ bool ardop_mkdir_p(const char *path)
 	return true;
 }
 
-bool ardop_config_dir(const char *app, char *out, size_t cap)
-{
-	if (cap == 0)
-		return false;
-	out[0] = '\0';
-
-#ifdef _WIN32
-	const char *base = getenv("APPDATA");
-	if (!base || !*base)
-		return false;
-	if ((size_t)snprintf(out, cap, "%s\\%s", base, app) >= cap) {
-		out[0] = '\0';
-		return false;
-	}
-#else
-	const char *xdg = getenv("XDG_CONFIG_HOME");
-	int n;
-	if (xdg && *xdg) {
-		n = snprintf(out, cap, "%s/%s", xdg, app);
-	} else {
-		const char *home = getenv("HOME");
-		if (!home || !*home)
-			return false;
-		n = snprintf(out, cap, "%s/.config/%s", home, app);
-	}
-	if (n < 0 || (size_t)n >= cap) {
-		out[0] = '\0';
-		return false;
-	}
-#endif
-
-	if (!ardop_mkdir_p(out)) {
-		out[0] = '\0';
-		return false;
-	}
-	return true;
-}
-
-bool ardop_replace_file(const char *from, const char *to)
-{
-#ifdef _WIN32
-	/* MoveFileEx with REPLACE_EXISTING is the atomic-replace primitive;
-	 * plain rename() fails outright when the destination exists. */
-	return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-	return rename(from, to) == 0;
-#endif
-}
-
 /* --- sleeping and clocks --------------------------------------------------- */
 
 void ardop_sleep_ms(unsigned ms)

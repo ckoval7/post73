@@ -80,7 +80,7 @@ core is held to.
 | Path | What |
 |---|---|
 | [`core/`](core/) | The pure modem + protocol library: `codec` (frame table, Reed–Solomon, CRC, callsign/grid coding), `modem` (modulator, demodulator, sync, busy detector, FFT), `link` (the ARQ/FEC state machine). No I/O, no globals. |
-| [`shell/`](shell/) | The impure program around the core: the sans-I/O `runtime`, the single-clocked driver `loop`, the TCP host interface, the portable socket/system layer (`net`, `sys`), settings, and the platform layer — miniaudio, keying, device enumeration. See [`shell/README.md`](shell/README.md). |
+| [`shell/`](shell/) | The impure program around the core: the sans-I/O `runtime`, the single-clocked driver `loop`, the TCP host interface, the portable socket/system layer (`net`, `sys`), and the platform layer — miniaudio, keying, device enumeration. See [`shell/README.md`](shell/README.md). |
 | [`desktop/`](desktop/) | Post73 itself, which runs the modem and Pat. See [`desktop/README.md`](desktop/README.md). |
 | [`gui/`](gui/) | The part of ardopb's own window that Post73 uses: the reader for the modem's telemetry. |
 | [`test/`](test/) | In-process tests (`test/core`) and the frozen golden-vector corpus (`test/golden`). |

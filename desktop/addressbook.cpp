@@ -54,7 +54,7 @@ AddressBook::AddressBook(QWidget *parent) : QDialog(parent)
 	all->addWidget(hint);
 	all->addLayout(row);
 
-	auto enable = [=, this] {
+	auto enable = [this, remove, write] {
 		const bool on = m_table->currentRow() >= 0;
 		remove->setEnabled(on);
 		write->setEnabled(on);
@@ -83,7 +83,7 @@ AddressBook::AddressBook(QWidget *parent) : QDialog(parent)
 	connect(this, &QDialog::finished, this, &AddressBook::save);
 }
 
-void AddressBook::save()
+void AddressBook::save() const
 {
 	QJsonArray a;
 	for (int r = 0; r < m_table->rowCount(); r++) {

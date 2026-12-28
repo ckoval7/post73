@@ -50,12 +50,11 @@ static void sort_signals(const float *mag, int start, int stop, int num_bins,
 	float sorted[ARDOP_BUSY_MAG_BINS];
 	float sum1 = 0, sum2 = 0;
 	int num_to_sort = (stop - start) + 1;
-	int i;
 
 	memcpy(sorted, &mag[start], (size_t)num_to_sort * sizeof(float));
 	qsort(sorted, (size_t)num_to_sort, sizeof(float), compare_float);
 
-	for (i = num_to_sort - 1; i >= 0; i--) {
+	for (int i = num_to_sort - 1; i >= 0; i--) {
 		if (i >= (num_to_sort - num_bins))
 			sum1 += sorted[i];
 		else

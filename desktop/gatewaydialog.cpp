@@ -40,8 +40,8 @@ public:
 	}
 	const Gateway &at(int r) const { return m_list[r]; }
 	double chance(int r) const { return m_chance[r]; }   /* Below 0 if unknown. */
-	int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
-	int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : Columns; }
+	int rowCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : int(m_list.size()); }
+	int columnCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : Columns; }
 	QVariant data(const QModelIndex &i, int role) const override
 	{
 		const Gateway &g = m_list[i.row()];
@@ -504,7 +504,7 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	all->addLayout(form);
 	all->addLayout(buttons);
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-	connect(ok, &QPushButton::clicked, this, [=, this] {
+	connect(ok, &QPushButton::clicked, this, [this, call, freq, bw] {
 		bool number = false;
 		m_g.call = call->text().trimmed().toUpper();
 		m_g.dialKhz = freq->text().trimmed().toDouble(&number);

@@ -437,6 +437,8 @@ static void tlm_observe(void *ctx, const ardop_telemetry *t)
 	case ARDOP_TLM_AUDIO:
 		c->audio++;
 		break;
+	default:
+		break;
 	}
 }
 
