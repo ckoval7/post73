@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/telemetry.h"
 
 #include <string.h>

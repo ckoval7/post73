@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "websocket.h"
 
 #include <QHostAddress>
@@ -95,6 +97,7 @@ void WebSocket::onReadyRead()
 	if (!m_open && !readHandshake())
 		return;
 	while (m_open && readFrame()) {
+		/* readFrame() does the work. */
 	}
 }
 

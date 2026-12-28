@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #ifndef ARDOP_GUI_TELEMETRYCLIENT_H_
 #define ARDOP_GUI_TELEMETRYCLIENT_H_
 

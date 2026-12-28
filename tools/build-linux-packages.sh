@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 #
 # Build the Linux downloads, a .deb and an AppImage, for the kind of processor this
 # runs on:
@@ -14,7 +16,7 @@ set -euo pipefail
 SYSTEM=${SYSTEM:-debian:12}
 PAT_VERSION=v1.1.0
 
-if [ "${1:-}" != --inside ]; then
+if [[ "${1:-}" != --inside ]]; then
 	OUT=$(realpath -m "${1:?usage: build-linux-packages.sh OUTDIR [VERSION-NAME]}")
 	ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 	mkdir -p "$OUT"
@@ -39,11 +41,11 @@ make -j"$(nproc)" ardopb
 cmake -S desktop -B desktop/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build desktop/build
 
-[ -n "$NAME" ] || unset NAME
-[ -z "${NAME:-}" ] || export DEB_VERSION=${NAME/-/\~}   # 0.5.0~rc.1 comes before 0.5.0.
+[[ -n "$NAME" ]] || unset NAME
+[[ -z "${NAME:-}" ]] || export DEB_VERSION=${NAME/-/\~}   # 0.5.0~rc.1 comes before 0.5.0.
 tools/package-desktop-deb.sh /out
 tools/package-appimage.sh /out
-if [ -n "${NAME:-}" ]; then   # GitHub changes a ~ in a file name.
+if [[ -n "${NAME:-}" ]]; then   # GitHub changes a ~ in a file name.
 	mv "/out/post73_${DEB_VERSION}_$(dpkg --print-architecture).deb" \
 		"/out/post73_${NAME}_$(dpkg --print-architecture).deb"
 fi

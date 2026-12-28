@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/usbtopo.h"
 
 #include <stdio.h>
@@ -308,31 +309,16 @@ static size_t scan_class(const char *root, const char *cls, const char *prefix,
 		if (prefix && strncmp(e->d_name, prefix, strlen(prefix)) != 0)
 			continue;
 
-		/* The fixture trees the tests build are plain directories with a
-		 * "usbpath" file naming the device, because a test cannot create
-		 * the symlink farm the kernel does. The live reader prefers the
-		 * real link and falls back to that. */
+		/* Resolved, not read. The kernel stores these links relative and
+		 * short -- /sys/class/sound/card0/device is "../../../1-2.2:1.0"
+		 * -- so reading the link gives an interface name with no device
+		 * path above it, and the walk below has nothing to find.
+		 * realpath() puts the ancestry back. */
 		char link[1024], usbdev[128];
 		snprintf(link, sizeof link, "%s/%.255s/device", dir, e->d_name);
-
-		bool have = false;
-		char hint[1024];
-		snprintf(hint, sizeof hint, "%s/%.255s/usbpath", dir, e->d_name);
-		if (slurp(hint, usbdev, sizeof usbdev)) {
-			have = true;
-		} else {
-			/* Resolved, not read. The kernel stores these links
-			 * relative and short -- /sys/class/sound/card0/device is
-			 * "../../../1-2.2:1.0" -- so reading the link gives an
-			 * interface name with no device path above it, and the
-			 * walk below has nothing to find. realpath() puts the
-			 * ancestry back. */
-			char *abs = realpath(link, NULL);
-			if (abs) {
-				have = usb_device_of(abs, usbdev, sizeof usbdev);
-				free(abs);
-			}
-		}
+		char *abs = realpath(link, NULL);
+		bool have = abs && usb_device_of(abs, usbdev, sizeof usbdev);
+		free(abs);
 		if (!have)
 			continue;
 

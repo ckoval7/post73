@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QCompleter>
 #include <QDialog>
@@ -23,7 +25,7 @@ signals:
 	void writeTo(const QString &address);
 
 private:
-	void save();
+	void save() const;
 	QTableWidget *m_table;
 };
 

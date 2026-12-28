@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include "shell/backend_tci.h"
 
 #include <inttypes.h>
@@ -414,10 +416,12 @@ static void drain_tx(ardop_tci_backend *b)
 	}
 
 	double until = b->playout_end + b->tail_ms;
-	double now;
-	while (b->fault == ARDOP_FAULT_NONE
-	       && (now = (double)ardop_mono_ms()) < until)
+	while (b->fault == ARDOP_FAULT_NONE) {
+		double now = (double)ardop_mono_ms();
+		if (now >= until)
+			break;
 		pump(b, (int)(until - now) + 1);
+	}
 	b->flushing = false;
 }
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "link/datamodes.h"
 
 /**
@@ -55,6 +56,8 @@ const uint8_t *ardop_data_modes(int bw_hz, bool fsk_only, int tuning_range,
 		}
 		*len = COUNT(modes_2000_fm);
 		return modes_2000_fm;
+	default:
+		break;
 	}
 
 	*len = 0;
@@ -68,6 +71,7 @@ const uint8_t *ardop_shift_up_thresholds(int bw_hz, int tuning_range,
 	case 200:  return thr_200;
 	case 500:  return thr_500;
 	case 1000: return thr_1000;
+	default:   break;
 	}
 	/* Defaults to the 2000 table, per the original. */
 	if (tuning_range > 0 && !use_600_modes)

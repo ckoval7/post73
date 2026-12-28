@@ -1,31 +1,14 @@
 #! /usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
-Check the rebuilt core demodulator against the frozen golden recordings.
+Check the receiver against the frozen recordings.
 
-Where test_golden.py drives the inherited `ardopcf` binary, this drives the
-core: it runs each committed WAV through `core_decode_wav`, which pushes the
-samples through `ardop_demod_push` in receive-only mode (as `--decodewav`
-does), and compares the recovered frame against the manifest.  Real,
-recorded ardopcf audio -- including noise-degraded copies -- is thus an
-external oracle for the core RX chain.
+Runs each recording through a decode harness (see GOLDEN_DECODE_BIN below) and
+compares what comes out with the manifest.
 
-The conformance rule is asymmetric on purpose:
-
-  - The core must never emit a *wrong* decode.  A recovered frame whose type
-    or payload does not match the ground truth is always a failure.
-
-  - A *miss* (nothing recovered) is judged by context.  It is fine below the
-    strict SNR floor (the inherited decoder misses there too), and it is an
-    expected gap for the frame types the core does not yet decode (see
-    KNOWN_GAPS).  A miss on a required, supported frame is a failure.
-
-Getting the right bytes where the inherited *standard* decoder gave up is not
-a violation: the core's DSP and RS are already proven bit-identical to the
-standard reference functions, so a threshold frame that its SDFT decoder also
-recovers (and the core matches byte-for-byte) is within tolerance.
-
-Ground truth for each case is its clean `decode` result -- the bytes the frame
-was built from -- so a variant that decodes to anything else is caught.
+A wrong frame type or payload is always a failure. So is hearing nothing, unless
+the recording is so noisy that the manifest does not require it. A decode that
+the manifest records as failed may succeed, as long as the bytes are right.
 
 Usage:
     ./test_golden_core.py          check every frozen recording
@@ -41,15 +24,9 @@ import tempfile
 
 import ardop_golden as g
 
-# The decode harness to drive. Defaults to the pure-core core_decode_wav; set
-# GOLDEN_DECODE_BIN to shell_decode_wav to run the same check through the
-# assembled shell (make golden-shell). Both print the identical line format, so
-# the judging below is unchanged.
-# An explicit GOLDEN_DECODE_BIN is used verbatim -- the Makefile supplies the
-# .exe suffix there, since it is the side that knows the host. It may carry
-# arguments ("./resample_decode_wav -m 4"), so it is split like a command line
-# rather than treated as a single path.
-BIN = os.environ.get("GOLDEN_DECODE_BIN", g.tool("core_decode_wav"))
+# The harness to run, which the Makefile may give with arguments, such as
+# "./resample_decode_wav -r 8000".
+BIN = os.environ.get("GOLDEN_DECODE_BIN", g.tool("shell_decode_wav"))
 ARGV = shlex.split(BIN)
 
 # Frame types whose manifest payload is the *formatted host string* ardopcf
@@ -189,13 +166,13 @@ def main():
     args = parser.parse_args()
 
     if not os.path.exists(ARGV[0]):
-        sys.exit(f"{ARGV[0]} not found; run `make golden-core` (or make it first)")
+        sys.exit(f"{ARGV[0]} not found; run `make golden-shell`")
     if not os.path.exists(g.MANIFEST_PATH):
         sys.exit(f"no corpus at {g.MANIFEST_PATH}")
 
     manifest = g.load_manifest()
     cases = [c for c in manifest["cases"] if "audio" in c]
-    print(f"core demod vs {len(cases)} recorded case(s)"
+    print(f"receiver vs {len(cases)} recorded case(s)"
           f" ({sum(len(c['audio']) for c in cases)} variants)")
     print()
 
@@ -222,7 +199,7 @@ def main():
             print(f"  {n}. {msg}")
         return 1
 
-    print("\nCore demodulator matches the golden recordings.")
+    print("\nThe receiver matches the golden recordings.")
     return 0
 
 

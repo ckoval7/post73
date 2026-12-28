@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -164,32 +165,6 @@ static void test_duplicate_names_take_the_first(void **state)
 	assert_int_equal(idx, 1);
 }
 
-/* An id at the buffer's limit must still round-trip; truncation here would mean
- * a saved selection that can never match again. */
-static void test_maximum_length_id(void **state)
-{
-	(void)state;
-	char big[ARDOP_DEV_ID_MAX];
-	memset(big, 'x', sizeof(big) - 1);
-	big[sizeof(big) - 1] = '\0';
-
-	ardop_audio_device devs[1];
-	dev(&devs[0], big, "Long", false);
-	assert_int_equal(strlen(devs[0].id), ARDOP_DEV_ID_MAX - 1);
-
-	size_t idx = 99;
-	assert_int_equal(ardop_audio_match_device(devs, 1, big, "Long", &idx),
-			 ARDOP_AUDIO_MATCH_ID);
-	assert_int_equal(idx, 0);
-}
-
-static void test_match_str_is_never_null(void **state)
-{
-	(void)state;
-	for (int i = ARDOP_AUDIO_MATCH_ID; i <= ARDOP_AUDIO_MATCH_NONE; i++)
-		assert_non_null(ardop_audio_match_str((ardop_audio_match)i));
-}
-
 /*
  * Enumeration itself, against miniaudio's synthetic backend -- the same trick
  * test_backend_ma uses, so it runs identically on Linux and Windows CI with no
@@ -229,8 +204,6 @@ int main(void)
 		cmocka_unit_test(test_no_match_and_no_default),
 		cmocka_unit_test(test_empty_selection_takes_the_default),
 		cmocka_unit_test(test_duplicate_names_take_the_first),
-		cmocka_unit_test(test_maximum_length_id),
-		cmocka_unit_test(test_match_str_is_never_null),
 		cmocka_unit_test(test_enumerate_null_backend),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);

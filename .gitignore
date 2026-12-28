@@ -76,16 +76,11 @@ newArdopSampleArrays.c
 /.vscode/**
 /ardopb
 
-# host-client apps (built by `make apps`)
-/apps/ardop-cat
-/apps/ardop-chat
-/apps/ardop-pcap-dump
+# built by `make pcap-dump`
+/tools/ardop-pcap-dump
 
 # field-test session recordings (--log / GUI capture output)
 /capture/
-
-# the station application's spine harness (built by `make app`)
-/app/ardop-spine
 
 # measurement harness (built by `make memarq-bench`)
 /tools/memarq_bench
@@ -98,22 +93,12 @@ newArdopSampleArrays.c
 # test/tci
 __pycache__/
 
-# ThreadSanitizer stress binaries (test-ring-tsan / test-app-tsan)
+# ThreadSanitizer stress binary (test-ring-tsan)
 /test/core/stress_ring
-/test/core/stress_spine
 
-# Qt GUI build tree (cmake -S gui -B gui/build)
-/gui/build/
-
-# Release staging (tools/package-windows.sh, tools/package-linux.sh)
+# Release staging
 /dist/
-/ardopb-windows-*.zip
-/ardop-gui-windows-*.zip
-/ardopb-linux-*.tar.gz
 
-# Qt station app build tree (cmake -S app/ui -B app/ui/build)
-/app/ui/build/
-/libardop.a
 shell/build_id.stamp
 
 # Desktop app build tree (cmake -S desktop -B desktop/build)

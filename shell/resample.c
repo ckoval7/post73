@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/resample.h"
 
 #include <math.h>

@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFile>
@@ -25,24 +27,8 @@ int main(int argc, char **argv)
 	args.process(app);
 
 	Files::setIsolated(args.isSet(dir));
-	const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-	QString data = args.isSet(dir) ? args.value(dir) : base + "/post73";
-	/* This app was called Better ARDOP up to version 0.4. */
-	if (!args.isSet(dir)) {
-		switch (Files::adopt(base + "/better-ardop", data)) {
-		case Files::Adopt::Ready:
-			break;
-		case Files::Adopt::Busy:
-			QMessageBox::information(nullptr, "Post73",
-				QObject::tr("Better ARDOP, the earlier version of this app, is still running. "
-					    "Close it, then start Post73 again."));
-			return 0;
-		case Files::Adopt::Failed:
-			data = base + "/better-ardop";   /* Use it where it is, and try again next time. */
-			break;
-		}
-	}
-	Files::setDataDir(data);
+	Files::setDataDir(args.isSet(dir) ? args.value(dir)
+		: QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/post73");
 
 	/* The same look on Windows and Linux: Qt's own style, a light palette,
 	 * and style.qss on top. */

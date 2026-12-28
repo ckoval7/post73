@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #ifndef ARDOP_SHELL_RIGCTL_TCP_H_
 #define ARDOP_SHELL_RIGCTL_TCP_H_
 

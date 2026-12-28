@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QDateTime>
 #include <QJsonArray>
@@ -86,7 +88,7 @@ signals:
 private:
 	static QString inBox(const QString &box, const QString &mid = {}, const QString &file = {});
 	QNetworkRequest request(const QString &path) const;
-	void finish(QNetworkReply *r, Reply done);
+	void finish(QNetworkReply *r, const Reply &done) const;
 	void onMessage(const QJsonObject &o);
 
 	QNetworkAccessManager m_net;

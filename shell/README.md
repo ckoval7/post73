@@ -8,9 +8,8 @@ requires without contaminating it.
 Two halves that are worth telling apart:
 
 - **The sans-I/O runtime** — `runtime.c`, `loop.c`, `host.c`, `telemetry.c`,
-  `ring.c`, `resample.c`, `settings.c`, `fault.c`. Portable C11 with no
-  feature-test macros and no OS headers. This is the set the station application
-  links (`SHELL_OBJS` in the Makefile).
+  `ring.c`, `resample.c`, `fault.c`. Portable C11 with no
+  feature-test macros and no OS headers. This is `SHELL_OBJS` in the Makefile.
 - **The device and transport layer** — `backend_ma.c`, `ptt*.c`,
   `audio_devices.c`, `usbtopo.c`, `net.c`, `sys.c`, `host_tcp.c`,
   `telemetry_tcp.c`. Each gets exactly one feature-test macro, named exactly once
@@ -50,7 +49,7 @@ tree's `FixTiming`. It is also why a device rate that is not a whole multiple of
 `set_ptt` returns `void`, which is the right shape for a loop that should contain
 no policy. So a backend latches (`fault.h`) and whoever owns it polls. The
 reaction — abort the session, unkey, tell the operator, offer reselection — is
-application policy and lives in `app/`.
+for the program around it: `main.c` here, and Post73 above that.
 
 ### 5. `ardop_audio_enumerate` is not for the modem thread — *guidance*
 
@@ -150,16 +149,3 @@ something you can hand to somebody who owns a radio.
   device's functions under a shared Container ID, which is the same idea as the
   Linux ancestor walk with none of the walking; it is a reader to write, not a
   design to redo.
-
----
-
-## Settings
-
-`$XDG_CONFIG_HOME/ardop/station.conf`, falling back to `$HOME/.config`, and
-`%APPDATA%\ardop\station.conf` on Windows. Plain `key=value` with `#` comments.
-
-**Unknown keys are preserved**, which is the rule that makes the format
-extensible: load reads everything and save writes everything back, so one part of
-the program adding a key cannot delete another's. A missing file is success — first
-run is not an error — and a malformed line is skipped and counted rather than
-being fatal, because one bad hand edit must not cost an operator their callsign.

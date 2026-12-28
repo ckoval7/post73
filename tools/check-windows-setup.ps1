@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+# SPDX-License-Identifier: MIT
 # Installs a setup program for one user and for everyone, checks that the programs
 # start and that only one copy stays, and uninstalls it. With -Signed it also checks
 # every signature. For a CI machine: it needs an administrator, and replaces any copy

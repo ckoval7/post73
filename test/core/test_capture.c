@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -63,8 +64,7 @@ static void test_capture_frame_rx_failed_has_no_payload(void **state)
 	assert_null(out.payload);
 }
 
-/* The kind this format exists for: a leader that never resolves to a frame at
- * all -- previously invisible, per analysis/16 sec 12/13. */
+/* A leader, which may never turn into a frame. */
 static void test_capture_leader_roundtrip(void **state)
 {
 	(void)state;

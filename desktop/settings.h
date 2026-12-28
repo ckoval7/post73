@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -7,11 +9,6 @@
 /** Where the app keeps its files, and small helpers for reading them. */
 namespace Files {
 void setDataDir(const QString &dir);   /**< Call once, before anything else. */
-enum class Adopt { Ready, Busy, Failed };
-/** Gives the folder of the app's earlier name its new one, with all that is in it.
- *  Ready: it is done, or there was nothing to do. Busy: the app of that name is
- *  running. Failed: the old folder is as it was. */
-Adopt adopt(const QString &older, const QString &dir);
 QString path(const QString &name);
 bool isolated();                       /**< --data-dir was given. */
 void setIsolated(bool on);

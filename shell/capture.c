@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/capture.h"
 
 #include <stdio.h>
@@ -247,6 +248,7 @@ bool ardop_capture_parse_record(const uint8_t *buf, size_t avail,
 		return true;
 
 	case ARDOP_CAPTURE_PTT:
+	case ARDOP_CAPTURE_BUSY:
 		if (left < 1u)
 			return false;
 		out->flag = p[0] != 0;
@@ -256,12 +258,6 @@ bool ardop_capture_parse_record(const uint8_t *buf, size_t avail,
 		if (left < 2u)
 			return false;
 		out->bandwidth_hz = get_u16(p);
-		return true;
-
-	case ARDOP_CAPTURE_BUSY:
-		if (left < 1u)
-			return false;
-		out->flag = p[0] != 0;
 		return true;
 
 	case ARDOP_CAPTURE_RX_DATA:

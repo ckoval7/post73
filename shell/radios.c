@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "shell/radios.h"
 
 #include <stdio.h>

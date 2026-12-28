@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QAbstractTableModel>
 #include <QSortFilterProxyModel>
@@ -18,8 +20,8 @@ public:
 	int find(const QString &mid) const;
 	void markRead(int row, bool read);
 
-	int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
-	int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : Columns; }
+	int rowCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : int(m_list.size()); }
+	int columnCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : Columns; }
 	QVariant data(const QModelIndex &i, int role) const override;
 	QVariant headerData(int s, Qt::Orientation o, int role) const override;
 

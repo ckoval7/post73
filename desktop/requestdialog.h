@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QCheckBox>
 #include <QComboBox>
@@ -19,7 +21,7 @@
 class RequestDialog : public QDialog {
 	Q_OBJECT
 public:
-	RequestDialog(const Settings &s, QWidget *parent = nullptr);
+	explicit RequestDialog(const Settings &s, QWidget *parent = nullptr);
 	/** The message that asks for what was chosen. */
 	MailMessage message() const;
 
@@ -42,7 +44,7 @@ private:
 class PositionDialog : public QDialog {
 	Q_OBJECT
 public:
-	PositionDialog(const Settings &s, QWidget *parent = nullptr);
+	explicit PositionDialog(const Settings &s, QWidget *parent = nullptr);
 	double lat() const { return m_place.lat; }
 	double lon() const { return m_place.lon; }
 	QString comment() const { return m_comment->text().trimmed(); }
