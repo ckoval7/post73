@@ -363,7 +363,9 @@ static void notify_state(ardop_host_tcp *h, const ardop_runtime *rt)
 
 void ardop_host_tcp_service(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 {
-	if (h && h->obs && !h->announced) {
+	if (!h)
+		return;
+	if (h->obs && !h->announced) {
 		char detail[64];
 		snprintf(detail, sizeof detail, "%u (cmd), %u (data)",
 			 (unsigned)h->port, (unsigned)(h->port + 1));
@@ -380,15 +382,14 @@ void ardop_host_tcp_service(ardop_host_tcp *h, ardop_runtime *rt, uint64_t now)
 	service_cmd(h, rt, now);
 	/* A host that turned LISTEN on and then went away, perhaps in a crash,
 	 * must not leave a station that answers with nobody behind it. */
-	if (h && ardop_net_valid(h->cmd_fd) != h->attached) {
+	if (ardop_net_valid(h->cmd_fd) != h->attached) {
 		h->attached = !h->attached;
 		if (h->attached)
 			h->listening = listening;
 		else
 			rt->link.listening = h->listening;
 	}
-	if (h)
-		notify_state(h, rt);
+	notify_state(h, rt);
 }
 
 void ardop_host_tcp_observe(ardop_host_tcp *h, ardop_host_observer_fn fn,

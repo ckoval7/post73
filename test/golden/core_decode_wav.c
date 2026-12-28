@@ -167,6 +167,7 @@ int main(int argc, char **argv)
 	static ardop_rs rs;
 	if (!ardop_rs_init(&rs, kRSLens, NUM_RSLENS)) {
 		fprintf(stderr, "rs init failed\n");
+		free(samples);
 		free(buf);
 		return 2;
 	}
