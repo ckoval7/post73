@@ -4,8 +4,10 @@ For a radio connected by USB or a sound card interface, `ardopb` uses the sound
 card for audio and the radio's own CAT commands to key and tune it. You don't
 need Hamlib.
 
-We've run `make test-cat` only on Linux with simulated radios. We haven't
-tested CAT with a real radio yet.
+We've only run `make test-cat` on Linux, using simulated radios. On Windows,
+Kenwood CAT worked when we connected to Thetis's Kenwood CAT interface
+through virtual serial ports created with com0com. We haven't tried CAT with an Icom,
+Kenwood or Yaesu radio.
 
 ## Icom IC-7300 and IC-7300MK2
 
