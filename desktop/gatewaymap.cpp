@@ -204,7 +204,7 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 
 	for (int layer = 0; layer < 4; layer++) {
 		const bool filled = layer < 2;
-		QList<Shape> &shapes = layer == 0 ? m_land : m_lakes;
+		QList<QPainterPath> &shapes = layer == 0 ? m_land : m_lakes;
 		QList<Line> &outline = filled ? m_coast : layer == 2 ? m_borders : m_states;
 		quint32 lines = 0;
 		in >> lines;
@@ -217,8 +217,8 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 			if (!filled)
 				continue;
 			if (first || shapes.isEmpty())
-				shapes << Shape();
-			QPainterPath &path = shapes.last().path;
+				shapes << QPainterPath();
+			QPainterPath &path = shapes.last();
 			path.setFillRule(Qt::OddEvenFill);
 			path.addPolygon(points);
 			path.closeSubpath();
@@ -226,7 +226,6 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 			 * land around it is what is outside the line, not inside. */
 			if (aroundFar)
 				path.addEllipse(QPointF(0, 0), Projection::kFarthest, Projection::kFarthest);
-			shapes.last().bounds = path.boundingRect();
 		}
 	}
 }
@@ -389,10 +388,10 @@ void GatewayMap::drawOutlines(QPainter &p) const
 	t.scale(m_scale, m_scale);
 	t.translate(-m_center.x(), -m_center.y());
 	const QRectF view = t.inverted().mapRect(QRectF(rect()));
-	auto shapes = [&](const QList<Shape> &l, const QColor &c) {
-		for (const Shape &s : l)
-			if (s.bounds.intersects(view))
-				p.fillPath(s.path, c);
+	auto shapes = [&](const QList<QPainterPath> &l, const QColor &c) {
+		for (const QPainterPath &s : l)
+			if (s.boundingRect().intersects(view))
+				p.fillPath(s, c);
 	};
 	auto lines = [&](const QList<Line> &l, const QColor &c, double width, Qt::PenStyle style = Qt::SolidLine) {
 		QPen pen(c, width, style);

@@ -81,10 +81,6 @@ private:
 		QPolygonF points;
 		QRectF bounds;
 	};
-	struct Shape {
-		QPainterPath path;
-		QRectF bounds;
-	};
 	static void addLine(QList<Line> &to, const QPolygonF &points);
 	void loadOutlines(const Propagation::Place &home);
 	/** One line of the file. @p far is opposite the station, and @p aroundFar is whether it goes around that. */
@@ -110,7 +106,7 @@ private:
 	QString m_call, m_locator;
 	bool m_miles = true;
 	Projection m_projection;
-	QList<Shape> m_land, m_lakes;
+	QList<QPainterPath> m_land, m_lakes;
 	QList<Line> m_coast, m_seams, m_borders, m_states;
 
 	QList<MapStation> m_stations;      /* The least promising first, so the best are on top. */

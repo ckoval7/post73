@@ -36,7 +36,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ARDOPB="$HERE/ardopb"
 
-sink_exists() { pactl list short sinks 2>/dev/null | grep -qw "$1"; }
+sink_exists() {
+	local name="$1"
+	pactl list short sinks 2>/dev/null | grep -qw "$name"
+}
 
 # The cable rate. 12000 means the modem's resampler is the identity path. 48000 is
 # what a real sound card almost always gives, and 44100 what some radios' USB

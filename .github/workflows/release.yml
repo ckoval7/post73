@@ -143,10 +143,12 @@ jobs:
       - name: Check that they run
         run: |
           check() {
-            for system in "${@:2}"; do
-              echo "::group::$1 on $system"
+            local file=$1
+            shift
+            for system in "$@"; do
+              echo "::group::$file on $system"
               docker run --rm -v "$PWD:/post73:ro" "$system" \
-                /post73/tools/check-linux-package.sh "/post73/$1"
+                /post73/tools/check-linux-package.sh "/post73/$file"
               echo "::endgroup::"
             done
           }

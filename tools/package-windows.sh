@@ -57,8 +57,9 @@ VERSION=$(git describe --tags --always --dirty --match 'v*' 2>/dev/null || echo 
 
 # Both zips carry the project's own README and licence.
 stamp() {
-	printf '%s\n' "$VERSION" > "$1/VERSION"
-	cp README.md LICENSE "$1/" 2>/dev/null || true
+	local dir=$1
+	printf '%s\n' "$VERSION" > "$dir/VERSION"
+	cp README.md LICENSE "$dir/" 2>/dev/null || true
 }
 
 # --- the modem ------------------------------------------------------------
