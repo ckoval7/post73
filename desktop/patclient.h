@@ -72,7 +72,8 @@ public:
 	QUrl formViewUrl(const QString &box, const QString &mid, const QString &file) const;
 	void check(const QUrl &url, Reply done);         /**< Whether Pat can show it. */
 
-	void sendPosition(double lat, double lon, const QString &comment, Reply done);
+	/** @p when is the time on the report. */
+	void sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, Reply done);
 
 	void connectTo(const QString &url, Reply done);  /**< Answers when the session is over. */
 	void disconnectNow(bool hard);

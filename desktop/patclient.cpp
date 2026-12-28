@@ -304,12 +304,15 @@ QUrl PatClient::formViewUrl(const QString &box, const QString &mid, const QStrin
 
 void PatClient::check(const QUrl &url, Reply done) { finish(m_net.get(QNetworkRequest(url)), done); }
 
-void PatClient::sendPosition(double lat, double lon, const QString &comment, Reply done)
+void PatClient::sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, Reply done)
 {
+	/* Pat leaves out N, S, E or W at exactly 0. */
+	const auto placed = [](double v) { return v == 0 ? 1e-9 : v; };
 	QNetworkRequest q = request("posreport");
 	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-	finish(m_net.post(q, QJsonDocument(QJsonObject {{"lat", lat}, {"lon", lon}, {"comment", comment}})
-				     .toJson(QJsonDocument::Compact)), done);
+	finish(m_net.post(q, QJsonDocument(QJsonObject {
+		{"date", when.toUTC().toString(Qt::ISODate)}, {"lat", placed(lat)}, {"lon", placed(lon)},
+		{"comment", comment}}).toJson(QJsonDocument::Compact)), done);
 }
 
 void PatClient::connectTo(const QString &url, Reply done)

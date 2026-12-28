@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QVBoxLayout>
 #include <cmath>
@@ -31,11 +32,6 @@ const struct { const char *name, *what; bool on; } kWeather[] = {
 	{QT_TRANSLATE_NOOP("RequestDialog", "Waves"), "WAVES", false},
 };
 
-QString degrees(double v, char plus, char minus)
-{
-	return QString::number(std::abs(v), 'f', 4) + QChar(0xb0) + ' ' + QLatin1Char(v < 0 ? minus : plus);
-}
-
 QLabel *caption(const QString &text)
 {
 	auto *l = new QLabel(text);
@@ -43,27 +39,6 @@ QLabel *caption(const QString &text)
 	l->setWordWrap(true);
 	return l;
 }
-}
-
-bool parsePlace(const QString &text, double *lat, double *lon)
-{
-	static const QRegularExpression grid("^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$"),
-		pair("^([+-]?\\d+(?:\\.\\d+)?)\\s*[, ]\\s*([+-]?\\d+(?:\\.\\d+)?)$");
-	const QString t = text.trimmed();
-	if (const auto m = pair.match(t); m.hasMatch()) {
-		*lat = m.captured(1).toDouble();
-		*lon = m.captured(2).toDouble();
-		return std::abs(*lat) <= 90 && std::abs(*lon) <= 180;
-	}
-	if (!grid.match(t).hasMatch())
-		return false;
-	const QByteArray g = t.toUpper().toLatin1();
-	*lon = (g[0] - 'A') * 20 - 180 + (g[2] - '0') * 2;
-	*lat = (g[1] - 'A') * 10 - 90 + (g[3] - '0');
-	/* The middle of the square. */
-	*lon += g.size() > 4 ? (g[4] - 'A' + 0.5) / 12 : 1;
-	*lat += g.size() > 4 ? (g[5] - 'A' + 0.5) / 24 : 0.5;
-	return true;
 }
 
 QString RequestDialog::gribRequest(double lat, double lon, int reach, const QString &spacing, int days,
@@ -242,39 +217,167 @@ MailMessage RequestDialog::message() const
 PositionDialog::PositionDialog(const Settings &s, QWidget *parent) : QDialog(parent)
 {
 	setWindowTitle(tr("Send position report"));
-	setMinimumWidth(500);
-	m_where = new QLineEdit(s.locator);
-	m_where->setToolTip(tr("A grid square, or latitude and longitude such as 47.61, -122.33"));
+	setMinimumWidth(560);
+	const QJsonObject last = Files::read(Files::path("position.json")).object();
+	m_useGrid = new QRadioButton(tr("&Grid square"));
+	m_useExact = new QRadioButton(tr("&Latitude and longitude"));
+	m_grid = new QLineEdit(s.locator);
+	m_grid->setAccessibleName(tr("Grid square"));
+	m_lat = new QLineEdit(last["lat"].toString());
+	m_lat->setPlaceholderText(tr("Such as 47.61"));
+	m_lat->setAccessibleName(tr("Latitude"));
+	m_lon = new QLineEdit(last["lon"].toString());
+	m_lon->setPlaceholderText(tr("Such as -122.33"));
+	m_lon->setAccessibleName(tr("Longitude"));
+	const QString how = tr("You can type 47.61, 47 36.6 N or 47 36 36 N. South and west are negative, "
+			       "or end in S or W. You can also paste both numbers at once.");
+	m_lat->setToolTip(how);
+	m_lon->setToolTip(how);
+	(last["exact"].toBool() ? m_useExact : m_useGrid)->setChecked(true);
 	m_comment = new QLineEdit;
 	m_comment->setMaxLength(80);
 	m_comment->setPlaceholderText(tr("Optional"));
+	auto *comment = new QLabel(tr("&Comment"));
+	comment->setBuddy(m_comment);
 	m_shown = caption({});
-	auto *f = new QFormLayout;
-	f->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	m_shown->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	m_shown->ensurePolished();
+	/* Room for both lines, so nothing is cut off when it changes. */
+	m_shown->setMinimumHeight(2 * m_shown->fontMetrics().lineSpacing() + 2);
+	auto *f = new QGridLayout;
 	f->setHorizontalSpacing(14);
 	f->setVerticalSpacing(10);
-	f->addRow(tr("&Position"), m_where);
-	f->addRow(QString(), m_shown);
-	f->addRow(tr("&Comment"), m_comment);
+	f->addWidget(m_useGrid, 0, 0);
+	f->addWidget(m_grid, 0, 1, 1, 2);
+	f->addWidget(m_useExact, 1, 0);
+	f->addWidget(m_lat, 1, 1);
+	f->addWidget(m_lon, 1, 2);
+	f->addWidget(m_shown, 2, 1, 1, 2);
+	f->addWidget(comment, 3, 0);
+	f->addWidget(m_comment, 3, 1, 1, 2);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
 	m_ok = buttons->addButton(tr("Put in outbox"), QDialogButtonBox::AcceptRole);
 	m_ok->setProperty("kind", "primary");
-	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+		Files::write(Files::path("position.json"), QJsonDocument(QJsonObject {
+			{"exact", m_useExact->isChecked()}, {"lat", m_lat->text()}, {"lon", m_lon->text()}}));
+		accept();
+	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	auto *all = new QVBoxLayout(this);
 	all->setContentsMargins(22, 18, 22, 18);
 	all->setSpacing(14);
 	all->addLayout(f);
-	all->addWidget(caption(tr("Winlink publishes your position, callsign and comment on a public map.")));
+	all->addWidget(caption(tr("Winlink publishes your position, callsign and comment on a public map. "
+				"If you don't want to be too exact, use your grid square or fewer decimals. "
+				"With two decimals, such as 47.61, the map shows you to within about %1.")
+				     .arg(s.distance(1))));
 	all->addWidget(buttons);
-	connect(m_where, &QLineEdit::textChanged, this, &PositionDialog::read);
+	connect(m_useExact, &QRadioButton::toggled, this, &PositionDialog::read);
+	connect(m_grid, &QLineEdit::textEdited, this, [this] { m_useGrid->setChecked(true); read(); });
+	for (QLineEdit *e : {m_lat, m_lon})
+		connect(e, &QLineEdit::textEdited, this, [this](const QString &text) {
+			m_useExact->setChecked(true);
+			/* Both at once, as maps copy them. Someone typing goes on in the second. */
+			double lat, lon;
+			if (text.count(',') == 1 && parsePlace(text, &lat, &lon)) {
+				m_lat->setText(text.section(',', 0, 0).trimmed());
+				m_lon->setText(text.section(',', 1).trimmed());
+				m_lon->setFocus();
+				m_lon->end(false);
+			}
+			read();
+		});
+	(m_useExact->isChecked() ? m_lat : m_grid)->setFocus();
 	read();
 }
 
 void PositionDialog::read()
 {
-	const bool ok = parsePlace(m_where->text(), &m_place.lat, &m_place.lon);
+	const bool exact = m_useExact->isChecked();
+	double lat = 0, lon = 0;
+	const bool ok = exact ? parseCoordinate(m_lat->text(), true, &lat) && parseCoordinate(m_lon->text(), false, &lon)
+			      : parsePlace(m_grid->text(), &lat, &lon) && !m_grid->text().contains(',')
+					&& m_grid->text().trimmed().at(0).isLetter();
+	m_place = {reportable(lat), reportable(lon)};
 	m_ok->setEnabled(ok);
-	m_shown->setText(ok ? degrees(m_place.lat, 'N', 'S') + ", " + degrees(m_place.lon, 'E', 'W')
-			    : tr("Enter a grid square, or latitude and longitude such as 47.61, -122.33."));
+	if (!ok) {
+		m_shown->setText(exact ? tr("Enter your latitude and longitude, such as 47.61 and -122.33.")
+				       : tr("Enter a grid square, such as CN87uo."));
+		return;
+	}
+	const QString place = coordinateText(m_place.lat, true) + ", " + coordinateText(m_place.lon, false);
+	m_shown->setText(tr("Post73 will send %1.").arg(place)
+			 + (exact ? QString() : ' ' + tr("That's the middle of %1.").arg(m_grid->text().trimmed())));
+}
+
+DeletePositionDialog::DeletePositionDialog(const QList<PositionReport> &reports, QWidget *parent)
+	: QDialog(parent), m_reports(reports)
+{
+	setWindowTitle(tr("Delete a position report"));
+	resize(720, 420);
+	m_table = new QTableWidget(int(reports.size()), 4);
+	m_table->setHorizontalHeaderLabels({tr("Time (UTC)"), tr("Position"), tr("Comment"), tr("Status")});
+	m_table->setAccessibleName(tr("Position reports"));
+	QHeaderView *h = m_table->horizontalHeader();
+	h->setSectionResizeMode(QHeaderView::ResizeToContents);
+	h->setSectionResizeMode(2, QHeaderView::Stretch);
+	h->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	m_table->verticalHeader()->hide();
+	m_table->verticalHeader()->setDefaultSectionSize(34);
+	m_table->setShowGrid(false);
+	m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+	m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	const QString states[] = {tr("In the outbox"), tr("Sent"), tr("Deletion in the outbox"), tr("Deletion sent")};
+	for (int r = 0; r < reports.size(); r++) {
+		const PositionReport &p = reports[r];
+		const QString cells[] = {p.when.toString("yyyy-MM-dd HH:mm"),
+					 coordinateText(p.lat, true) + ", " + coordinateText(p.lon, false),
+					 p.comment, states[p.state]};
+		for (int c = 0; c < 4; c++)
+			m_table->setItem(r, c, new QTableWidgetItem(cells[c]));
+	}
+	m_about = caption({});
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+	m_ok = buttons->addButton(tr("Delete report"), QDialogButtonBox::AcceptRole);
+	m_ok->setProperty("kind", "primary");
+	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+	auto *all = new QVBoxLayout(this);
+	all->setContentsMargins(20, 16, 20, 16);
+	all->setSpacing(12);
+	all->addWidget(m_table, 1);
+	all->addWidget(m_about);
+	all->addWidget(buttons);
+	connect(m_table, &QTableWidget::itemSelectionChanged, this, &DeletePositionDialog::explain);
+	explain();
+}
+
+PositionReport DeletePositionDialog::chosen() const
+{
+	const int row = m_table->currentRow();
+	return row >= 0 && !m_table->selectedItems().isEmpty() ? m_reports[row] : PositionReport();
+}
+
+void DeletePositionDialog::explain()
+{
+	const PositionReport p = chosen();
+	const bool any = !p.mid.isEmpty();
+	m_ok->setEnabled(any && p.state != PositionReport::DeleteWaiting);
+	if (m_reports.isEmpty())
+		m_about->setText(tr("Post73 didn't find any position reports in your mail. It can only delete a report "
+				    "if you still have the message you sent."));
+	else if (!any)
+		m_about->setText(tr("Choose the report you want to delete."));
+	else if (p.state == PositionReport::Waiting)
+		m_about->setText(tr("Post73 hasn't sent this report yet, so it will just take it out of the outbox."));
+	else if (p.state == PositionReport::DeleteWaiting)
+		m_about->setText(tr("Post73 will ask Winlink to delete this report the next time you connect."));
+	else if (p.state == PositionReport::DeleteSent)
+		m_about->setText(tr("You've already asked Winlink to delete this report. If it's still on Winlink's map, "
+				    "you can ask again."));
+	else
+		m_about->setText(tr("Post73 will put a request in the outbox, and Winlink gets it the next time you connect. "
+				    "It's the same report with the comment DELETE."));
 }
