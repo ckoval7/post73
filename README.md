@@ -74,7 +74,7 @@ As of December 2026:
 | | |
 |---|---|
 | Thetis on Windows, with a real radio | Audio, tuning and keying all worked. |
-| Winlink gateways over the air, with ARDOP | We connected to a few gateways and sent and received mail through one of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
+| Winlink gateways over the air, with ARDOP | We connected to a few gateways, and sent and received mail through two of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
 | Kenwood CAT, on Windows | We tested Kenwood CAT with Thetis over com0com virtual ports. It worked, but we haven't tried it with a Kenwood radio. |
 | Icom, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
