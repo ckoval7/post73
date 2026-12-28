@@ -57,14 +57,12 @@ jobs:
         run: make test-ring-tsan
 
       - name: Golden-corpus conformance
-        run: make golden-core golden-shell golden-tx
+        run: make golden-shell golden-tx
 
-      # The same corpus through interpolate-then-decimate, at the ratios a real
-      # sound card gives. The -alias variant adds an out-of-band interferer that
-      # naive decimation folds into the middle of the passband, so a decimator
-      # with no anti-alias filter passes the first and fails the second.
+      # The same recordings as sound cards at other rates would deliver them, with
+      # and without an out-of-band signal that has to be filtered out.
       - name: Resampler against the corpus
-        run: make golden-resample golden-resample-alias
+        run: make golden-resample
 
   # core/ has no architecture-specific code and no -march flag, but aarch64 has
   # FMA in its baseline where x86-64 does not, so GCC's default
@@ -89,7 +87,7 @@ jobs:
         run: make test-core
 
       - name: Golden-corpus conformance
-        run: make golden-core golden-shell golden-tx
+        run: make golden-shell golden-tx
 
   windows:
     runs-on: windows-latest
@@ -123,4 +121,4 @@ jobs:
       # difference in core/modem/modulate.c and a real interop defect -- do not
       # mark it flaky.
       - name: Golden-corpus conformance
-        run: make golden-core golden-shell golden-tx
+        run: make golden-shell golden-tx

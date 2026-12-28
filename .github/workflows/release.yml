@@ -56,7 +56,7 @@ jobs:
         run: |
           make -j"$(nproc)" ardopb
           make test-core
-          make golden-core golden-shell golden-tx
+          make golden-shell golden-tx
 
       # Ten minutes, against two for all the rest. GitHub forgets a cache after a week
       # without use, and a tag sees only its own and those of main. Otherwise it is

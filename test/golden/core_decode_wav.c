@@ -1,25 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * core_decode_wav -- decode a WAV through the rebuilt core demodulator.
+ * core_decode_wav -- decode a WAV through the demodulator alone, to find frames in
+ * a recording for add_field_case.py. Not a test.
  *
- * Reads a mono 16-bit PCM WAV at 12000 Hz, pushes it through
- * `ardop_demod_push` in receive-only (RXO) mode -- the same session-independent
- * frame-type acceptance that `--decodewav` uses -- and prints every recovered
- * frame as one line:
+ * Takes a mono 16-bit 12000 Hz WAV and prints a line for every decoded frame:
  *
- *     <frame_type_name>\t<payload_hex>
+ *     <frame_type_name>\t<quality>\t<payload_hex>
  *
- * A control frame with no payload prints an empty hex field. If nothing
- * decodes, nothing is printed. This is the C half of the golden-WAV
- * conformance check: `test_golden_core.py` gunzips each frozen recording,
- * feeds it here, and compares the output to the manifest's decode result --
- * making the real, recorded ardopcf audio an external oracle for the core RX
- * chain. See test/golden/README.md.
- *
- * The harness is pure core: it links only core/ objects. The candidate
- * frame-type set is built from the core frame table (every byte that names a
- * valid type), which is exactly the inherited `bytValidFrameTypesALL` set --
- * RXO decode minimises distance over it, so only the set matters, not order.
+ * With CORE_DECODE_DEBUG set it also shows, on stderr, at which sample each leader
+ * and frame was found.
  */
 
 #include <stdint.h>

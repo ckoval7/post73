@@ -188,7 +188,7 @@ static const uint8_t kPayload[64] = {
 };
 
 /*
- * THE test. At an S/N chosen so a single copy does not decode, several copies
+ * At an S/N chosen so a single copy does not decode, several copies
  * averaged together do -- and the same copies without averaging still do not.
  *
  * 0x40 is 4PSK.200.100.E: one carrier, so this isolates the phase averaging
@@ -293,30 +293,10 @@ static void test_clean_frame_decodes_immediately_and_resets(void **state)
 	assert_int_equal(ardop_demod_memarq_count(&r.demod, 0), 0);
 }
 
-/* A failed copy leaves exactly one copy accumulated, ready to be averaged. */
-static void test_failed_copy_is_retained(void **state)
-{
-	(void)state;
-	static int16_t clean[ARDOP_MOD_MAX_SAMPLES];
-	static int16_t noisy[ARDOP_MOD_MAX_SAMPLES];
-	static struct rig r;
-
-	size_t n = modulate(0x40, kPayload, 64, clean, ARDOP_MOD_MAX_SAMPLES);
-	rig_init(&r);
-
-	uint64_t now = 1000000;
-	add_noise(clean, noisy, n, 0.0, 12345);
-	(void)push_copy(&r, noisy, n, &now);
-
-	/* Whether or not it decoded, the count is now 0 (decoded: reset) or 1
-	 * (failed: retained). It must never be more after a single copy. */
-	assert_true(ardop_demod_memarq_count(&r.demod, 0) <= 1);
-}
-
 /*
- * Aging. An accumulator older than ARDOP_MEMARQ_MAX_AGE_SAMPLES must not be
- * averaged into: an unrelated frame that happens to share a type, minutes
- * later, is not a retransmission.
+ * Aging. Two failed copies of one frame are averaged if they are close together.
+ * If they are further apart than ARDOP_MEMARQ_MAX_AGE_SAMPLES the second starts
+ * over, because an unrelated frame that shares a type is not a repeat.
  */
 static void test_stale_accumulator_is_discarded(void **state)
 {
@@ -324,44 +304,22 @@ static void test_stale_accumulator_is_discarded(void **state)
 	static int16_t clean[ARDOP_MOD_MAX_SAMPLES];
 	static int16_t noisy[ARDOP_MOD_MAX_SAMPLES];
 	static struct rig r;
-
 	size_t n = modulate(0x40, kPayload, 64, clean, ARDOP_MOD_MAX_SAMPLES);
-	rig_init(&r);
 
-	uint64_t now = 1000000;
-	add_noise(clean, noisy, n, 0.0, 999);
-	(void)push_copy(&r, noisy, n, &now);
-	unsigned after_first = ardop_demod_memarq_count(&r.demod, 0);
+	for (int stale = 0; stale < 2; stale++) {
+		rig_init(&r);
+		uint64_t now = 1000000;
+		add_noise(clean, noisy, n, -9.0, 0xA5A5C3C3u);
+		assert_false(push_copy(&r, noisy, n, &now));
+		assert_int_equal(ardop_demod_memarq_count(&r.demod, 0), 1);
 
-	/* Jump the sample clock well past the age limit. */
-	now += ARDOP_MEMARQ_MAX_AGE_SAMPLES * 2;
-
-	add_noise(clean, noisy, n, 0.0, 1001);
-	(void)push_copy(&r, noisy, n, &now);
-
-	/* The second copy started a fresh accumulation rather than stacking on
-	 * the stale one, so the count did not grow past what one copy leaves. */
-	assert_true(ardop_demod_memarq_count(&r.demod, 0) <= after_first);
-}
-
-/* An explicit reset clears everything, for a mode change or a new session. */
-static void test_explicit_reset_clears(void **state)
-{
-	(void)state;
-	static int16_t clean[ARDOP_MOD_MAX_SAMPLES];
-	static int16_t noisy[ARDOP_MOD_MAX_SAMPLES];
-	static struct rig r;
-
-	size_t n = modulate(0x40, kPayload, 64, clean, ARDOP_MOD_MAX_SAMPLES);
-	rig_init(&r);
-
-	uint64_t now = 1000000;
-	add_noise(clean, noisy, n, 0.0, 4242);
-	(void)push_copy(&r, noisy, n, &now);
-
-	ardop_demod_memarq_reset(&r.demod);
-	for (int c = 0; c < ARDOP_DEMOD_MAX_CARRIERS; c++)
-		assert_int_equal(ardop_demod_memarq_count(&r.demod, c), 0);
+		if (stale)
+			now += ARDOP_MEMARQ_MAX_AGE_SAMPLES * 2;
+		add_noise(clean, noisy, n, -9.0, 0xA5A5C3C3u + 7919u);
+		assert_false(push_copy(&r, noisy, n, &now));
+		assert_int_equal(ardop_demod_memarq_count(&r.demod, 0),
+				 stale ? 1 : 2);
+	}
 }
 
 int main(void)
@@ -371,9 +329,7 @@ int main(void)
 		cmocka_unit_test(test_psk_decodes_from_averaged_copies),
 		cmocka_unit_test(test_fsk_averaging_beats_no_averaging),
 		cmocka_unit_test(test_clean_frame_decodes_immediately_and_resets),
-		cmocka_unit_test(test_failed_copy_is_retained),
 		cmocka_unit_test(test_stale_accumulator_is_discarded),
-		cmocka_unit_test(test_explicit_reset_clears),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

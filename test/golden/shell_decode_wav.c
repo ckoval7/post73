@@ -1,20 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * shell_decode_wav -- decode a WAV through the assembled rebuilt *shell*.
+ * shell_decode_wav -- decode a WAV through the whole receiver.
  *
- * Where core_decode_wav pushes samples straight through `ardop_demod_push`,
- * this drives the whole shell path the running program uses: it feeds the WAV
- * to `ardop_runtime_rx` (which runs the demod, steps the link in receive-only
- * mode, and emits observations) and reconstructs each decoded frame from the
- * ARDOP_OBS_RX_FRAME / ARDOP_OBS_RX_DATA stream. The output is byte-for-byte
- * the same one-line-per-frame format core_decode_wav prints:
+ * Feeds the WAV to `ardop_runtime_rx`, as the running program does with captured
+ * audio, in receive-only mode, and prints a line for every decoded frame:
  *
  *     <frame_type_name>\t<quality>\t<payload_hex>
  *
- * so test_golden_core.py judges it against the manifest unchanged (run with
- * GOLDEN_DECODE_BIN=shell_decode_wav). Passing proves the shell wires the
- * demodulator -- runtime, link (RXO), observer -- exactly as the core does, on
- * real recorded ardopcf audio. See test/golden/README.md and analysis/13 W3.
+ * test_golden_core.py compares that with the manifest. See README.md.
  */
 
 #include <stdio.h>

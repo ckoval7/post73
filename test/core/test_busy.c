@@ -27,24 +27,18 @@ static bool run(const float *mag, int calls)
 	return busy;
 }
 
-/* This once sorted those 201 bins in a buffer of 200. AddressSanitizer reports
- * that; a plain build may not. */
-static void test_widest_search_on_a_flat_band_is_clear(void **state)
+/* A flat band is clear, and one signal makes it busy, even in the last bins
+ * that are searched. */
+static void test_widest_search_covers_its_edge(void **state)
 {
 	(void)state;
 	float mag[ARDOP_BUSY_MAG_BINS];
 	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
 		mag[i] = 1.0f;
 	assert_false(run(mag, 10));
-}
 
-/* The signal sits in the last bins searched, so it counts only if they do. */
-static void test_widest_search_hears_a_signal_at_the_edge(void **state)
-{
-	(void)state;
-	float mag[ARDOP_BUSY_MAG_BINS];
-	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
-		mag[i] = i >= 196 && i <= 203 ? 1000.0f : 1.0f;
+	for (int i = 196; i <= 203; i++)
+		mag[i] = 1000.0f;
 	assert_true(run(mag, 10));
 }
 
@@ -52,8 +46,7 @@ int main(void)
 {
 	ardop_test_setup();
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(test_widest_search_on_a_flat_band_is_clear),
-		cmocka_unit_test(test_widest_search_hears_a_signal_at_the_edge),
+		cmocka_unit_test(test_widest_search_covers_its_edge),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -64,10 +65,8 @@ static void test_wav_header_matches_golden_format(void **state)
 	remove(path);
 }
 
-/* The header is re-patched after every append, not just at close -- proving
- * this is what makes a killed-mid-recording file still valid (verified live
- * against the real ardopb binary; this test proves the mechanism the field
- * test relies on). */
+/* The header is right after every append, not just at the end, so a recording can
+ * still be played if the program is killed. */
 static void test_header_repatches_after_every_append(void **state)
 {
 	(void)state;

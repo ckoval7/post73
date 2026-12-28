@@ -1,40 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * resample_decode_wav -- decode the golden corpus the way a 48 kHz sound card
- * would deliver it.
- *
- * analysis/15's exit criteria ask that "a 48 kHz device decimated to 12 kHz
- * decodes the golden corpus at the same rates as a native 12 kHz device". That
- * was never tested: test/core/test_resample.c has eight good cases and every one
- * of them is a synthetic tone, so the anti-alias filter had never met a
- * modulated ARDOP frame.
- *
- * This interpolates the frozen 12 kHz recording up to -r RATE -- which is what a
- * card running at that rate delivers when it captures that same analogue signal,
- * band-limited -- then decimates it back and decodes. Output is byte-for-byte
- * the format core_decode_wav prints, so test_golden_core.py judges it unchanged
- * via GOLDEN_DECODE_BIN.
+ * resample_decode_wav -- decode a WAV as a sound card at another rate would
+ * deliver it.
  *
  *     resample_decode_wav [-r RATE] [-alias] file.wav
  *
- * With -alias an out-of-band interferer is added at the high rate, at a
- * frequency naive decimation folds to exactly 1500 Hz -- dead centre of the
- * ARDOP passband. A decimator that just drops samples passes the plain
- * run and fails this one; the Kaiser low-pass puts the interferer more than
- * 60 dB down. That is the test that actually exercises the anti-alias claim.
+ * Interpolates the 12 kHz recording up to RATE, brings it back down as the sound
+ * card backend does, and decodes it. The output is that of shell_decode_wav.
  *
- * That the interferer is *loud enough to matter* was checked rather than
- * assumed: moving the same -10 dBFS tone to 1500 Hz, where no filter can remove
- * it, drops the corpus from 17 passing checks to 4. So the out-of-band version
- * passing is the filter doing its job, not the tone being inaudible.
+ * -alias adds a strong tone at RATE that dropping samples without a filter would
+ * fold to 1500 Hz, the middle of the passband. The same tone put at 1500 Hz to
+ * begin with, where no filter can remove it, spoils most of the recordings.
  *
- * ## What this does not prove
- *
- * The high-rate stream is synthesised by *our own* interpolator, so this shows
- * the decimator recovers what that interpolator produced and rejects a known
- * out-of-band tone. It does not show that a real sound card's 48 kHz stream
- * decodes. That claim belongs to a loopback run over real cables, and it stays
- * manual.
+ * The interpolator is our own, so this doesn't show that a real card's audio
+ * decodes.
  */
 
 #include <math.h>

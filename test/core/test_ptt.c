@@ -20,15 +20,10 @@
 /*
  * Keying.
  *
- * `shell/ptt.c` has claimed since it was written that "the rigctld path ... is
- * tested against a scripted fake server on localhost". It was not; there was no
- * PTT test of any kind. This is that file.
- *
- * Everything here runs with no radio and no interface, because everything that
- * *can* be decided without one is a pure function: the specification grammar,
+ * What can be decided with no radio and no interface: the specification grammar,
  * the CAT frames and their replies, the CM108 report bytes, the chip table and
- * the auto-selection policy. What is left touching a device is a serial write
- * and a HID write, and those are the parts honestly marked untested.
+ * the auto-selection policy. `make test-cat` keys simulated radios over a serial
+ * port and flrig. The rigctld exchange and the HID write are not tested.
  */
 
 /* --- the specification grammar --------------------------------------------- */
@@ -55,7 +50,7 @@ static void test_parse_basic_methods(void **state)
 	assert_int_equal(c.method, ARDOP_PTT_SERIAL_DTR);
 	assert_string_equal(c.target, "/dev/ttyS1");
 
-	/* A bare path is what --ptt used to take, and still works. */
+	/* A bare path means RTS. */
 	assert_true(ardop_ptt_parse("/dev/ttyUSB1", &c));
 	assert_int_equal(c.method, ARDOP_PTT_SERIAL_RTS);
 	assert_string_equal(c.target, "/dev/ttyUSB1");
@@ -81,11 +76,7 @@ static void test_parse_rigctld_including_ipv6(void **state)
 	assert_string_equal(c.target, "1.2.3.4");
 	assert_int_equal(c.port, 4533);
 
-	/*
-	 * An IPv6 literal is full of colons, so splitting on the last one turned
-	 * "rigctld:::1" into host ":" port 1 -- a connection to nowhere, reported
-	 * as a keying failure. The bracketed form is the fix.
-	 */
+	/* An IPv6 address is full of colons, so it goes in brackets. */
 	assert_true(ardop_ptt_parse("rigctld:[::1]:4532", &c));
 	assert_string_equal(c.target, "::1");
 	assert_int_equal(c.port, 4532);
@@ -176,7 +167,7 @@ static void test_parse_cm108(void **state)
 	assert_false(ardop_ptt_parse("cm108:auto+0", &c));
 	assert_false(ardop_ptt_parse("cm108:auto+9", &c));
 
-	/* GPIO keying is still refused, and says what to use instead. */
+	/* GPIO pins of the computer itself are not supported. */
 	assert_false(ardop_ptt_parse("gpio:17", &c));
 }
 
@@ -293,14 +284,6 @@ static void test_cat_replies(void **state)
 			 ARDOP_CAT_ACK);
 }
 
-/* --- CM108 ----------------------------------------------------------------- */
-
-/*
- * Five bytes, not four. direwolf's cm108.c writes the fifth with the comment
- * "Writing 5 bytes works. I have no idea why. From the CMedia datasheet it looks
- * like we need 4." Every interface in the field has been tested against that,
- * and with no hardware here, preferring the datasheet would be a guess.
- */
 static void test_cat_frequency(void **state)
 {
 	(void)state;
@@ -353,6 +336,14 @@ static void test_cat_frequency(void **state)
 					      &got), ARDOP_CAT_NAK);
 }
 
+/* --- CM108 ----------------------------------------------------------------- */
+
+/*
+ * Five bytes, not four. direwolf's cm108.c writes the fifth with the comment
+ * "Writing 5 bytes works. I have no idea why. From the CMedia datasheet it looks
+ * like we need 4." Every interface in the field has been tested against that,
+ * and with no hardware here, preferring the datasheet would be a guess.
+ */
 static void test_cm108_report_bytes(void **state)
 {
 	(void)state;
@@ -473,39 +464,6 @@ static void test_cm108_hid_id_parser(void **state)
 	assert_false(ardop_cm108_parse_hid_id(NULL, &vid, &pid));
 }
 
-/* --- rigctld --------------------------------------------------------------- */
-
-/*
- * What is NOT tested here, stated plainly.
- *
- * The rigctld byte exchange -- that we send exactly "T 1\n" and "T 0\n", that
- * "RPRT 0" is accepted and "RPRT -1" latches a fault, and that close() unkeys --
- * needs a server answering while ardop_ptt_open() blocks waiting for it, and
- * therefore needs a second thread. This suite runs on both hosts inside
- * test-core, which has no threading; the tree's only threaded tests are
- * Linux-only and live behind their own targets.
- *
- * shell/ptt.c's file comment used to claim this exchange "is tested against a
- * scripted fake server on localhost". It was not, and the comment has been
- * corrected rather than left to be believed. The frames themselves are pinned
- * where they can be -- ardop_cat_frame above is exhaustive -- and what remains
- * unverified is one snprintf and a socket write.
- */
-
-/*
- * A rigctld that is not there must fail the *open*, not the first transmission.
- * Discovering a dead CAT link three minutes into a session, as a keying failure,
- * is the behaviour this replaces.
- */
-static void test_rigctld_absent_fails_open(void **state)
-{
-	(void)state;
-	ardop_ptt_config c;
-	/* A port nothing is listening on. */
-	assert_true(ardop_ptt_parse("rigctld:127.0.0.1:14599", &c));
-	assert_null(ardop_ptt_open(&c));
-}
-
 /* --- the always-available method ------------------------------------------- */
 
 static void test_none_is_always_openable(void **state)
@@ -532,11 +490,16 @@ static void test_none_is_always_openable(void **state)
 	ardop_ptt_close(NULL);
 }
 
-static void test_opening_a_missing_serial_port_fails(void **state)
+/* A keying method that isn't there fails when it's opened, not at the first
+ * transmission. */
+static void test_opening_what_is_not_there_fails(void **state)
 {
 	(void)state;
 	ardop_ptt_config c;
 	assert_true(ardop_ptt_parse("rts:/dev/there-is-no-such-port", &c));
+	assert_null(ardop_ptt_open(&c));
+	/* A port nothing is listening on. */
+	assert_true(ardop_ptt_parse("rigctld:127.0.0.1:14599", &c));
 	assert_null(ardop_ptt_open(&c));
 }
 
@@ -650,9 +613,8 @@ int main(void)
 		cmocka_unit_test(test_cm108_chip_table),
 		cmocka_unit_test(test_cm108_auto_policy),
 		cmocka_unit_test(test_cm108_hid_id_parser),
-		cmocka_unit_test(test_rigctld_absent_fails_open),
 		cmocka_unit_test(test_none_is_always_openable),
-		cmocka_unit_test(test_opening_a_missing_serial_port_fails),
+		cmocka_unit_test(test_opening_what_is_not_there_fails),
 		cmocka_unit_test(test_parse_flrig),
 		cmocka_unit_test(test_flrig_request),
 		cmocka_unit_test(test_flrig_response),

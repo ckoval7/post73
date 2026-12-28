@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Freeze a slice of a real, field-captured WAV into the golden corpus as a
 "field" case.
@@ -70,7 +71,7 @@ def main():
     args = p.parse_args()
 
     if not os.path.exists(g.tool("core_decode_wav")):
-        sys.exit("core_decode_wav not built; run `make golden-core` first")
+        sys.exit("core_decode_wav not built; run `make test/golden/core_decode_wav` first")
 
     with open(args.wav, "rb") as f:
         samples, rate = g.wav_read(f.read())

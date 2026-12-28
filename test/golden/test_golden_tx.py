@@ -1,19 +1,13 @@
 #! /usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
-Check the rebuilt shell's TRANSMIT audio against the frozen golden corpus.
+Check that the audio we transmit is what the frozen corpus says, bit for bit.
 
-Where test_golden.py regenerates TX audio from the inherited `ardopcf` binary,
-this drives the rebuilt core through `shell_tx_wav`: for every data case in the
-manifest it re-encodes the frame (ardop_encode_data_frame) and modulates it with
-the same drive level (30) and leader (240 ms) the runtime's start_tx path uses,
-writes a WAV in ardopcf's --writetxwav byte format, and compares the file's
-SHA-256 to the manifest `tx_sha256`.
-
-A match means the assembled program puts bit-identical audio on the air. This is
-the TX half of the W3.1 cutover proof (the RX half is test_golden_core.py /
-golden-shell). Control frames are out of scope here: their encoders are not yet
-exposed as standalone calls, so only `kind == "data"` cases are checked -- every
-data modulation (4FSK / 4PSK / 8PSK / 16QAM, 1..8 carriers, 200..2000 Hz).
+Every data case in the manifest is encoded and modulated by `shell_tx_wav`, at the
+drive level (30) and leader (240 ms) it was recorded with, and the SHA-256 of the
+WAV is compared. That covers every data modulation, at 1 to 8 carriers and 200 to
+2000 Hz. A test that only decodes the audio again would let the signal get worse
+without noticing.
 
 Usage:
     ./test_golden_tx.py        check every data case

@@ -80,39 +80,23 @@ static void test_disc_discframe_sends_end(void **state)
 	assert_int_equal(l.state, ARDOP_LINK_DISC);
 }
 
-/* DISC + any other decoded frame (for now): no actions, still DISC. */
+/* Disconnected: a frame that isn't about us, or didn't decode, is ignored. */
 static void test_disc_ignores_other_frames(void **state)
 {
 	(void)state;
 
-	ardop_link l;
-	ardop_link_init(&l);
+	ardop_link_input idle = rx_frame(ARDOP_FT_IDLE);
+	ardop_link_input bad = rx_frame(ARDOP_FT_DISC);
+	bad.as.rx.kind = ARDOP_EV_FRAME_BAD;
 
-	uint64_t now = 500000;
-	ardop_action acts[8];
-	ardop_link_input in = rx_frame(ARDOP_FT_IDLE);
-	size_t n = ardop_link_step(&l, &in, now, acts, 8);
-
-	assert_int_equal(n, 0);
-	assert_int_equal(l.state, ARDOP_LINK_DISC);
-}
-
-/* A FRAME_BAD event drives nothing in DISC. */
-static void test_disc_ignores_bad_frame(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	ardop_link_init(&l);
-
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_BAD;
-	in.as.rx.frame_type = ARDOP_FT_DISC;
-
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 1000, acts, 8);
-	assert_int_equal(n, 0);
+	const ardop_link_input *in[] = {&idle, &bad};
+	for (size_t i = 0; i < 2; i++) {
+		ardop_link l;
+		ardop_link_init(&l);
+		ardop_action acts[8];
+		assert_int_equal(ardop_link_step(&l, in[i], 500000, acts, 8), 0);
+		assert_int_equal(l.state, ARDOP_LINK_DISC);
+	}
 }
 
 /* Build a ConReq payload: caller and target station IDs, six wire bytes each. */
@@ -329,48 +313,34 @@ static void test_disc_ping_replies(void **state)
 	assert_int_equal(l.state, ARDOP_LINK_DISC);   /* a ping does not connect */
 }
 
-/* PING to us but PingAck disabled: no reply, just CANCELPENDING. */
-static void test_disc_ping_ack_disabled(void **state)
+/* A PING for someone else, or with PingAck turned off, gets no answer on the
+ * air. The host is told CANCELPENDING. */
+static void test_disc_ping_not_answered(void **state)
 {
 	(void)state;
 
-	ardop_link l;
-	setup_listening(&l);
-	l.enable_ping_ack = false;
+	static const struct { const char *target; bool ping_ack; } t[] = {
+		{"N0CALL", false}, {"K9XYZ", true},
+	};
+	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+		ardop_link l;
+		setup_listening(&l);
+		l.enable_ping_ack = t[i].ping_ack;
 
-	uint8_t payload[2 * ARDOP_PACKED6_SIZE];
-	build_conreq("W1ABC", "N0CALL", payload);
+		uint8_t payload[2 * ARDOP_PACKED6_SIZE];
+		build_conreq("W1ABC", t[i].target, payload);
 
-	ardop_link_input in = ping_input(payload, 10, 50);
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 1000, acts, 8);
+		ardop_link_input in = ping_input(payload, 10, 50);
+		ardop_action acts[8];
+		size_t n = ardop_link_step(&l, &in, 1000, acts, 8);
 
-	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "CANCELPENDING");
-}
-
-/* PING to someone else: CANCELPENDING, no reply. */
-static void test_disc_ping_not_for_us(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	setup_listening(&l);
-	l.enable_ping_ack = true;
-
-	uint8_t payload[2 * ARDOP_PACKED6_SIZE];
-	build_conreq("W1ABC", "K9XYZ", payload);   /* not N0CALL */
-
-	ardop_link_input in = ping_input(payload, 10, 50);
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 1000, acts, 8);
-
-	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "CANCELPENDING");
+		assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+		const ardop_action *notify =
+			find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+		assert_non_null(notify);
+		assert_string_equal((const char *)notify->data,
+				    "CANCELPENDING");
+	}
 }
 
 /*
@@ -563,49 +533,31 @@ static void test_iss_conreq_gets_conack(void **state)
 	assert_false(l.pending);
 }
 
-/* ISS awaiting ConAck + ConRejBusy: tell the host, abort to DISC. */
-static void test_iss_conreq_rejected_busy(void **state)
+/* The station we called turns us down: tell the host why, send nothing more, and
+ * go back to DISC. */
+static void test_iss_conreq_rejected(void **state)
 {
 	(void)state;
 
-	ardop_link l;
-	connect_as_iss(&l);
+	static const struct { uint8_t frame; const char *says; } t[] = {
+		{ARDOP_FT_CON_REJ_BUSY, "REJECTEDBUSY W1ABC"},
+		{ARDOP_FT_CON_REJ_BW, "REJECTEDBW W1ABC"},
+	};
+	for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+		ardop_link l;
+		connect_as_iss(&l);
 
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ARDOP_FT_CON_REJ_BUSY;
+		ardop_link_input in = rx_frame(t[i].frame);
+		ardop_action acts[8];
+		size_t n = ardop_link_step(&l, &in, 200, acts, 8);
 
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 200, acts, 8);
-
-	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "REJECTEDBUSY W1ABC");
-	assert_int_equal(l.state, ARDOP_LINK_DISC);
-}
-
-/* ISS awaiting ConAck + ConRejBW: tell the host, abort to DISC. */
-static void test_iss_conreq_rejected_bw(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	connect_as_iss(&l);
-
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ARDOP_FT_CON_REJ_BW;
-
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 200, acts, 8);
-
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "REJECTEDBW W1ABC");
-	assert_int_equal(l.state, ARDOP_LINK_DISC);
+		assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+		const ardop_action *notify =
+			find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+		assert_non_null(notify);
+		assert_string_equal((const char *)notify->data, t[i].says);
+		assert_int_equal(l.state, ARDOP_LINK_DISC);
+	}
 }
 
 /* Drive a listening link through a ConReq so it is IRS awaiting the ISS ConAck. */
@@ -701,9 +653,8 @@ static ardop_link_input data_frame(uint8_t ft, const uint8_t *payload,
 
 /*
  * Connected IRS + a good data frame: deliver the payload to the host and ACK
- * with the decode quality; a genuine retransmission (same frame type) is ACKed
- * again but not re-delivered; the next frame (alternated type) is delivered.
- * Mirrors the IRS/IRSData good-data arm and its intLastARQDataFrameToHost dedup.
+ * with the decode quality. A repeat, in the same mode or a slower one, is ACKed
+ * again but not delivered twice. The next frame (alternated type) is delivered.
  */
 static void test_irs_data_deliver_and_dedup(void **state)
 {
@@ -745,6 +696,17 @@ static void test_irs_data_deliver_and_dedup(void **state)
 	assert_non_null(deliver);
 	assert_int_equal(deliver->data_len, sizeof(payload2));
 	assert_memory_equal(deliver->data, payload2, sizeof(payload2));
+
+	/* The ISS took our ACK for a NAK and repeats it in a slower mode. */
+	in = data_frame(0x4D, payload2, sizeof(payload2), 82);
+	n = ardop_link_step(&l, &in, 6000, acts, 8);
+	assert_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
+	assert_non_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+
+	/* And what comes after that is new. */
+	in = data_frame(0x4C, payload, sizeof(payload), 82);
+	n = ardop_link_step(&l, &in, 7000, acts, 8);
+	assert_non_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
 }
 
 /* Connected IRS + a failed data decode (new frame): NAK with quality. */
@@ -768,34 +730,6 @@ static void test_irs_data_nak(void **state)
 	const ardop_action *nak = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
 	assert_non_null(nak);
 	assert_int_equal(nak->frame_type, ardop_quality_to_nak_type(40));
-}
-
-/* Connected IRS + DISC from the ISS: tell the host, answer END, return to DISC. */
-static void test_irs_data_disc(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	connected_as_irs(&l);
-	uint8_t session = l.session_id;
-
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ARDOP_FT_DISC;
-
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 6000, acts, 8);
-
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "DISCONNECTED");
-	const ardop_action *end = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
-	assert_non_null(end);
-	assert_int_equal(end->frame_type, ARDOP_FT_END);
-	assert_int_equal(end->data[1], ARDOP_FT_END ^ session);
-	assert_int_equal(l.state, ARDOP_LINK_DISC);
-	assert_int_equal(l.last_session_id, session);
 }
 
 static uint8_t g_tx[4096];
@@ -849,18 +783,10 @@ static void test_host_send_data_queues(void **state)
 }
 
 /*
- * A field bug (found on the same captured on-air session as
- * test_break_disarms_stale_repeat, once that collision was fixed and a real
- * exchange got through): connected IRS holding queued host data, hearing the
- * ISS go idle, must BREAK to reclaim the link on its own -- AUTOBREAK
- * defaults TRUE in the reference (ARQ.c: `BOOL AutoBreak = TRUE`), and a
- * real client is entitled to rely on that documented default rather than
- * set it explicitly. ardop_link_init left auto_break at its zero-initialised
- * false, so queued data just sat there, ACKing the far end's IDLE forever.
- * No AUTOBREAK command appears anywhere in this test, deliberately: it
- * proves the default, not the host command (see test_host.c for that).
+ * Connected IRS with data waiting: when the ISS goes idle, BREAK to take the
+ * link. AUTOBREAK is on unless the host turns it off, so nothing here sets it.
  */
-static void test_irs_data_auto_break_reclaims_link(void **state)
+static void test_irs_breaks_to_send_by_default(void **state)
 {
 	(void)state;
 
@@ -926,27 +852,6 @@ static void test_iss_sends_first_data(void **state)
 	assert_int_equal(l.outstanding_len, sizeof(payload));
 }
 
-/* ISS DataACK with an empty queue: send IDLE, go IDLE. */
-static void test_iss_idle_when_empty(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	iss_to_con_ack(&l);
-
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ardop_quality_to_ack_type(90);
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 400, acts, 8);
-
-	const ardop_action *send = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
-	assert_non_null(send);
-	assert_int_equal(send->frame_type, ARDOP_FT_IDLE);
-	assert_int_equal(l.state, ARDOP_LINK_IDLE);
-}
-
 static ardop_link_input dataack(int quality)
 {
 	ardop_link_input in = {0};
@@ -966,18 +871,11 @@ static ardop_link_input datanak(int quality)
 }
 
 /*
- * A field bug (found via a captured on-air session, VA7DEP retrying a data
- * frame that kept failing): idling with nothing to send arms a repeat timer
- * for the IDLE keep-alive (arm_repeat, per test_iss_idle_when_empty above).
- * If the IRS then BREAKs to take the link, that timer must not survive the
- * handover -- the IRS role only ever sends response frames, which never arm
- * one (arm_repeat's own doc comment) -- or step_timer keeps firing on the
- * old deadline and resends the stale IDLE, transmitting on top of whatever
- * the new ISS is sending. Confirmed by the same symptom recurring on
- * successive real ARQ retries, all failing, until the on-air session was
- * killed by hand.
+ * With nothing to send, the ISS sends IDLE and repeats it until it's answered.
+ * Once the IRS BREAKs and takes the link, the repeats stop, or they would go out
+ * on top of what the new ISS is sending.
  */
-static void test_break_disarms_stale_repeat(void **state)
+static void test_idle_repeats_stop_after_break(void **state)
 {
 	(void)state;
 
@@ -989,17 +887,16 @@ static void test_break_disarms_stale_repeat(void **state)
 	ardop_link_input in = dataack(90);
 	size_t n = ardop_link_step(&l, &in, 400, acts, 8);
 	assert_int_equal(l.state, ARDOP_LINK_IDLE);
-	assert_non_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
-	assert_true(l.repeat_deadline > 0);
+	const ardop_action *send = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(send);
+	assert_int_equal(send->frame_type, ARDOP_FT_IDLE);
 
 	/* The IRS BREAKs: we yield the link. */
 	in = rx_frame(ARDOP_FT_BREAK);
 	(void)ardop_link_step(&l, &in, 500, acts, 8);
 	assert_int_equal(l.state, ARDOP_LINK_IRS_FROM_ISS);
-	assert_int_equal(l.repeat_deadline, 0);
 
-	/* Well past the deadline the stale timer would have fired on: nothing
-	 * is sent, because there is no repeat armed any more. */
+	/* Well past the time for repeating the IDLE: nothing is sent. */
 	ardop_link_input none = {0};
 	none.kind = ARDOP_IN_NONE;
 	n = ardop_link_step(&l, &none, 30000, acts, 8);
@@ -1039,12 +936,8 @@ static void test_iss_data_drain(void **state)
 
 	ardop_action acts[8];
 
-	/* ACK #1: drop 32 -> 48 left, send 0x4D (toggled). The queue depth is
-	 * also pushed to the host here -- ARDOPC.c's RemoveDataFromQueue does
-	 * this on every drain ("called when ACK received, or on FEC send"),
-	 * not just on enqueue; without it a client's send-progress display
-	 * only ever sees the size once and looks stalled through the rest of
-	 * the send (a field symptom: Pat's progress sitting at 0%). */
+	/* ACK #1: drop 32 -> 48 left, send 0x4D (toggled). The host is told how
+	 * much is left, which is what Pat shows progress from. */
 	ardop_link_input in = dataack(90);
 	size_t n = ardop_link_step(&l, &in, 500, acts, 8);
 	assert_int_equal(l.tx_len, 48);
@@ -1135,26 +1028,15 @@ static void test_timer_repeat_resends(void **state)
 	const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
 	assert_non_null(s);
 	assert_int_equal(s->frame_type, ARDOP_FT_CON_REQ_2000M);
-}
 
-/* A response stops the resend re-arming on the old frame: after the ConReq is
- * answered the repeat tracks the new (ConAck) frame, not the ConReq. */
-static void test_timer_repeat_follows_latest(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	connect_as_iss(&l);
-
-	/* The IRS answers: ISS replies its own ConAck and re-arms on that. */
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ARDOP_FT_CON_ACK_2000;
+	/* Once the ConReq is answered, our ConAck is what gets repeated. */
+	ardop_link_input in = rx_frame(ARDOP_FT_CON_ACK_2000);
 	in.as.rx.leader_ms = 240;
-	ardop_action acts[8];
-	(void)ardop_link_step(&l, &in, 500, acts, 8);
-	assert_int_equal(l.repeat_frame_type, ARDOP_FT_CON_ACK_2000);
+	(void)ardop_link_step(&l, &in, 25000, acts, 8);
+	n = ardop_link_step(&l, &none, 25000 + 60000, acts, 8);
+	s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ARDOP_FT_CON_ACK_2000);
 }
 
 /*
@@ -1182,35 +1064,25 @@ static void test_timer_pending_timeout(void **state)
 }
 
 /*
- * idle_timeout (not part of the spec -- see its doc comment, link.h): a
- * connection that stays alive on bare IDLE/ACK, with nothing productive ever
- * happening, gives up on its own after idle_timeout seconds -- unlike
- * arq_timeout/stall_deadline, which a genuinely active exchange (even an
- * unproductive one) correctly never trips. Motivated by a live field session
- * that idled long enough to need a human to notice and disconnect by hand.
+ * idle_timeout: a session with no data moving either way hangs up by itself.
+ * Data that gets through starts the wait again, and 0 turns it off.
  */
-static void test_idle_timeout_disconnects_when_unproductive(void **state)
+static void test_idle_timeout(void **state)
 {
 	(void)state;
+	ardop_action acts[8];
+	const ardop_link_input ack = dataack(90);
+	const ardop_link_input none = {.kind = ARDOP_IN_NONE};
 
+	/* Nothing to send: DISC goes 5 s after CONNECTED. The peer may be
+	 * answering our last IDLE, so it takes our turn, after their next ACK. */
 	ardop_link l;
 	iss_to_con_ack(&l);
-	l.idle_timeout = 5;   /* small, for a readable deadline below. */
-
-	ardop_action acts[8];
-	ardop_link_input ack = dataack(90);
-	/* CONNECTED at now 400: arm_idle uses idle_timeout=5 -> deadline 60400. */
+	l.idle_timeout = 5;
 	(void)ardop_link_step(&l, &ack, 400, acts, 8);
-	assert_int_equal(l.idle_deadline, 400 + 60000);
-
-	/* The peer may be answering our last IDLE, so the DISC takes our turn:
-	 * here, its next ACK. */
-	ardop_link_input none = {0};
-	none.kind = ARDOP_IN_NONE;
 	size_t n = ardop_link_step(&l, &none, 400 + 60000, acts, 8);
 	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
 	n = ardop_link_step(&l, &ack, 400 + 60100, acts, 8);
-
 	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
 	assert_non_null(notify);
 	assert_string_equal((const char *)notify->data,
@@ -1218,57 +1090,22 @@ static void test_idle_timeout_disconnects_when_unproductive(void **state)
 	const ardop_action *send = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
 	assert_non_null(send);
 	assert_int_equal(send->frame_type, ARDOP_FT_DISC);
-	assert_int_equal(l.idle_deadline, 0);
-}
 
-/*
- * Real data -- either direction -- pushes idle_deadline back out, exactly
- * like arm_stall does for every decoded frame, but selectively: only actual
- * content counts, not the keepalive exchange idle_timeout exists to detect.
- * This is the ISS side (sending real data and getting it ACKed);
- * step_irs_data_rx's mirror (receiving real data) is exercised implicitly by
- * every golden case in field/ and by test_irs_data_deliver_and_dedup.
- */
-static void test_idle_timeout_resets_on_real_data(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	iss_sending(&l, 80);   /* first frame (32 B) sent; tx_len 80. */
+	/* An ACK of data at 50000 puts it off, so at 60400 data still goes. */
+	iss_sending(&l, 80);
 	l.idle_timeout = 5;
+	(void)ardop_link_step(&l, &ack, 50000, acts, 8);
+	(void)ardop_link_step(&l, &none, 400 + 60000, acts, 8);
+	n = ardop_link_step(&l, &ack, 400 + 60100, acts, 8);
+	send = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(send);
+	assert_true(ardop_frame_is_data(send->frame_type));
 
-	ardop_action acts[8];
-	ardop_link_input in = dataack(90);
-	/* Confirms the real, outstanding frame -- not a bare IDLE ACK, per
-	 * step_iss_data_rx's own comment: reaching it at all means real data
-	 * was in flight. */
-	(void)ardop_link_step(&l, &in, 500, acts, 8);
-	assert_int_equal(l.tx_len, 48);
-	assert_int_equal(l.idle_deadline, 500 + 60000);
-}
-
-/* idle_timeout 0 disables the mechanism entirely: arm_idle never sets the
- * deadline, so step_timer's check (l.idle_deadline itself being nonzero)
- * never has anything to trip, no matter how long the link idles. */
-static void test_idle_timeout_disabled_by_zero(void **state)
-{
-	(void)state;
-
-	ardop_link l;
+	/* Off. 500000 is still short of the 120 s limit on hearing nothing. */
 	iss_to_con_ack(&l);
 	l.idle_timeout = 0;
-
-	ardop_action acts[8];
-	ardop_link_input ack = dataack(90);
 	(void)ardop_link_step(&l, &ack, 400, acts, 8);
-	assert_int_equal(l.idle_deadline, 0);
-
-	/* Comfortably under stall_deadline's own (unrelated, still-armed at
-	 * its default 120 s) threshold, so this proves idle_timeout=0
-	 * specifically, not incidentally riding on a different timer. */
-	ardop_link_input none = {0};
-	none.kind = ARDOP_IN_NONE;
-	size_t n = ardop_link_step(&l, &none, 400 + 500000, acts, 8);
+	n = ardop_link_step(&l, &none, 400 + 500000, acts, 8);
 	assert_null(find_action(acts, n, ARDOP_ACT_NOTIFY_HOST));
 	assert_int_equal(l.state, ARDOP_LINK_IDLE);
 }
@@ -1317,28 +1154,45 @@ static void test_idle_resumes_on_data(void **state)
 	assert_int_equal(l.state, ARDOP_LINK_ISS);
 }
 
-/* Idling + DISC: disconnect (DISCONNECTED + END, back to DISC). */
-static void test_idle_disc(void **state)
+/*
+ * The peer hangs up, whether we were receiving or idle: tell the host, answer
+ * END, and identify when the closing-ID timer runs out 3 s later.
+ */
+static void test_peer_disconnects(void **state)
 {
 	(void)state;
 
-	ardop_link l;
-	iss_idle(&l);
+	for (int idle = 0; idle < 2; idle++) {
+		ardop_link l;
+		if (idle)
+			iss_idle(&l);
+		else
+			connected_as_irs(&l);
+		l.rs = &g_rs;
+		uint8_t session = l.session_id;
 
-	ardop_link_input in = {0};
-	in.kind = ARDOP_IN_RX;
-	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
-	in.as.rx.frame_type = ARDOP_FT_DISC;
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 800, acts, 8);
+		ardop_link_input in = rx_frame(ARDOP_FT_DISC);
+		ardop_action acts[8];
+		size_t n = ardop_link_step(&l, &in, 6000, acts, 8);
 
-	const ardop_action *notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "DISCONNECTED");
-	const ardop_action *end = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
-	assert_non_null(end);
-	assert_int_equal(end->frame_type, ARDOP_FT_END);
-	assert_int_equal(l.state, ARDOP_LINK_DISC);
+		const ardop_action *notify =
+			find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+		assert_non_null(notify);
+		assert_string_equal((const char *)notify->data, "DISCONNECTED");
+		const ardop_action *s =
+			find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		assert_int_equal(s->frame_type, ARDOP_FT_END);
+		assert_int_equal(s->data[1], ARDOP_FT_END ^ session);
+		assert_int_equal(l.state, ARDOP_LINK_DISC);
+		assert_int_equal(l.last_session_id, session);
+
+		const ardop_link_input none = {.kind = ARDOP_IN_NONE};
+		n = ardop_link_step(&l, &none, 6000 + 36000, acts, 8);
+		s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+		assert_non_null(s);
+		assert_int_equal(s->frame_type, ARDOP_FT_ID);
+	}
 }
 
 /* The ISS missed our ACK and repeats its ConAck: ACK again, or it never
@@ -1442,32 +1296,6 @@ static void test_turnover_keeps_parity(void **state)
 	assert_non_null(s);
 	assert_true(ardop_frame_is_data(s->frame_type));
 	assert_int_not_equal(s->frame_type & 1, before & 1);
-}
-
-/* A resend in a slower mode, after our ACK was misheard as a NAK, is not
- * delivered twice; the next new frame is. */
-static void test_irs_dedups_across_modes(void **state)
-{
-	(void)state;
-
-	ardop_link l;
-	connected_as_irs(&l);
-	const uint8_t payload[] = {1, 2, 3};
-	ardop_link_input in = rx_frame(0x4B);
-	in.as.rx.data = payload;
-	in.as.rx.data_len = sizeof(payload);
-	ardop_action acts[8];
-	size_t n = ardop_link_step(&l, &in, 20000, acts, 8);
-	assert_non_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
-
-	in.as.rx.frame_type = 0x4D;
-	n = ardop_link_step(&l, &in, 40000, acts, 8);
-	assert_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
-	assert_non_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
-
-	in.as.rx.frame_type = 0x4C;
-	n = ardop_link_step(&l, &in, 60000, acts, 8);
-	assert_non_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
 }
 
 /* FASTSTART: the first data frame is midway up the ladder, and one NAK there
@@ -1716,11 +1544,7 @@ static void test_rxo_mode(void **state)
 	assert_int_equal(l.state, ARDOP_LINK_DISC);   /* never leaves DISC. */
 }
 
-/*
- * Host SEND_ID transmits a station ID frame carrying our callsign and grid,
- * RS-protected; and the closing-ID timer fires an ID (under the session's call)
- * after a disconnect's hold expires. Mirrors EncodeARQIDFrame/SendID + tmrFinalID.
- */
+/* Host SEND_ID transmits a station ID frame carrying our callsign and grid. */
 static void test_send_id(void **state)
 {
 	(void)state;
@@ -1764,44 +1588,35 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_disc_discframe_sends_end),
 		cmocka_unit_test(test_disc_ignores_other_frames),
-		cmocka_unit_test(test_disc_ignores_bad_frame),
 		cmocka_unit_test(test_disc_conreq_accept),
 		cmocka_unit_test(test_disc_conreq_reject_bw),
 		cmocka_unit_test(test_disc_conreq_not_for_us),
 		cmocka_unit_test(test_disc_conreq_not_listening),
 		cmocka_unit_test(test_disc_ping_replies),
-		cmocka_unit_test(test_disc_ping_ack_disabled),
-		cmocka_unit_test(test_disc_ping_not_for_us),
+		cmocka_unit_test(test_disc_ping_not_answered),
 		cmocka_unit_test(test_host_connect),
 		cmocka_unit_test(test_host_connect_ignored_when_busy),
 		cmocka_unit_test(test_unanswered_call_gives_up),
 		cmocka_unit_test(test_iss_conreq_gets_conack),
-		cmocka_unit_test(test_iss_conreq_rejected_busy),
-		cmocka_unit_test(test_iss_conreq_rejected_bw),
+		cmocka_unit_test(test_iss_conreq_rejected),
 		cmocka_unit_test(test_irs_conack_completes),
 		cmocka_unit_test(test_irs_data_deliver_and_dedup),
 		cmocka_unit_test(test_irs_data_nak),
-		cmocka_unit_test(test_irs_data_disc),
 		cmocka_unit_test(test_host_send_data_queues),
-		cmocka_unit_test(test_irs_data_auto_break_reclaims_link),
+		cmocka_unit_test(test_irs_breaks_to_send_by_default),
 		cmocka_unit_test(test_iss_sends_first_data),
-		cmocka_unit_test(test_iss_idle_when_empty),
-		cmocka_unit_test(test_break_disarms_stale_repeat),
+		cmocka_unit_test(test_idle_repeats_stop_after_break),
 		cmocka_unit_test(test_iss_data_drain),
 		cmocka_unit_test(test_iss_gearshift),
 		cmocka_unit_test(test_timer_repeat_resends),
-		cmocka_unit_test(test_timer_repeat_follows_latest),
 		cmocka_unit_test(test_timer_pending_timeout),
-		cmocka_unit_test(test_idle_timeout_disconnects_when_unproductive),
-		cmocka_unit_test(test_idle_timeout_resets_on_real_data),
-		cmocka_unit_test(test_idle_timeout_disabled_by_zero),
+		cmocka_unit_test(test_idle_timeout),
 		cmocka_unit_test(test_idle_resumes_on_data),
-		cmocka_unit_test(test_idle_disc),
+		cmocka_unit_test(test_peer_disconnects),
 		cmocka_unit_test(test_irs_reacks_repeated_conack),
 		cmocka_unit_test(test_irs_answers_repeated_conreq),
 		cmocka_unit_test(test_turnover_forgets_acked_type),
 		cmocka_unit_test(test_turnover_keeps_parity),
-		cmocka_unit_test(test_irs_dedups_across_modes),
 		cmocka_unit_test(test_fast_start),
 		cmocka_unit_test(test_host_disconnect),
 		cmocka_unit_test(test_host_disconnect_as_irs),

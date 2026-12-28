@@ -235,10 +235,10 @@ regression net is:
 
 - **`make test-core`** — in-process protocol/integration tests (two stations
   through the real modem, the runtime, the host command surface).
-- **`make golden-core` / `golden-shell` / `golden-tx`** — the frozen golden
-  corpus: real recorded ARDOP audio is decoded through the core and the assembled
-  shell and checked against a manifest, and the modulator's transmit audio is
-  verified **bit-for-bit** (SHA-256) against the corpus for every data mode.
+- **`make golden-shell` / `golden-resample` / `golden-tx`** — the frozen golden
+  corpus: real recorded ARDOP audio is decoded through the whole receiver, also as
+  sound cards at other rates would deliver it, and checked against a manifest, and
+  the modulator's transmit audio is verified **bit-for-bit** (SHA-256) against the corpus for every data mode.
 - **`make check-pure` / `check-headers` / `check-standalone`** — the mechanical
   guarantees on the core.
 - **`make test-ring-tsan`** — the audio ring's lock-free ordering, under

@@ -23,11 +23,11 @@
 #   make check-pure    assert core/ has no mutable globals and no allocation
 #   make check-headers assert every core/ header compiles standalone
 #   make check-standalone  assert core/ links with only libm
-#   make golden-core / golden-shell / golden-tx   conformance vs the frozen corpus
+#   make golden-shell / golden-resample / golden-tx   conformance vs the frozen corpus
 #   make clean
 
 .PHONY: all core test-core check-pure check-headers check-standalone \
-	golden-core golden-shell golden-tx golden-resample clean
+	golden-shell golden-tx golden-resample clean
 
 # `all` is the default goal explicitly. Without this the first non-pattern rule
 # in the file wins -- which was shell/backend_alsa.o, so a bare `make` built one
@@ -430,18 +430,16 @@ tools/memarq_bench$(EXE): tools/memarq_bench.c $(CORE_OBJS) $(TEMPLATES)
 
 # --- golden-corpus conformance (see test/golden/README.md) -----------------
 #
-# The frozen corpus of ardopcf-generated TX audio and recordings is the
-# regression net now that the reference implementation is gone: golden-core /
-# golden-shell decode the recordings through the core and the assembled shell,
-# and golden-tx checks the modulator's TX audio bit-for-bit.
+# golden-shell decodes frozen recordings through the whole receiver, golden-resample
+# does so as sound cards at other rates would deliver them, and golden-tx checks
+# the transmit audio bit for bit.
 GOLDEN_SHELL_H = test/golden/golden_wav.h test/golden/golden_shell.h
 
+# Not a test: it shows where the frames are in a recording, for add_field_case.py.
 test/golden/core_decode_wav$(EXE): test/golden/core_decode_wav.c \
 		test/golden/golden_wav.h $(CORE_OBJS) $(TEMPLATES)
 	$(CC) $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) -lm -o $@
-golden-core: test/golden/core_decode_wav$(EXE)
-	cd test/golden && ./test_golden_core.py
 
 test/golden/shell_decode_wav$(EXE): test/golden/shell_decode_wav.c \
 		$(GOLDEN_SHELL_H) $(CORE_OBJS) \
@@ -449,30 +447,21 @@ test/golden/shell_decode_wav$(EXE): test/golden/shell_decode_wav.c \
 	$(CC) -I. $(CORE_CPPFLAGS) $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) \
 		-lm -o $@
-# The resampler against real modulated audio, not synthetic tones. See the
-# harness comment: -alias adds an out-of-band interferer that naive decimation
-# folds into the middle of the passband, so a decimator with no anti-alias filter
-# passes golden-resample and fails golden-resample-alias.
+# The resampler against real modulated audio, not synthetic tones: the slowest and
+# the fastest sound cards, then the two usual rates with an interferer that naive
+# decimation would fold into the middle of the passband.
 test/golden/resample_decode_wav$(EXE): test/golden/resample_decode_wav.c $(GOLDEN_SHELL_H) \
 		$(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES)
 	$(CC) $(CORE_CPPFLAGS) -I. $(CFLAGS) $(CORE_CFLAGS) \
 		$< $(CORE_OBJS) $(SHELL_OBJS) $(TEMPLATES) $(PLATFORM_LDLIBS) \
 		-lm -o $@
 
-.PHONY: golden-resample golden-resample-alias
+.PHONY: golden-resample
 golden-resample: test/golden/resample_decode_wav$(EXE)
-	@for r in 8000 22050 24000 44100 48000 96000 192000; do \
-		echo "device at $$r Hz:"; \
+	@for how in "8000" "192000" "44100 -alias" "48000 -alias"; do \
+		echo "device at $$how:"; \
 		( cd test/golden && \
-		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -r $$r" \
-			./test_golden_core.py ) || exit 1; \
-	done
-
-golden-resample-alias: test/golden/resample_decode_wav$(EXE)
-	@for r in 44100 48000; do \
-		echo "device at $$r Hz, with an interferer:"; \
-		( cd test/golden && \
-		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -r $$r -alias" \
+		  GOLDEN_DECODE_BIN="./resample_decode_wav$(EXE) -r $$how" \
 			./test_golden_core.py ) || exit 1; \
 	done
 

@@ -21,9 +21,7 @@
  * in-memory platform; one station's write_audio feeds the other's read_audio
  * over a shared half-duplex "air" FIFO, host commands arrive through poll_host,
  * and PTT is routed the way a real backend wires it (rt->on_ptt -> set_ptt).
- * A full ARQ session running over that proves the loop composes platform +
- * runtime correctly -- the same proof test_runtime gives for the runtime, one
- * layer out.
+ * A full ARQ session runs over that, through every layer but the sound card.
  */
 
 static const int kRSLens[] = {2, 4, 8, 16, 32, 36, 50, 64};

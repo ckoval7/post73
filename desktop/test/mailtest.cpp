@@ -100,8 +100,7 @@ int main(int argc, char **argv)
 	write(older + "/settings.json", "older still");   /* Settings here are never replaced. */
 	CHECK(Files::adopt(older, newer) == Files::Adopt::Ready && QFile::exists(older + "/settings.json"));
 
-	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
-	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
+	/* Passwords, and what is sent in their place, stay out of the logs. */
 	{
 		const QStringList secret {"S3cret/pw"};
 		CHECK(redacted("login S3cret/pw now", secret) == "login ******** now");
@@ -111,6 +110,7 @@ int main(int argc, char **argv)
 		CHECK(redacted(";FW: N0AAA N0BBB|72768415", {}) == ";FW: N0AAA N0BBB|********");
 		CHECK(redacted("[Pat-1.1.0-B2FHMG$]", {""}) == "[Pat-1.1.0-B2FHMG$]");
 	}
+	/* How well each side hears the other. */
 	{
 		SignalReport s;
 		const QDateTime now = QDateTime::currentDateTime();
@@ -131,6 +131,8 @@ int main(int argc, char **argv)
 		s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
 		CHECK(s.received() == "4 dB" && s.reported().isEmpty());
 	}
+	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
+	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
 	Heard h;
 	auto hear = [&h, &t0](int s, int type, int session, const char *from = "", const char *to = "") {
 		h.add({quint8(type), quint8(session), 10, from, to}, t0.addSecs(s));

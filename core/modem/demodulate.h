@@ -219,7 +219,7 @@ typedef struct {
 	 *
 	 * @note The first copy is stored, never averaged, so a single reception
 	 *       decodes by exactly the path it did before Memory ARQ existed.
-	 *       `make golden-core` pins that.
+	 *       `make golden-shell` pins that.
 	 */
 	short marq_phase[ARDOP_DEMOD_MAX_CARRIERS][ARDOP_DEMOD_MAX_PSK_SYMBOLS];
 	                             /**< Running mean phase, milliradians. */

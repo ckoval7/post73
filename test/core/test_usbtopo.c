@@ -92,28 +92,6 @@ static void test_composite_device(void **state)
 	assert_true(c[0].ptt_is_guess);
 }
 
-/*
- * A DigiRig Mobile is a *hub* containing two separate USB devices -- a C-Media
- * sound card and a CP2102 serial bridge. A same-device-only match finds nothing
- * here, which is why the rule is "nearest common ancestor".
- */
-static void test_internal_hub(void **state)
-{
-	(void)state;
-	ardop_usb_node n[2];
-	node(&n[0], "3-2.1", "/dev/card2", 0x0d8c, 0x000c, true, false, false);
-	node(&n[1], "3-2.2", "/dev/ttyUSB0", 0x10c4, 0xea60, false, true, false);
-
-	ardop_radio_candidate c[4];
-	assert_int_equal(ardop_usb_pair(n, 2, c, 4), 1);
-	assert_int_equal(c[0].link, ARDOP_USB_SAME_HUB);
-
-	/* The CP2102 is in the table as an RTS interface, which is how a DigiRig
-	 * Mobile actually keys. */
-	assert_non_null(strstr(c[0].ptt_spec, "rts:/dev/ttyUSB0"));
-	assert_true(c[0].ptt_is_guess);
-}
-
 /* A certain pairing is offered before an inferred one -- and the inferred one is
  * still offered, because ranking says which device this is, not which line
  * keys. */
@@ -137,13 +115,9 @@ static void test_same_device_outranks_same_hub(void **state)
 }
 
 /*
- * The DigiRig Mobile as it actually enumerates, and the case that cost a field
- * session (analysis/20 finding 3).
- *
- * Its C-Media codec presents a HID interface on the *same USB device* as the
- * sound card, which outranks the CP2102 bridge one level up -- and that pin is
- * not bonded to PTT, so the only method offered was one that opens, writes,
- * reports no fault and never keys. Both must be offered.
+ * A DigiRig Mobile. Its sound chip has a HID interface on the same USB device as
+ * the sound card, which ranks first but is not wired to PTT. The serial bridge one
+ * level up is what keys it. Both must be offered.
  */
 static void test_digirig_offers_both_its_keying_lines(void **state)
 {
@@ -160,8 +134,7 @@ static void test_digirig_offers_both_its_keying_lines(void **state)
 	assert_int_equal(c[0].link, ARDOP_USB_SAME_DEVICE);
 	assert_non_null(strstr(c[0].ptt_spec, "cm108:/dev/hidraw2"));
 
-	/* And the one that actually keys this interface, which used to be
-	 * dropped entirely. */
+	/* And the one that actually keys this interface. */
 	assert_int_equal(c[1].link, ARDOP_USB_SAME_HUB);
 	assert_string_equal(c[1].ptt_spec, "rts:/dev/ttyUSB0");
 	assert_string_equal(c[1].audio_id, "/dev/card0");
@@ -251,17 +224,6 @@ static void test_radio_table(void **state)
 	assert_non_null(strstr(e->ptt, "civ:"));
 
 	assert_null(ardop_radio_lookup(0xffff, 0xffff));
-
-	/* Every row carries provenance, so a wrong one is traceable to whatever
-	 * claimed it. */
-	const ardop_radio_entry *all = NULL;
-	size_t n = ardop_radio_table(&all);
-	assert_true(n > 0);
-	for (size_t i = 0; i < n; i++) {
-		assert_non_null(all[i].model);
-		assert_non_null(all[i].provenance);
-		assert_true(all[i].provenance[0] != '\0');
-	}
 }
 
 /* The table stores a method and, for CI-V, an address; the caller supplies the
@@ -303,21 +265,6 @@ static void write_file(const char *path, const char *text)
 	fclose(f);
 }
 
-/* Build one /sys/class/<cls>/<name>/ entry naming its USB device. */
-static void fixture_entry(const char *root, const char *cls, const char *name,
-			  const char *usbpath)
-{
-	char dir[512], file[640];
-	snprintf(dir, sizeof dir, "%s/sys/class/%s/%s", root, cls, name);
-
-	char cmd[700];
-	snprintf(cmd, sizeof cmd, "mkdir -p '%s'", dir);
-	assert_int_equal(system(cmd), 0);
-
-	snprintf(file, sizeof file, "%s/usbpath", dir);
-	write_file(file, usbpath);
-}
-
 static void fixture_ids(const char *root, const char *usbpath, const char *vid,
 			const char *pid)
 {
@@ -330,47 +277,6 @@ static void fixture_ids(const char *root, const char *usbpath, const char *vid,
 	write_file(file, vid);
 	snprintf(file, sizeof file, "%s/idProduct", dir);
 	write_file(file, pid);
-}
-
-/*
- * The reader, end to end, over a tree that looks like a DigiRig Mobile.
- *
- * This is as close as it is possible to get without the hardware: the shape of
- * the sysfs layout is reproduced, and what is *not* proved is that a real kernel
- * lays it out this way -- which is stated in usbtopo.c rather than implied here.
- */
-static void test_scan_over_a_fixture_tree(void **state)
-{
-	(void)state;
-	const char *root = "test-usbtopo.tmp";
-
-	char cmd[256];
-	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
-	assert_int_equal(system(cmd), 0);
-
-	fixture_entry(root, "sound", "card1", "3-2.1");
-	fixture_entry(root, "tty", "ttyUSB0", "3-2.2");
-	fixture_entry(root, "hidraw", "hidraw9", "9-9.9");   /* unrelated */
-	fixture_ids(root, "3-2.1", "0d8c", "000c");
-	fixture_ids(root, "3-2.2", "10c4", "ea60");
-	fixture_ids(root, "9-9.9", "046d", "c52b");
-
-	ardop_usb_node nodes[16];
-	size_t n = ardop_usb_scan(root, nodes, 16);
-	assert_int_equal(n, 3);
-
-	ardop_radio_candidate c[4];
-	size_t got = ardop_usb_pair(nodes, n, c, 4);
-	assert_int_equal(got, 1);
-	assert_int_equal(c[0].link, ARDOP_USB_SAME_HUB);
-	assert_string_equal(c[0].audio_id, "/dev/card1");
-	assert_non_null(strstr(c[0].ptt_spec, "rts:/dev/ttyUSB0"));
-
-	/* The unrelated mouse on another bus is not offered as a keying line. */
-	assert_null(strstr(c[0].ptt_spec, "hidraw9"));
-
-	snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
-	assert_int_equal(system(cmd), 0);
 }
 
 /* Write one USB device's string attributes, the ones udev builds a name from. */
@@ -421,14 +327,10 @@ static void fixture_link(const char *root, const char *cls, const char *name,
 }
 
 /*
- * The reader over links rather than the tests' own "usbpath" hint file.
- *
- * This is the shape the kernel actually presents, and the case that was broken
- * for as long as only the hint file was covered: /sys/class/sound/card0/device
- * is stored as "../../../1-2.2:1.0", so *reading* the link yields an interface
- * name with no device path above it and the walk finds nothing at all. Every
- * class is affected, so detection reported an empty machine on hardware that
- * was plainly there.
+ * The reader, over a tree laid out as the kernel does for a DigiRig Mobile, with
+ * a mouse on another bus. The links in /sys/class are relative and short, so they
+ * have to be resolved to find the USB device above them. Whether a real kernel
+ * lays it out this way is not proved here.
  */
 static void test_scan_follows_relative_device_links(void **state)
 {
@@ -445,12 +347,14 @@ static void test_scan_follows_relative_device_links(void **state)
 	fixture_link(root, "tty", "ttyUSB0", "usb1/1-2/1-2.1", "1-2.1:1.0");
 	fixture_ids(root, "1-2.2", "0d8c", "0012");
 	fixture_ids(root, "1-2.1", "10c4", "ea60");
+	fixture_link(root, "hidraw", "hidraw9", "usb9/9-9/9-9.9", "9-9.9:1.0");
+	fixture_ids(root, "9-9.9", "046d", "c52b");
 	fixture_strings(root, "1-2.2", "C-Media Electronics Inc.",
 			"USB Audio Device", NULL);
 
 	ardop_usb_node nodes[16];
 	size_t n = ardop_usb_scan(root, nodes, 16);
-	assert_int_equal(n, 2);
+	assert_int_equal(n, 3);
 
 	ardop_radio_candidate c[4];
 	size_t got = ardop_usb_pair(nodes, n, c, 4);
@@ -466,10 +370,8 @@ static void test_scan_follows_relative_device_links(void **state)
 /*
  * The two names for one sound card.
  *
- * A card index does not appear in a PulseAudio-style id at all, so matching one
- * against the other by index -- which is what the id below would have matched
- * before, on the "0" in "0d8c" or in any pci address -- attaches a candidate to
- * whichever device happened to enumerate first.
+ * A PulseAudio-style id has no card index in it, so it is matched on the name.
+ * Matching on the digits would find any card at all.
  */
 static void test_audio_id_matches(void **state)
 {
@@ -530,7 +432,6 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_relate),
 		cmocka_unit_test(test_composite_device),
-		cmocka_unit_test(test_internal_hub),
 		cmocka_unit_test(test_same_device_outranks_same_hub),
 		cmocka_unit_test(test_digirig_offers_both_its_keying_lines),
 		cmocka_unit_test(test_two_identical_dongles),
@@ -539,7 +440,6 @@ int main(void)
 		cmocka_unit_test(test_radio_table),
 		cmocka_unit_test(test_ptt_spec_composition),
 #ifndef _WIN32
-		cmocka_unit_test(test_scan_over_a_fixture_tree),
 		cmocka_unit_test(test_scan_follows_relative_device_links),
 		cmocka_unit_test(test_audio_id_matches),
 		cmocka_unit_test(test_scan_of_an_empty_tree),

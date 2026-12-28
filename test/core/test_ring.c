@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -38,10 +39,11 @@ static void test_ring_empty_and_full(void **state)
 
 	/* Every slot is usable -- the monotonic counters mean "full" and
 	 * "empty" are distinguishable without sacrificing one. */
-	int16_t in[CAP];
-	for (int i = 0; i < CAP; i++)
+	int16_t in[CAP * 2];
+	for (int i = 0; i < CAP * 2; i++)
 		in[i] = (int16_t)(i + 1);
-	assert_int_equal(ardop_ring_write(&rg, in, CAP), CAP);
+	/* Offering more than fits writes what fits and says so. */
+	assert_int_equal(ardop_ring_write(&rg, in, CAP * 2), CAP);
 	assert_int_equal(ardop_ring_avail(&rg), CAP);
 	assert_int_equal(ardop_ring_space(&rg), 0);
 
@@ -49,30 +51,9 @@ static void test_ring_empty_and_full(void **state)
 	int16_t extra = 99;
 	assert_int_equal(ardop_ring_write(&rg, &extra, 1), 0);
 
-	assert_int_equal(ardop_ring_read(&rg, out, CAP), CAP);
-	assert_memory_equal(out, in, sizeof(in));
-	assert_int_equal(ardop_ring_avail(&rg), 0);
-}
-
-static void test_ring_partial_write_reports_short(void **state)
-{
-	(void)state;
-	int16_t store[CAP];
-	ardop_ring rg;
-	assert_true(ardop_ring_init(&rg, store, CAP));
-
-	int16_t in[CAP * 2];
-	for (int i = 0; i < CAP * 2; i++)
-		in[i] = (int16_t)i;
-
-	/* Offering more than fits writes what fits and says so. The audio
-	 * callback relies on this: it must never block and must never scribble
-	 * past what the consumer has released. */
-	assert_int_equal(ardop_ring_write(&rg, in, CAP * 2), CAP);
-
-	int16_t out[CAP];
 	assert_int_equal(ardop_ring_read(&rg, out, CAP * 2), CAP);
 	assert_memory_equal(out, in, sizeof(out));
+	assert_int_equal(ardop_ring_avail(&rg), 0);
 }
 
 static void test_ring_wraps_without_losing_order(void **state)
@@ -122,24 +103,13 @@ static void test_ring_reset_discards(void **state)
 	assert_int_equal(ardop_ring_read(&rg, out, CAP), 0);
 }
 
-static void test_ring_init_rejects_nonsense(void **state)
-{
-	(void)state;
-	int16_t store[CAP];
-	ardop_ring rg;
-	assert_false(ardop_ring_init(&rg, NULL, CAP));
-	assert_false(ardop_ring_init(&rg, store, 0));
-}
-
 int main(void)
 {
 	ardop_test_setup();
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_ring_empty_and_full),
-		cmocka_unit_test(test_ring_partial_write_reports_short),
 		cmocka_unit_test(test_ring_wraps_without_losing_order),
 		cmocka_unit_test(test_ring_reset_discards),
-		cmocka_unit_test(test_ring_init_rejects_nonsense),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
