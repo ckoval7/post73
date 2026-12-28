@@ -8,6 +8,7 @@
 #include <cmocka.h>
 
 #include "setup.h"
+#include "valid_types.h"
 
 #include "codec/dataframe.h"
 #include "codec/frame.h"
@@ -33,21 +34,6 @@
  * nothing else -- not to a lucky seed, not to the noise being milder than
  * intended, because both runs see the same samples.
  */
-
-static const int kRSLens[] = {2, 4, 8, 16, 32, 36, 50, 64};
-#define NUM_RSLENS ((int)(sizeof kRSLens / sizeof kRSLens[0]))
-
-static uint8_t g_valid_types[256];
-static int g_valid_len;
-
-static void build_valid_types(void)
-{
-	if (g_valid_len)
-		return;
-	for (int b = 0; b < 256; b++)
-		if (ardop_frame_spec_for((uint8_t)b))
-			g_valid_types[g_valid_len++] = (uint8_t)b;
-}
 
 /* --- deterministic noise ---------------------------------------------------
  *

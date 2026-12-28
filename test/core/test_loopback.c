@@ -7,6 +7,7 @@
 #include <cmocka.h>
 
 #include "setup.h"
+#include "valid_types.h"
 
 #include "link/link.h"
 #include "modem/modulate.h"
@@ -27,23 +28,6 @@
  * The demodulators run in receive-only (session-independent) mode, so a clean
  * two-station channel needs no session-key threading between link and demod.
  */
-
-static const int kRSLens[] = {2, 4, 8, 16, 32, 36, 50, 64};
-#define NUM_RSLENS ((int)(sizeof kRSLens / sizeof kRSLens[0]))
-
-/* Candidate frame types for the receive-only frame-type decode: every byte the
- * core frame table names (the inherited bytValidFrameTypesALL set). */
-static uint8_t g_valid_types[256];
-static int g_valid_len;
-
-static void build_valid_types(void)
-{
-	if (g_valid_len)
-		return;
-	for (int b = 0; b < 256; b++)
-		if (ardop_frame_spec_for((uint8_t)b))
-			g_valid_types[g_valid_len++] = (uint8_t)b;
-}
 
 struct station {
 	ardop_link link;
