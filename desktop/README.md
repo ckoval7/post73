@@ -141,6 +141,12 @@ through Pat over telnet. You don't need a radio or modem. To use a different
 server, change `cms` in `settings.json`. As on the air, the connection isn't
 encrypted. Pat uses your account password only to answer a challenge.
 
+## Station ID
+
+Post73 sends your station ID when a session ends, and every 9 to 10 minutes
+during a long one. We've checked the ID at the end of a session on the air. The
+one during a long session has only been tested with simulated radios.
+
 ## Answering calls
 
 Choose Radio > Answer calls from other stations to listen for your callsign
