@@ -297,14 +297,14 @@ static void refine(const ardop_acquire *a, const ardop_acq_query *q,
 {
 	ardop_cplx rows[SYMBOLS][ARDOP_ACQ_BINS];
 	ardop_acq_query one = *q;
-	uint64_t centre = m->start;
 
 	one.types = &m->type;
 	one.n_types = 1;
 	one.offset_hz = m->offset_hz;
 	one.range_hz = 0;
 	for (int step = 20; step >= 5; step /= 2) {
-		centre = m->start;
+		uint64_t centre = m->start;
+
 		for (int side = -1; side <= 1; side += 2) {
 			uint64_t at = centre + (uint64_t)(int64_t)(side * step);
 			struct view v = {.noise = 0};

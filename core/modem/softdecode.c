@@ -71,6 +71,8 @@ void ardop_soft_fsk(const int32_t *energy, int nsym, float *llr)
 	float sig[4][ARDOP_SOFT_MAX_SYMBOLS];
 	float m[4];
 
+	if (nsym < 1)
+		return;
 	if (nsym > ARDOP_SOFT_MAX_SYMBOLS)
 		nsym = ARDOP_SOFT_MAX_SYMBOLS;
 
@@ -219,11 +221,11 @@ void ardop_soft_psk(const ardop_cplx *z, int nsym, int order, bool qam,
 	ardop_cplx y[MAX + 1], u[MAX + 1], h[MAX + 1];
 	float p[MAX + 1][8], big[MAX + 1][8], small[MAX + 1][8];
 	float step = TWO_PI / (float)order;
-	float cs[8], sn[8];
+	float cs[8] = {0}, sn[8] = {0};
 	int count = nsym + 1;
 	int levels = qam ? 2 : 1;
 
-	if (count > MAX + 1)
+	if (nsym < 1 || count > MAX + 1 || order < 2 || order > 8)
 		return;
 	for (int k = 0; k < order; k++) {
 		cs[k] = cosf(step * (float)k);
