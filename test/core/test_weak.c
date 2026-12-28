@@ -38,7 +38,7 @@ static double uniform(void)
 	g_rng ^= g_rng >> 12;
 	g_rng ^= g_rng << 25;
 	g_rng ^= g_rng >> 27;
-	return ((double)(uint32_t)((g_rng * 2685821657736338717ull) >> 32)
+	return ((double)(uint32_t)((g_rng * 2685821657736338717ULL) >> 32)
 		+ 1.0) / 4294967297.0;
 }
 

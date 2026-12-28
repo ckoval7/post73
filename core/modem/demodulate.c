@@ -1660,7 +1660,7 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 	/* Score the decode quality from the constellation of the last carrier
 	 * (4FSK uses the tone magnitudes accumulated while streaming). This is
 	 * what the receiver reports back in its ACK/NAK. */
-	int last = d->frame_num_car - 1;
+	int last = d->frame_num_car > 0 ? d->frame_num_car - 1 : 0;
 	switch (d->frame_mod) {
 	case ARDOP_MOD_4PSK:
 		ev.quality = ardop_quality_psk(d->phases[last], d->mags[last],

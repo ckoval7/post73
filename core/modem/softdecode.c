@@ -48,6 +48,8 @@ static void smooth_ratio(const float *num, const float *den, float *out,
 	float upto[ARDOP_SOFT_MAX_SYMBOLS];
 	float n = 0, d = 0;
 
+	if (count < 1 || count > ARDOP_SOFT_MAX_SYMBOLS)
+		return;
 	for (int i = 0; i < count; i++) {   /* everything up to and including i */
 		n = n * FSK_MEMORY + num[i];
 		d = d * FSK_MEMORY + den[i];
@@ -461,7 +463,7 @@ bool ardop_soft_rs_decode(const ardop_rs *rs, const float *llr, int bits,
 	int size = 1 << bits;
 	int flip_sym[MAX_FLIPS];
 	unsigned flip_val[MAX_FLIPS];
-	float flip_margin[MAX_FLIPS];
+	float flip_margin[MAX_FLIPS] = {0};
 	int flips = 0;
 
 	if (b.total > MAX_BLOCK)
