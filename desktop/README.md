@@ -250,10 +250,11 @@ replace with their own build.
 | `station.*` | Starts, configures and stops the modem and Pat |
 | `patclient.*`, `websocket.*` | Pat's HTTP and WebSocket interfaces |
 | `mainwindow.*` | The main window: menus, toolbar and status bar, and how the parts below work together |
-| `mailview.*` | The folders, the list of messages and the reading pane |
+| `mailview.*`, `mailreader.*` | The folders, the list of messages and the reading pane |
 | `mailactions.*` | What you can do with messages and folders: write, reply, move, save, print |
-| `session.*`, `sessionwords.*` | Calling gateways, answering stations, and what the app says about it |
-| `resultstrip.*` | The line under the toolbar that says how a session went |
+| `session.*` | Calling gateways and answering stations |
+| `sessionwords.*`, `sessionreport.*` | What the app says during a session, and how it went |
+| `resultstrip.*`, `stationstatus.*` | The line under the toolbar that says how a session went, and the status bar |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
@@ -266,7 +267,7 @@ replace with their own build.
 | `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
 | `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
-| `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
+| `patprompts.*`, `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
 | `style.qss` | Colors and sizes |

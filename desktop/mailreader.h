@@ -1,0 +1,38 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
+#pragma once
+#include <QLabel>
+#include <QTextBrowser>
+#include <QWidget>
+
+#include "patclient.h"
+
+/** The message being read, or a line about why there is none. */
+class MailReader : public QWidget {
+	Q_OBJECT
+public:
+	MailReader();
+
+	void show(const MailMessage &m, bool draft);
+	void clear();
+	/** In place of a message. */
+	void explain(const QString &text) { m_empty->setText(text); }
+
+	/** The one shown, with its text. */
+	const MailMessage &open() const { return m_open; }
+	QString heading() const { return m_meta->text(); }
+	void copy() { m_text->copy(); }
+	void selectAll();
+
+signals:
+	void formOpened(const QString &file);
+	void attachmentOpened(const QString &file);
+
+private:
+	void showFiles(const QList<Attachment> &files, bool draft);
+
+	QLabel *m_subject, *m_meta, *m_empty;
+	QTextBrowser *m_text;
+	QWidget *m_files;
+	MailMessage m_open;
+};

@@ -1,17 +1,15 @@
 /* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
  * SPDX-License-Identifier: MIT */
 #pragma once
-#include <QJsonObject>
-#include <QMessageBox>
 #include <QObject>
-#include <QPointer>
 #include <QTimer>
 
 #include "gateways.h"
 #include "mapwindow.h"
 #include "patclient.h"
-#include "promptdialog.h"
+#include "patprompts.h"
 #include "radiopanel.h"
+#include "sessionreport.h"
 #include "settings.h"
 #include "station.h"
 
@@ -51,9 +49,7 @@ public:
 	Session(const Settings &s, GatewayLog *log, Station *station, PatClient *pat, QWidget *window);
 
 	const SessionState &state() const { return m_s; }
-	bool idle() const { return m_s.idle(); }
 	bool canConnect() const { return m_modemUp && m_pat->ready(); }
-	bool modemUp() const { return m_modemUp; }
 	void setModemUp(bool up) { m_modemUp = up; }
 	/** Where the dial is, to put it back after trying several gateways. */
 	void setFrequency(quint64 hz) { m_hz = hz; }
@@ -85,24 +81,12 @@ private:
 	void tuneAndCall();
 	void endTrying();
 	void settle(bool on);
-	void setPrompt(const QString &id);
-	void finish();
 	void sessionOver(bool ok, const QByteArray &why);
-	MapWindow::Result howItWent(bool noAnswer) const;
-	QString mailMoved() const;
-	QString failureReason(const QByteArray &why) const;
 	void explainFailure(bool noAnswer, bool triedAll, const QString &reason);
-	void sayNoneAnswered(QMessageBox *b) const;
-	void openWithOutbox(QMessageBox *b, const QString &reason);
 
-	void connectTimers();
 	void onStatus(bool connected, const QString &remote, bool listening);
 	void onCall(const QString &from);
 	void incomingOver();
-	void onProgress(const QJsonObject &p);
-	void onPatLog(const QString &l);
-	void onPrompt(const QJsonObject &p);
-	void onPromptGone(const QString &id);
 
 	const Settings &m_settings;
 	GatewayLog *m_log;
@@ -114,12 +98,8 @@ private:
 	quint64 m_hz = 0;
 	quint64 m_run = 0;           /* Tells an answer for this call from one for an earlier call. */
 
-	QString m_lastLog;
-	QString m_farEnd;            /* Why the far end gave up, in its words. */
-	qint64 m_eventsAt = 0;       /* Pat's record of sessions, when this one began. */
-	QString m_sentTitle, m_receivedTitle;   /* The last ones. */
-	QString m_promptId;
-	QPointer<PromptDialog> m_prompt;
+	SessionReport m_report;
+	PatPrompts *m_prompts;
 
 	int m_received = 0;          /* From a station that called here. */
 	QString m_calledAt;
@@ -127,5 +107,5 @@ private:
 	bool m_busySkip = false;
 	int m_busy = 0, m_closed = 0;   /* How many were skipped, and why. */
 	quint64 m_homeHz = 0;        /* Where the dial was before. */
-	QTimer m_settle, m_busyWait;
+	QTimer m_settle;
 };

@@ -6,14 +6,11 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QPainter>
-#include <QPushButton>
 #include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <algorithm>
 
-#include "formsdialog.h"
-#include "gateways.h"
 #include "mailfolders.h"
 
 namespace {
@@ -68,6 +65,19 @@ public:
 		o->state &= ~QStyle::State_HasFocus;
 	}
 };
+
+/* What Pat calls it. */
+QString patBox(MailView::Folder f)
+{
+	switch (f) {
+	case MailView::Inbox: return "in";
+	case MailView::Outbox: return "out";
+	case MailView::Sent: return "sent";
+	case MailView::Archive: return "archive";
+	case MailView::Deleted: return "deleted";
+	default: return {};
+	}
+}
 }
 
 MailView::MailView(const Settings &s, const Station *station, PatClient *pat, QWidget *parent)
@@ -75,10 +85,11 @@ MailView::MailView(const Settings &s, const Station *station, PatClient *pat, QW
 {
 	buildFolders();
 	buildList();
+	m_reader = new MailReader;
 	auto *split = new QSplitter(Qt::Vertical);
 	split->setChildrenCollapsible(false);
 	split->addWidget(m_table);
-	split->addWidget(buildReader());
+	split->addWidget(m_reader);
 	split->setSizes({200, 260});
 	split->setStretchFactor(0, 2);
 	split->setStretchFactor(1, 3);
@@ -143,44 +154,11 @@ void MailView::buildList()
 	h->resizeSection(MailModel::Size, 110);
 }
 
-QWidget *MailView::buildReader()
-{
-	m_subject = new QLabel;
-	m_subject->setObjectName("readerSubject");
-	m_subject->setWordWrap(true);
-	m_subject->setTextFormat(Qt::PlainText);
-	m_subject->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_meta = new QLabel;
-	m_meta->setProperty("role", "caption");
-	m_meta->setWordWrap(true);
-	m_meta->setTextFormat(Qt::PlainText);
-	m_meta->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_text = new QTextBrowser;
-	m_text->setAccessibleName(tr("Message text"));
-	m_text->document()->setDocumentMargin(0);
-	m_files = new QWidget;
-	new QHBoxLayout(m_files);
-	m_files->layout()->setContentsMargins(0, 0, 0, 0);
-	m_empty = new QLabel;
-	m_empty->setProperty("role", "caption");
-	m_empty->setAlignment(Qt::AlignCenter);
-	m_empty->setWordWrap(true);
-	auto *reader = new QWidget;
-	reader->setObjectName("reader");
-	auto *r = new QVBoxLayout(reader);
-	r->setContentsMargins(24, 18, 24, 12);
-	r->setSpacing(10);
-	r->addWidget(m_subject);
-	r->addWidget(m_meta);
-	r->addWidget(m_files);
-	r->addWidget(m_text, 1);
-	r->addWidget(m_empty, 1);
-	return reader;
-}
-
 void MailView::connectParts()
 {
-	connect(m_folders, &QListWidget::customContextMenuRequested, this, &MailView::folderMenu);
+	connect(m_folders, &QListWidget::customContextMenuRequested, this, [this](const QPoint &p) {
+		emit folderMenu(m_folders->row(m_folders->itemAt(p)), m_folders->viewport()->mapToGlobal(p));
+	});
 	connect(m_folders, &QListWidget::currentRowChanged, this, [this] {
 		m_keep.clear();
 		clearReader();
@@ -212,29 +190,16 @@ void MailView::selectAll()
 		m_table->selectAll();
 		return;
 	}
-	m_text->setFocus();
-	m_text->selectAll();
+	m_reader->selectAll();
 }
 
 MailView::Folder MailView::folder() const { return Folder(qBound(0, m_folders->currentRow(), int(Own))); }
 
-QString MailView::box() const { return folder() == Own ? m_folders->currentItem()->text() : box(folder()); }
+QString MailView::box() const { return folder() == Own ? m_folders->currentItem()->text() : patBox(folder()); }
 
 QString MailView::boxDir(const QString &box) const
 {
 	return QStringLiteral("%1/%2/%3").arg(m_station->mailboxDir(), m_settings.callsign, box);
-}
-
-QString MailView::box(Folder f)
-{
-	switch (f) {
-	case Inbox: return "in";
-	case Outbox: return "out";
-	case Sent: return "sent";
-	case Archive: return "archive";
-	case Deleted: return "deleted";
-	default: return {};
-	}
 }
 
 void MailView::refresh()
@@ -313,18 +278,18 @@ void MailView::selectionChanged()
 		m_keep.clear();
 		clearReader();
 		if (const auto n = selection().size(); n > 1)
-			m_empty->setText(tr("%1 messages selected.").arg(n));
+			m_reader->explain(tr("%1 messages selected.").arg(n));
 		emit changed();
 		return;
 	}
-	const bool already = m_open.mid == m.mid && m_keep == m.mid;
+	const bool already = m_reader->open().mid == m.mid && m_keep == m.mid;
 	m_keep = m.mid;
 	emit changed();
 	if (already)
 		return;
 	const Folder f = folder();
 	if (f == Drafts) {
-		showMessage(m);
+		m_reader->show(m, true);
 		return;
 	}
 	const QString b = box();
@@ -335,7 +300,7 @@ void MailView::selectionChanged()
 			clearReader();
 			return;
 		}
-		showMessage(full);
+		m_reader->show(full, false);
 		emit changed();
 		if (m.unread) {
 			m_pat->setRead(b, m.mid, true, [this](bool, const QByteArray &) { updateCounts(); });
@@ -346,75 +311,19 @@ void MailView::selectionChanged()
 	});
 }
 
-void MailView::showMessage(const MailMessage &m)
-{
-	m_open = m;
-	m_subject->setText(m.subject.isEmpty() ? tr("(no subject)") : m.subject);
-	const QString day = whenText(m.date, false), at = m.date.toString("HH:mm");
-	QString meta = folder() == Drafts
-		? tr("Draft to %1. Double-click the draft in the list to keep writing.")
-			  .arg(m.to.isEmpty() ? tr("nobody yet") : m.to.join(", "))
-		: tr("From %1 to %2, %3 at %4").arg(m.from, m.to.join(", "), day, at);
-	if (!m.cc.isEmpty())
-		meta += tr("\nCopy to %1").arg(m.cc.join(", "));
-	m_meta->setText(meta);
-	/* Plain text only: this came over the air from a stranger. */
-	m_text->setPlainText(m.body);
-
-	showFiles(m.files);
-	m_subject->show();
-	m_meta->show();
-	m_text->show();
-	m_empty->hide();
-}
-
-void MailView::showFiles(const QList<Attachment> &files)
-{
-	auto *row = static_cast<QHBoxLayout *>(m_files->layout());
-	while (QLayoutItem *i = row->takeAt(0)) {
-		if (i->widget())
-			i->widget()->deleteLater();
-		delete i;
-	}
-	for (const Attachment &a : files) {
-		const bool form = isFormData(a.name);
-		auto *b = new QPushButton(QIcon(form ? ":/icons/form.svg" : ":/icons/attach.svg"),
-					  form ? tr("Show the form")
-					       : QStringLiteral("%1 (%2)").arg(a.name, sizeText(a.size)));
-		b->setToolTip(form ? tr("View the completed form in your web browser")
-				   : tr("Save this attachment"));
-		b->setEnabled(folder() != Drafts);
-		connect(b, &QPushButton::clicked, this, [this, form, name = a.name] {
-			if (form)
-				emit formOpened(name);
-			else
-				emit attachmentOpened(name);
-		});
-		row->addWidget(b);
-	}
-	row->addStretch();
-	m_files->setVisible(!files.isEmpty());
-}
-
 void MailView::clearReader()
 {
-	m_open = {};
-	m_subject->hide();
-	m_meta->hide();
-	m_text->clear();
-	m_text->hide();
-	m_files->hide();
-	m_empty->show();
+	m_reader->clear();
 	if (!m_settings.complete())
 		return;
 	if (m_filter->rowCount() > 0)
-		m_empty->setText(tr("Choose a message to read it here."));
+		m_reader->explain(tr("Choose a message to read it here."));
 	else if (!m_search.isEmpty())
-		m_empty->setText(tr("No messages in this folder match your search."));
+		m_reader->explain(tr("No messages in this folder match your search."));
 	else if (folder() == Outbox)
-		m_empty->setText(tr("Nothing is waiting to be sent."));
+		m_reader->explain(tr("Nothing is waiting to be sent."));
 	else
-		m_empty->setText(tr("This folder is empty."));
+		m_reader->explain(tr("This folder is empty."));
 }
 
 void MailView::updateCounts()

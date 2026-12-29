@@ -7,7 +7,6 @@
 #include <QDesktopServices>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPainter>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
@@ -50,6 +49,7 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_mailActions = new MailActions(m_settings, m_pat, m_mail, m_forms, this);
 	m_strip = new ResultStrip;
 	m_panel = new RadioPanel;
+	m_status = new StationStatus(statusBar());
 
 	m_map = std::make_unique<MapWindow>(m_pat, &m_log);
 	m_map->useSettings(m_settings);
@@ -60,7 +60,6 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	buildMenus();
 	buildToolBar();
 	buildCentre();
-	buildStatusBar();
 	connectMail();
 	connectSession();
 	connectStation();
@@ -124,7 +123,7 @@ void MainWindow::buildMailMenus()
 	add(file, tr("E&xit"), [this] { close(); }, QKeySequence::Quit);
 
 	QMenu *edit = menuBar()->addMenu(tr("&Edit"));
-	add(edit, tr("&Copy"), [this] { m_mail->copy(); }, QKeySequence::Copy);
+	add(edit, tr("&Copy"), [this] { m_mail->reader()->copy(); }, QKeySequence::Copy);
 	add(edit, tr("Select &all"), [this] { m_mail->selectAll(); }, QKeySequence::SelectAll);
 	edit->addSeparator();
 	add(edit, tr("&Search messages"), [this] { m_search->setFocus(); m_search->selectAll(); }, QKeySequence::Find);
@@ -168,7 +167,11 @@ void MainWindow::buildRadioMenu()
 	radio->addSeparator();
 	m_answerAct = radio->addAction(tr("&Answer calls from other stations"));
 	m_answerAct->setCheckable(true);
-	connect(m_answerAct, &QAction::toggled, this, &MainWindow::setAnswering);
+	connect(m_answerAct, &QAction::toggled, this, [this](bool on) {
+		m_session->setAnswering(on);
+		reloadPat();              /* Pat reads this from its settings. */
+		updateSession();
+	});
 
 	radio->addSeparator();
 	m_internetAct = add(radio, tr("Get mail over the &internet"), [this] { m_session->startInternet(); }, QKeySequence("Shift+F9"));
@@ -229,23 +232,6 @@ void MainWindow::buildCentre()
 	setCentralWidget(centre);
 }
 
-void MainWindow::buildStatusBar()
-{
-	m_dot = new QLabel;
-	m_dot->setObjectName("stationDot");
-	m_dot->setFixedWidth(26);
-	m_stRadio = new QLabel;
-	m_stChannel = new QLabel;
-	m_stSession = new QLabel;
-	m_stLast = new QLabel;
-	statusBar()->setSizeGripEnabled(false);
-	statusBar()->addWidget(m_dot);
-	statusBar()->addWidget(m_stRadio);
-	statusBar()->addWidget(m_stChannel);
-	statusBar()->addWidget(m_stSession, 1);
-	statusBar()->addPermanentWidget(m_stLast);
-}
-
 void MainWindow::connectMail()
 {
 	connect(m_mail, &MailView::changed, this, &MainWindow::enableMailActions);
@@ -300,7 +286,7 @@ void MainWindow::connectStation()
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
 	connect(m_station, &Station::frequency, this, &MainWindow::onFrequency);
 	connect(m_station, &Station::patFailed, this, [this](const QString &why) {
-		m_mail->explain(why);
+		m_mail->reader()->explain(why);
 		if (isVisible())
 			QMessageBox::warning(this, windowTitle(), why);
 	});
@@ -320,7 +306,7 @@ void MainWindow::connectTelemetry()
 	});
 	connect(m_telemetry, &PanelSource::audioLevel, this,
 		[this](float rms, float peak) { m_panel->setLevel(rms, peak); });
-	connect(m_telemetry, &PanelSource::status, this, &MainWindow::onLink);
+	connect(m_telemetry, &PanelSource::status, m_status, &StationStatus::setChannel);
 	connect(m_telemetry, &PanelSource::heard, this, [this](const HeardFrame &f) {
 		const QDateTime now = QDateTime::currentDateTime();
 		m_heard.add(f, now);
@@ -331,7 +317,7 @@ void MainWindow::connectTelemetry()
 	connect(m_telemetry, &PanelSource::frame, this, &MainWindow::onFrame);
 	m_heardTimer.setInterval(5000);
 	connect(&m_heardTimer, &QTimer::timeout, this, [this] {
-		if (!m_heard.isEmpty() && m_session->idle())
+		if (!m_heard.isEmpty() && m_session->state().idle())
 			updateSession();
 		else
 			updateSignals();
@@ -348,7 +334,7 @@ void MainWindow::begin()
 		editSettings(true);
 		if (!m_settings.complete()) {
 			setModem(false, tr("Not set up"));
-			m_mail->explain(tr("To get started, enter your callsign in File > Settings."));
+			m_mail->reader()->explain(tr("To get started, enter your callsign in File > Settings."));
 			return;
 		}
 	} else {
@@ -374,7 +360,7 @@ void MainWindow::useSettings(const SettingsDialog &d)
 	m_settings = d.settings();
 	m_settings.save();
 	/* Another station may have called while the window was open. */
-	m_applyLater = !m_session->idle();
+	m_applyLater = !m_session->state().idle();
 	if (!m_applyLater)
 		applySettings();
 	if (!d.newPassword().isEmpty()) {
@@ -403,8 +389,8 @@ void MainWindow::applySettings()
  * is running, because that ends the session. */
 void MainWindow::reloadPat()
 {
-	if (!m_session->idle() || !m_settings.complete()) {
-		m_reloadLater = !m_session->idle();
+	if (!m_session->state().idle() || !m_settings.complete()) {
+		m_reloadLater = !m_session->state().idle();
 		return;
 	}
 	m_station->writePatConfig(m_settings);
@@ -413,7 +399,7 @@ void MainWindow::reloadPat()
 
 void MainWindow::closeEvent(QCloseEvent *e)
 {
-	if (!m_session->idle()
+	if (!m_session->state().idle()
 	    && QMessageBox::question(this, windowTitle(),
 				     tr("A session with %1 is in progress. End it and exit?").arg(m_session->state().gateway.call))
 		       != QMessageBox::Yes) {
@@ -448,7 +434,7 @@ void MainWindow::findGateway()
 	m_finder = &d;
 	updateSession();
 	connect(&d, &GatewayDialog::tryAgain, this, [this] {
-		if (m_session->idle())
+		if (m_session->state().idle())
 			applySettings();
 	});
 	connect(&d, &GatewayDialog::settingsWanted, this, [this, &d] {
@@ -483,7 +469,7 @@ void MainWindow::enterGateway()
 
 void MainWindow::connectNow()
 {
-	if (!m_session->idle() || !m_session->canConnect())
+	if (!m_session->state().idle() || !m_session->canConnect())
 		return;
 	Gateway g;
 	if (m_panel->currentGateway(&g))
@@ -492,21 +478,13 @@ void MainWindow::connectNow()
 		findGateway();
 }
 
-/* Pat reads whether to answer from its settings, so it has to be told to look. */
-void MainWindow::setAnswering(bool on)
-{
-	m_session->setAnswering(on);
-	reloadPat();
-	updateSession();
-}
-
 void MainWindow::sessionOver()
 {
 	const bool reload = std::exchange(m_reloadLater, false);
 	if (std::exchange(m_applyLater, false)) {
 		/* This restarts the modem, which may still have its ID to send. */
 		QTimer::singleShot(Station::kIdMs, this, [this] {
-			if (m_session->idle())
+			if (m_session->state().idle())
 				applySettings();
 			else
 				m_applyLater = true;
@@ -545,19 +523,11 @@ void MainWindow::onPatReady(bool ready)
 	updateSession();
 }
 
-void MainWindow::onLink(const LinkStatus &s)
-{
-	if (s.ptt)
-		m_stChannel->setText(tr("Transmitting"));
-	else
-		m_stChannel->setText(s.busy ? tr("Channel busy") : tr("Channel clear"));
-}
-
 /* Named as in the protocol, which is what anyone reading this along with another
  * program's log needs. */
 void MainWindow::onFrame(const FrameRecord &f)
 {
-	if (m_session->idle() && f.frameType >= ARDOP_FT_CON_REQ_MIN
+	if (m_session->state().idle() && f.frameType >= ARDOP_FT_CON_REQ_MIN
 	    && f.frameType <= ARDOP_FT_CON_REQ_MAX)
 		m_signal.clear();          /* A new contact begins. */
 	m_signal.add(f, QDateTime::currentDateTime());
@@ -579,26 +549,16 @@ void MainWindow::onFrame(const FrameRecord &f)
 
 void MainWindow::setModem(bool up, const QString &why)
 {
+	m_modemUp = up;
 	m_session->setModemUp(up);
 	if (std::exchange(m_modemWhy, why) != why && !why.isEmpty())
 		m_station->note(why);
-	m_dot->setPixmap([up] {
-		QPixmap p(26, 18);
-		p.fill(Qt::transparent);
-		QPainter q(&p);
-		q.setRenderHint(QPainter::Antialiasing);
-		q.setPen(QPen(QColor(up ? "#2f8a57" : "#7d8a96"), 1.5));
-		q.setBrush(up ? QBrush(QColor("#2f8a57")) : QBrush(Qt::NoBrush));
-		q.drawEllipse(QRectF(12, 4.5, 9, 9));
-		return p;
-	}());
 	QString radio = tr("Radio not connected");
 	if (up)
 		radio = tr("Radio connected");
 	else if (m_station->radioUp())
 		radio = tr("%1 not running").arg(m_settings.modemName());
-	m_stRadio->setText(radio);
-	m_stChannel->clear();
+	m_status->setRadio(up, radio);
 	QString message = tr("No signal display with %1").arg(m_settings.modemName());
 	if (!up)
 		message = why;
@@ -611,49 +571,14 @@ void MainWindow::setModem(bool up, const QString &why)
 	updateSession();
 }
 
-void MainWindow::updateSession()
-{
-	const SessionState &s = m_session->state();
-	m_panel->setSession(s.phase, m_session->canConnect(), s.internet);
-	enableActions();
-
-	const SessionWords words = SessionWords::of(s, m_waiting, m_settings.callsign);
-	QString note = words.note;
-	m_panel->setActivity(words.card);
-	m_stSession->setText(words.session);
-	const QString tip = s.idle() && !m_heard.isEmpty() ? addHeard(&note) : QString();
-	m_panel->setNote(words.card.headline.isEmpty() ? note : QString(), tip);
-	if (s.internet && !s.idle())
-		m_strip->showResult(note, false);
-	updateSignals();
-	if (std::exchange(m_lastState, words.session) != words.session)
-		m_station->note(words.session);
-	const QDateTime last = m_log.lastConnected();
-	m_stLast->setText(last.isValid()
-		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
-		: QString());
-	updateMap(words.session);
-}
-
-void MainWindow::updateSignals()
-{
-	using P = RadioPanel::Session;
-	const SessionState &s = m_session->state();
-	const bool talking = !s.internet && (s.phase == P::Connected || (s.phase == P::Ending && s.answered));
-	if (!talking && m_signal.old(QDateTime::currentDateTime()))
-		m_panel->setSignals({}, {}, false);
-	else
-		m_panel->setSignals(m_signal.received(), m_signal.reported(), talking || !m_signal.reported().isEmpty());
-}
-
-void MainWindow::updateMap(const QString &session)
+/* Where the session stands, on the map. */
+static void showOnMap(MapWindow *map, const SessionState &s, const QString &session)
 {
 	using S = RadioPanel::Session;
-	const SessionState &s = m_session->state();
 	using P = MapWindow::Phase;
 	if (s.phase == S::None || s.internet) {        /* The internet has no place on it. */
 		const bool say = s.phase != S::None || s.answering;
-		m_map->setSession(P::Idle, {}, say ? session : QString());
+		map->setSession(P::Idle, {}, say ? session : QString());
 		return;
 	}
 	P phase = P::Calling;
@@ -667,17 +592,52 @@ void MainWindow::updateMap(const QString &session)
 		phase = P::Waiting;
 	QString text = session;
 	if (phase == P::Waiting)
-		text += tr(". Waiting for a clear channel\u2026");
+		text += MainWindow::tr(". Waiting for a clear channel\u2026");
 	else if (s.phase == S::Connected && !s.progress.isEmpty())
 		text += ". " + s.progress;
-	m_map->setSession(phase, s.gateway, text);
+	map->setSession(phase, s.gateway, text);
+}
+
+void MainWindow::updateSession()
+{
+	const SessionState &s = m_session->state();
+	m_panel->setSession(s.phase, m_session->canConnect(), s.internet);
+	enableActions();
+
+	const SessionWords words = SessionWords::of(s, m_waiting, m_settings.callsign);
+	QString note = words.note;
+	m_panel->setActivity(words.card);
+	m_status->setSession(words.session);
+	const QString tip = s.idle() && !m_heard.isEmpty() ? addHeard(&note) : QString();
+	m_panel->setNote(words.card.headline.isEmpty() ? note : QString(), tip);
+	if (s.internet && !s.idle())
+		m_strip->showResult(note, false);
+	updateSignals();
+	if (std::exchange(m_lastState, words.session) != words.session)
+		m_station->note(words.session);
+	const QDateTime last = m_log.lastConnected();
+	m_status->setLast(last.isValid()
+		? tr("Last connected %1 at %2").arg(whenText(last, false), last.toString("HH:mm"))
+		: QString());
+	showOnMap(m_map.get(), s, words.session);
+}
+
+void MainWindow::updateSignals()
+{
+	using P = RadioPanel::Session;
+	const SessionState &s = m_session->state();
+	const bool talking = !s.internet && (s.phase == P::Connected || (s.phase == P::Ending && s.answered));
+	if (!talking && m_signal.old(QDateTime::currentDateTime()))
+		m_panel->setSignals({}, {}, false);
+	else
+		m_panel->setSignals(m_signal.received(), m_signal.reported(), talking || !m_signal.reported().isEmpty());
 }
 
 void MainWindow::enableActions()
 {
-	const bool idle = m_session->idle();
+	const bool idle = m_session->state().idle();
 	if (m_finder)
-		m_finder->setRadio(m_session->canConnect(), m_session->modemUp() ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
+		m_finder->setRadio(m_session->canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
 	m_connectAct->setEnabled(idle && m_session->canConnect());
 	m_stopAct->setEnabled(!idle);
 	m_internetAct->setEnabled(idle && m_pat->ready());
@@ -692,9 +652,9 @@ void MainWindow::enableMailActions()
 {
 	const MailView::Folder f = m_mail->folder();
 	MailMessage m;
-	const bool one = m_mail->selected(&m), loaded = one && m_mail->open().mid == m.mid;
+	const bool one = m_mail->selected(&m), loaded = one && m_mail->reader()->open().mid == m.mid;
 	const bool any = !m_mail->selection().isEmpty(), kept = f != MailView::Outbox && f != MailView::Drafts;
-	const bool mine = m_mail->open().from.compare(m_settings.callsign, Qt::CaseInsensitive) == 0;
+	const bool mine = m_mail->reader()->open().from.compare(m_settings.callsign, Qt::CaseInsensitive) == 0;
 	m_reply->setEnabled(loaded && kept && f != MailView::Sent && !mine);
 	m_replyAll->setEnabled(m_reply->isEnabled());
 	m_forward->setEnabled(loaded && f != MailView::Drafts);

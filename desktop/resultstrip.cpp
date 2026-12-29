@@ -6,14 +6,12 @@
 #include <QStyle>
 #include <QVariant>
 
-ResultStrip::ResultStrip()
+ResultStrip::ResultStrip() : m_text(new QLabel), m_close(new QToolButton)
 {
 	setObjectName("strip");
 	setAttribute(Qt::WA_StyledBackground);
-	m_text = new QLabel;
 	m_text->setTextFormat(Qt::PlainText);
 	m_text->setWordWrap(true);
-	m_close = new QToolButton;
 	m_close->setText(QStringLiteral("\u2715"));
 	m_close->setToolTip(tr("Close"));
 	m_close->setAccessibleName(tr("Close"));

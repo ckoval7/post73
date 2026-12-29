@@ -39,7 +39,7 @@ private:
 	/** One after another, then shows what is left. */
 	template <typename What>
 	void forEach(const QList<MailMessage> &l, const QString &problem, What what);
-	void folderMenu(const QPoint &at);
+	void folderMenu(int row, const QPoint &at);
 	void renameFolder();
 	void removeFolder();
 	void emptyDeleted();

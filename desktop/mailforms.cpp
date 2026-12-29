@@ -58,7 +58,7 @@ static bool hasReplyForm(const QByteArray &form)
 
 void MailForms::reply(const MailMessage &m, const QString &file)
 {
-	const QString b = m_view->box(), mid = m_view->open().mid;
+	const QString b = m_view->box(), mid = m_view->reader()->open().mid;
 	m_pat->fetchAttachment(b, mid, file, [this, m, b, mid, file](bool ok, const QByteArray &data) {
 		if (!ok || !hasReplyForm(data)) {
 			emit write(m);
@@ -88,7 +88,7 @@ void MailForms::reply(const MailMessage &m, const QString &file)
 
 void MailForms::view(const QString &file)
 {
-	const QUrl url = m_pat->formViewUrl(m_view->box(), m_view->open().mid, file);
+	const QUrl url = m_pat->formViewUrl(m_view->box(), m_view->reader()->open().mid, file);
 	/* A look first, because the browser would only show Pat's error. */
 	m_pat->check(url, [this, url](bool ok, const QByteArray &why) {
 		if (ok)

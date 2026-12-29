@@ -47,8 +47,8 @@ MailActions::MailActions(const Settings &s, PatClient *pat, MailView *view, Mail
 {
 	connect(m_forms, &MailForms::write, this, &MailActions::compose);
 	connect(m_view, &MailView::draftOpened, this, &MailActions::compose);
-	connect(m_view, &MailView::formOpened, m_forms, &MailForms::view);
-	connect(m_view, &MailView::attachmentOpened, this, &MailActions::saveAttachment);
+	connect(m_view->reader(), &MailReader::formOpened, m_forms, &MailForms::view);
+	connect(m_view->reader(), &MailReader::attachmentOpened, this, &MailActions::saveAttachment);
 	connect(m_view, &MailView::folderMenu, this, &MailActions::folderMenu);
 }
 
@@ -73,7 +73,7 @@ void MailActions::compose(const MailMessage &m)
 				c->activateWindow();
 				return;
 			}
-	auto without = [this](const QString &id) {
+	auto without = [](const QString &id) {
 		QList<MailMessage> l = MailFolders::drafts();
 		l.erase(std::remove_if(l.begin(), l.end(), [&](const MailMessage &d) { return d.mid == id; }), l.end());
 		return l;
@@ -95,19 +95,19 @@ void MailActions::compose(const MailMessage &m)
 void MailActions::reply(bool all)
 {
 	MailMessage m;
-	m.to = {m_view->open().from};
+	m.to = {m_view->reader()->open().from};
 	if (all) {
-		for (const QString &a : m_view->open().to + m_view->open().cc)
+		for (const QString &a : m_view->reader()->open().to + m_view->reader()->open().cc)
 			if (a.compare(m_settings.callsign, Qt::CaseInsensitive) != 0 && !m.to.contains(a))
 				m.cc << a;
 	}
-	m.subject = prefixed("Re:", m_view->open().subject);
-	m.body = quoted(m_view->open());
-	m.peerToPeer = m_view->open().peerToPeer;
+	m.subject = prefixed("Re:", m_view->reader()->open().subject);
+	m.body = quoted(m_view->reader()->open());
+	m.peerToPeer = m_view->reader()->open().peerToPeer;
 
-	const auto form = std::find_if(m_view->open().files.cbegin(), m_view->open().files.cend(),
+	const auto form = std::find_if(m_view->reader()->open().files.cbegin(), m_view->reader()->open().files.cend(),
 				       [](const Attachment &a) { return isFormData(a.name); });
-	if (form == m_view->open().files.cend()) {
+	if (form == m_view->reader()->open().files.cend()) {
 		compose(m);
 		return;
 	}
@@ -117,8 +117,8 @@ void MailActions::reply(bool all)
 void MailActions::forward()
 {
 	MailMessage m;
-	m.subject = prefixed("Fw:", m_view->open().subject);
-	m.body = quoted(m_view->open());
+	m.subject = prefixed("Fw:", m_view->reader()->open().subject);
+	m.body = quoted(m_view->reader()->open());
 	composeWith(m);
 }
 
@@ -126,25 +126,25 @@ void MailActions::forward()
 void MailActions::editAsNew()
 {
 	MailMessage m;
-	m.to = m_view->open().to;
-	m.cc = m_view->open().cc;
-	m.subject = m_view->open().subject;
-	m.body = m_view->open().body;
-	m.peerToPeer = m_view->open().peerToPeer;
+	m.to = m_view->reader()->open().to;
+	m.cc = m_view->reader()->open().cc;
+	m.subject = m_view->reader()->open().subject;
+	m.body = m_view->reader()->open().body;
+	m.peerToPeer = m_view->reader()->open().peerToPeer;
 	composeWith(m);
 }
 
 /* Collects the open message's attachments, then opens the window once with all of them. */
 void MailActions::composeWith(const MailMessage &m)
 {
-	if (m_view->open().files.isEmpty()) {
+	if (m_view->reader()->open().files.isEmpty()) {
 		compose(m);
 		return;
 	}
 	auto building = std::make_shared<MailMessage>(m);
-	auto left = std::make_shared<int>(int(m_view->open().files.size()));
-	for (const Attachment &a : m_view->open().files)
-		m_pat->fetchAttachment(m_view->box(), m_view->open().mid, a.name,
+	auto left = std::make_shared<int>(int(m_view->reader()->open().files.size()));
+	for (const Attachment &a : m_view->reader()->open().files)
+		m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, a.name,
 			[this, building, left, a](bool ok, const QByteArray &data) {
 				if (ok)
 					building->files << Attachment {a.name, data.size(), data};
@@ -201,7 +201,7 @@ void MailActions::removeSelected()
 		return;
 	}
 	forEach(l, tr("Couldn't delete one or more messages. Check the folder and try again."), [this](const MailMessage &m, const PatClient::Reply &done) {
-		m_pat->remove(MailView::box(MailView::Deleted), m.mid, done);
+		m_pat->remove("deleted", m.mid, done);
 	});
 }
 
@@ -244,9 +244,8 @@ void MailActions::markUnread()
 		[this, b](const MailMessage &m, const PatClient::Reply &done) { m_pat->setRead(b, m.mid, false, done); });
 }
 
-void MailActions::folderMenu(const QPoint &at)
+void MailActions::folderMenu(int row, const QPoint &at)
 {
-	const int row = m_view->folderAt(at);
 	if (row >= 0)
 		m_view->showFolder(row);
 	QMenu menu(m_window);
@@ -259,7 +258,7 @@ void MailActions::folderMenu(const QPoint &at)
 		a->setEnabled(m_view->count() > 0);
 		connect(a, &QAction::triggered, this, &MailActions::emptyDeleted);
 	}
-	menu.exec(m_view->onScreen(at));
+	menu.exec(at);
 }
 
 /* The name of the folder made, or nothing. */
@@ -313,7 +312,7 @@ void MailActions::removeFolder()
 				  QMessageBox::Cancel) != QMessageBox::Yes)
 		return;
 	m_view->forget();
-	if (!MailFolders::dissolve(m_view->boxDir(name), m_view->boxDir(MailView::box(MailView::Deleted))))
+	if (!MailFolders::dissolve(m_view->boxDir(name), m_view->boxDir("deleted")))
 		failed(tr("Couldn't finish removing the folder. Check which messages moved to Deleted."));
 	m_view->loadFolders();
 	m_view->refresh();
@@ -328,8 +327,8 @@ void MailActions::emptyDeleted()
 	ask.exec();
 	if (ask.clickedButton() != yes)
 		return;
-	forEach(MailFolders::read(m_view->boxDir(MailView::box(MailView::Deleted))), tr("Couldn't delete one or more messages. Check the folder and try again."),
-		[this](const MailMessage &m, const PatClient::Reply &done) { m_pat->remove(MailView::box(MailView::Deleted), m.mid, done); });
+	forEach(MailFolders::read(m_view->boxDir("deleted")), tr("Couldn't delete one or more messages. Check the folder and try again."),
+		[this](const MailMessage &m, const PatClient::Reply &done) { m_pat->remove("deleted", m.mid, done); });
 }
 
 void MailActions::messageLog()
@@ -344,7 +343,7 @@ void MailActions::messageLog()
 
 void MailActions::addSender()
 {
-	const QString a = m_view->open().from;
+	const QString a = m_view->reader()->open().from;
 	if (AddressBook::knows(a)) {
 		QMessageBox::information(m_window, tr("Address book"), tr("%1 is already in your address book.").arg(a));
 		return;
@@ -358,7 +357,7 @@ void MailActions::addSender()
 
 void MailActions::saveMessage()
 {
-	QString name = m_view->open().subject;
+	QString name = m_view->reader()->open().subject;
 	static const QRegularExpression odd(R"([\\/:*?"<>|\x00-\x1f]+)");
 	name = name.replace(odd, " ").simplified().left(60);
 	const QString path = QFileDialog::getSaveFileName(
@@ -367,10 +366,10 @@ void MailActions::saveMessage()
 			+ (name.isEmpty() ? tr("Message") : name) + ".txt", tr("Text (*.txt)"));
 	if (path.isEmpty())
 		return;
-	QString text = m_view->heading() + '\n' + tr("Subject: %1").arg(m_view->open().subject) + '\n';
-	for (const Attachment &a : m_view->open().files)
+	QString text = m_view->reader()->heading() + '\n' + tr("Subject: %1").arg(m_view->reader()->open().subject) + '\n';
+	for (const Attachment &a : m_view->reader()->open().files)
 		text += tr("Attachment: %1 (%2)").arg(a.name, sizeText(a.size)) + '\n';
-	text += '\n' + m_view->open().body + '\n';
+	text += '\n' + m_view->reader()->open().body + '\n';
 	QSaveFile f(path);
 	if (!f.open(QIODevice::WriteOnly | QIODevice::Text) || f.write(text.toUtf8()) < 0 || !f.commit())
 		failed(tr("Couldn't save the message. Try a different file name or folder."), f.errorString().toUtf8());
@@ -385,8 +384,8 @@ void MailActions::printMessage()
 		return;
 	QTextDocument doc;
 	doc.setHtml(QStringLiteral("<h3>%1</h3><p>%2</p><pre style='white-space:pre-wrap'>%3</pre>")
-			    .arg(m_view->open().subject.toHtmlEscaped(),
-				 m_view->heading().toHtmlEscaped().replace('\n', "<br>"), m_view->open().body.toHtmlEscaped()));
+			    .arg(m_view->reader()->open().subject.toHtmlEscaped(),
+				 m_view->reader()->heading().toHtmlEscaped().replace('\n', "<br>"), m_view->reader()->open().body.toHtmlEscaped()));
 	doc.print(&printer);
 #endif
 }
@@ -400,7 +399,7 @@ void MailActions::saveAttachment(const QString &name)
 		QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + '/' + suggested);
 	if (path.isEmpty())
 		return;
-	m_pat->fetchAttachment(m_view->box(), m_view->open().mid, name, [this, path](bool ok, const QByteArray &data) {
+	m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, name, [this, path](bool ok, const QByteArray &data) {
 		QFile f(path);
 		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
 			failed(tr("Couldn't save the attachment. Try saving it again."), ok ? f.errorString().toUtf8() : data);

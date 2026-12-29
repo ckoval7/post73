@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
  * SPDX-License-Identifier: MIT */
 #pragma once
-#include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
@@ -22,6 +21,7 @@
 #include "settings.h"
 #include "signalreport.h"
 #include "station.h"
+#include "stationstatus.h"
 #include "telemetryclient.h"
 
 class GatewayDialog;
@@ -52,7 +52,6 @@ private:
 	void buildRadioMenu();
 	void buildToolBar();
 	void buildCentre();
-	void buildStatusBar();
 	void connectMail();
 	void connectSession();
 	void connectStation();
@@ -68,17 +67,14 @@ private:
 	void findGateway();
 	void enterGateway();
 	void connectNow();
-	void setAnswering(bool on);
 	void sessionOver();
 	void onFrequency(quint64 hz);
 	void onPatReady(bool ready);
-	void onLink(const LinkStatus &s);
 	void onFrame(const FrameRecord &f);
 	void setModem(bool up, const QString &why);
 
 	void updateSession();
 	void updateSignals();
-	void updateMap(const QString &session);
 	void enableActions();
 	void enableMailActions();
 	QString addHeard(QString *note);
@@ -100,7 +96,7 @@ private:
 	QLineEdit *m_search;
 	QSplitter *m_split;         /* Mail above, the radio panel below. */
 	ResultStrip *m_strip;
-	QLabel *m_dot, *m_stRadio, *m_stChannel, *m_stSession, *m_stLast;
+	StationStatus *m_status;
 	QMenu *m_messageMenu, *m_moveMenu;
 	QAction *m_write, *m_form, *m_book;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
@@ -108,8 +104,8 @@ private:
 	QAction *m_connectAct, *m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct,
 		*m_answerAct;
 
-	bool m_patUp = false;
-	QString m_modemWhy;         /* Why it isn't up. */
+	bool m_patUp = false, m_modemUp = false;
+	QString m_modemWhy;         /* Why the modem isn't up. */
 	quint64 m_hz = 0;
 	Heard m_heard;              /* Others on this frequency. */
 	SignalReport m_signal;

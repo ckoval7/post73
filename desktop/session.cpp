@@ -3,26 +3,25 @@
 #include "session.h"
 
 #include <QApplication>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QRegularExpression>
+#include <QMessageBox>
 #include <cmath>
+
+/* Of the message going through now, or nothing between two. */
+static QString progressText(const QJsonObject &p)
+{
+	const int total = p["bytes_total"].toInt();
+	if (p["done"].toBool() || total <= 0)
+		return {};
+	QString subject = p["subject"].toString();
+	if (subject.isEmpty())
+		subject = p["mid"].toString();
+	const int percent = qBound(0, int(100.0 * p["bytes_transferred"].toInt() / total), 100);
+	return (p["receiving"].toBool() ? Session::tr("Receiving \u201c%1\u201d, %2%")
+					: Session::tr("Sending \u201c%1\u201d, %2%")).arg(subject).arg(percent);
+}
 
 Session::Session(const Settings &s, GatewayLog *log, Station *station, PatClient *pat, QWidget *window)
 	: QObject(window), m_settings(s), m_log(log), m_station(station), m_pat(pat), m_window(window)
-{
-	connectTimers();
-	connect(m_pat, &PatClient::status, this, &Session::onStatus);
-	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
-	connect(m_pat, &PatClient::progress, this, &Session::onProgress);
-	connect(m_pat, &PatClient::prompt, this, &Session::onPrompt);
-	connect(m_pat, &PatClient::promptGone, this, &Session::onPromptGone);
-	connect(m_pat, &PatClient::logLine, this, &Session::onPatLog);
-}
-
-void Session::connectTimers()
 {
 	m_settle.setSingleShot(true);
 	m_settle.setInterval(3000);
@@ -33,13 +32,26 @@ void Session::connectTimers()
 		else
 			sessionOver(false, {});
 	});
-	m_busyWait.setSingleShot(true);
-	m_busyWait.setInterval(15000);
-	connect(&m_busyWait, &QTimer::timeout, this, [this] {
-		if (!m_s.trying || m_promptId.isEmpty())
-			return;
-		m_busySkip = true;
-		m_pat->answerPrompt(m_promptId, "abort");
+	connect(m_pat, &PatClient::status, this, &Session::onStatus);
+	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
+	connect(m_pat, &PatClient::progress, this, [this](const QJsonObject &p) {
+		m_s.progress = progressText(p);
+		emit changed();
+	});
+	connect(m_pat, &PatClient::logLine, this, [this](const QString &l) {
+		if (!m_s.idle())
+			m_report.add(l);
+	});
+	m_prompts = new PatPrompts(m_pat, window);
+	connect(m_pat, &PatClient::prompt, this, [this](const QJsonObject &p) {
+		m_prompts->ask(p, m_settings.callsign, m_s.incoming ? m_s.gateway.call : QString(), m_s.trying);
+	});
+	connect(m_prompts, &PatPrompts::waiting, this, [this](bool on) { m_s.waiting = on; });
+	connect(m_prompts, &PatPrompts::changed, this, &Session::changed);
+	connect(m_prompts, &PatPrompts::stayedBusy, this, [this] { m_busySkip = true; });
+	connect(m_prompts, &PatPrompts::declined, this, [this] {
+		if (!m_s.answered)
+			m_s.stopped = true;      /* Cancelled by choice, not a failure to report. */
 	});
 }
 
@@ -50,12 +62,6 @@ void Session::settle(bool on)
 		m_settle.start();
 	else
 		m_settle.stop();
-}
-
-void Session::setPrompt(const QString &id)
-{
-	m_promptId = id;
-	m_s.waiting = !id.isEmpty();
 }
 
 /* --- calling ---------------------------------------------------------------- */
@@ -83,7 +89,7 @@ void Session::start(const Gateway &g)
 /* The same mail, straight from Winlink's servers. It works without the modem and the radio. */
 void Session::startInternet()
 {
-	if (!idle() || !m_pat->ready())
+	if (!m_s.idle() || !m_pat->ready())
 		return;
 	m_s.gateway = Gateway();
 	m_s.gateway.call = tr("Winlink");
@@ -199,7 +205,7 @@ void Session::tuneAndCall()
 void Session::endTrying()
 {
 	settle(false);
-	m_busyWait.stop();
+	m_prompts->stopTimer();
 	m_s.queue.clear();
 	if (m_s.trying && m_homeHz)
 		m_station->tune(m_homeHz);
@@ -208,7 +214,7 @@ void Session::endTrying()
 
 void Session::stop()
 {
-	if (idle())
+	if (m_s.idle())
 		return;
 	const bool again = m_s.phase == RadioPanel::Session::Ending;
 	m_s.stopped = true;
@@ -216,8 +222,8 @@ void Session::stop()
 		sessionOver(false, {});
 		return;
 	}
-	if (!m_promptId.isEmpty())
-		m_pat->answerPrompt(m_promptId, "abort");
+	if (m_s.waiting)
+		m_prompts->abort();
 	else
 		m_pat->disconnectNow(!m_s.internet && (again || !m_s.answered));   /* Nobody to say goodbye to before an answer. */
 	m_s.phase = RadioPanel::Session::Ending;
@@ -244,7 +250,7 @@ void Session::onStatus(bool connected, const QString &remote, bool listening)
 	const QString from = remote.section(':', 1);
 	const bool radio = !remote.startsWith("tcp:");
 	if (connected && radio && m_s.answering
-	    && (idle()
+	    && (m_s.idle()
 		|| (m_s.phase == RadioPanel::Session::Calling && !m_s.internet
 		    && from.compare(m_s.gateway.call, Qt::CaseInsensitive) != 0))) {
 		onCall(from);
@@ -252,7 +258,7 @@ void Session::onStatus(bool connected, const QString &remote, bool listening)
 	}
 	if (m_s.internet && radio)
 		return;
-	if (!connected || m_s.answered || idle())
+	if (!connected || m_s.answered || m_s.idle())
 		return;
 	m_s.answered = true;
 	if (m_s.internet)
@@ -265,70 +271,6 @@ void Session::onStatus(bool connected, const QString &remote, bool listening)
 	}
 	if (m_s.phase == RadioPanel::Session::Calling)
 		m_s.phase = RadioPanel::Session::Connected;
-	emit changed();
-}
-
-void Session::onProgress(const QJsonObject &p)
-{
-	const int total = p["bytes_total"].toInt();
-	if (p["done"].toBool() || total <= 0) {
-		m_s.progress.clear();
-	} else {
-		QString subject = p["subject"].toString();
-		if (subject.isEmpty())
-			subject = p["mid"].toString();
-		const int percent = qBound(0, int(100.0 * p["bytes_transferred"].toInt() / total), 100);
-		m_s.progress = (p["receiving"].toBool() ? tr("Receiving \u201c%1\u201d, %2%")
-						     : tr("Sending \u201c%1\u201d, %2%"))
-				     .arg(subject).arg(percent);
-	}
-	emit changed();
-}
-
-void Session::onPatLog(const QString &l)
-{
-	/* " QSX " is Pat putting the radio back, never the reason a call ended. */
-	if (idle() || l.contains(" QSX "))
-		return;
-	m_lastLog = l;
-	static const QRegularExpression title("(Transmitting|Receiving) \\[(.*)\\] \\[offset \\d+\\]$");
-	if (const auto m = title.match(l); m.hasMatch())
-		(m.captured(1) == QLatin1String("Receiving") ? m_receivedTitle : m_sentTitle) = m.captured(2);
-	PatClient::followReason(l, &m_farEnd);
-}
-
-/* Each question stops waiting by itself, and onPromptGone then closes the window. */
-void Session::onPrompt(const QJsonObject &p)
-{
-	const QString id = p["id"].toString();
-	setPrompt(id);
-	if (p["kind"].toString() == "busy-channel") {
-		if (m_s.trying)
-			m_busyWait.start();
-		emit changed();       /* Shown in the panel; Stop answers it. */
-		return;
-	}
-	auto *d = new PromptDialog(p, m_settings.callsign, m_s.incoming ? m_s.gateway.call : QString(), m_window);
-	connect(d, &QDialog::finished, this, [this, id, d](int r) {
-		if (id != m_promptId)
-			return;        /* It stopped waiting first. */
-		setPrompt({});
-		if (r != QDialog::Accepted && !m_s.answered)
-			m_s.stopped = true;      /* Cancelled by choice, not a failure to report. */
-		m_pat->answerPrompt(id, r == QDialog::Accepted ? d->value() : QString());
-	});
-	m_prompt = d;
-	d->open();
-}
-
-void Session::onPromptGone(const QString &id)
-{
-	if (id != m_promptId)
-		return;
-	setPrompt({});
-	m_busyWait.stop();
-	if (m_prompt)
-		m_prompt->reject();
 	emit changed();
 }
 
@@ -347,15 +289,8 @@ void Session::onCall(const QString &from)
 	 * it was when this is over. */
 	m_run++;
 	settle(false);
-	m_busyWait.stop();
 	m_s.queue.clear();
-	if (!m_promptId.isEmpty()) {
-		const QString id = m_promptId;
-		setPrompt({});
-		m_pat->answerPrompt(id, "abort");
-	}
-	if (m_prompt)
-		m_prompt->reject();
+	m_prompts->drop();
 
 	m_s.gateway = Gateway();
 	m_s.gateway.call = from;
@@ -377,7 +312,7 @@ void Session::onCall(const QString &from)
  * window. */
 void Session::incomingOver()
 {
-	const bool cut = !m_s.stopped && !m_lastLog.contains("Disconnected.");
+	const bool cut = !m_s.stopped && !m_report.disconnected();
 	QString mail = tr("%1 new messages.").arg(m_received);
 	if (m_received == 0)
 		mail = tr("No new messages.");
@@ -390,7 +325,9 @@ void Session::incomingOver()
 	m_station->sessionEnded();       /* Before it is tuned back. */
 	emit callOver();
 	endTrying();
-	finish();
+	m_s.phase = RadioPanel::Session::None;
+	m_s.progress.clear();
+	emit over();
 }
 
 void Session::patGone()
@@ -405,30 +342,30 @@ void Session::patGone()
 void Session::begin()
 {
 	m_s.progress.clear();
-	m_lastLog.clear();
-	m_farEnd.clear();
-	m_sentTitle.clear();
-	m_receivedTitle.clear();
-	m_eventsAt = QFileInfo(Files::path("pat-events.json")).size();
+	m_report.begin();
 	emit result({}, false);
 }
 
-void Session::finish()
+static MapWindow::Result howItWent(const SessionState &s, bool busySkip, bool noAnswer)
 {
-	m_s.phase = RadioPanel::Session::None;
-	m_s.progress.clear();
-	emit over();
+	using R = MapWindow::Result;
+	if (s.answered)
+		return R::Connected;
+	if (s.stopped)
+		return R::Stopped;
+	if (busySkip)
+		return R::Busy;
+	return noAnswer ? R::NoAnswer : R::Failed;
 }
 
 void Session::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_s.stopped, answered = m_s.answered;
-	const bool noAnswer = !answered && m_lastLog.contains("Unable to establish connection")
-			      && !m_lastLog.contains("modem closed");
+	const bool noAnswer = !answered && m_report.noAnswer();
 	if (noAnswer && !stopped && !m_busySkip && !m_s.internet)
 		m_log->record(m_s.gateway, false);
 	if (!m_s.internet)
-		emit called(m_s.gateway, howItWent(noAnswer));
+		emit called(m_s.gateway, howItWent(m_s, m_busySkip, noAnswer));
 	if (m_s.trying && !answered && !stopped && tryNext(noAnswer))
 		return;
 	const bool triedAll = m_s.trying && !answered && (noAnswer || m_busySkip) && canConnect();
@@ -436,81 +373,56 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 		m_station->sessionEnded();       /* Before it is tuned back. */
 	const QString with = m_s.internet ? tr("Internet mail") : m_s.gateway.call;
 	endTrying();
-	finish();
+	m_s.phase = RadioPanel::Session::None;
+	m_s.progress.clear();
+	emit over();
 	emit result({}, false);
 	/* The modem itself may be gone. After a session, leave it alone until it has
 	 * sent its closing station ID. */
 	if (!ok && !stopped && !noAnswer && !m_s.internet)
 		QTimer::singleShot(answered ? Station::kIdMs : 0, this, [this] {
-			if (idle())
+			if (m_s.idle())
 				m_station->recheckModem();
 		});
 	if (ok) {
-		const QString report = tr("%1, %2: %3").arg(with, QTime::currentTime().toString("HH:mm"), mailMoved());
+		const QString report = tr("%1, %2: %3").arg(with, QTime::currentTime().toString("HH:mm"), m_report.mailMoved());
 		emit result(report, true);
 		m_station->note(report);
 	}
 	if (!ok && !stopped)
-		explainFailure(noAnswer, triedAll, failureReason(why));
+		explainFailure(noAnswer, triedAll, m_report.reason(m_s, why));
 }
 
-MapWindow::Result Session::howItWent(bool noAnswer) const
+static void sayNoneAnswered(QMessageBox *b, const SessionState &s, int skippedBusy, int skippedClosed)
 {
-	using R = MapWindow::Result;
-	if (m_s.answered)
-		return R::Connected;
-	if (m_s.stopped)
-		return R::Stopped;
-	if (m_busySkip)
-		return R::Busy;
-	return noAnswer ? R::NoAnswer : R::Failed;
+	QStringList about;
+	if (skippedBusy)
+		about << Session::tr("Skipped because the channel stayed busy: %1.").arg(skippedBusy);
+	if (skippedClosed)
+		about << Session::tr("Skipped because the gateways are off the air at this hour: %1.").arg(skippedClosed);
+	about << Session::tr("You can change which gateways Post73 tries in File > Settings.");
+	b->setText(s.called == 1 ? Session::tr("%1 didn't answer. There are no other gateways to try.").arg(s.gateway.call)
+				 : Session::tr("None of the %1 gateways answered.").arg(s.called));
+	b->setInformativeText(about.join(' '));
 }
 
-/* What went each way in the session that just ended, by Pat's own record: one JSON
- * object a line, written before it says that the session is over. */
-QString Session::mailMoved() const
+/* Says what is still waiting to be sent, once Pat has counted it. */
+static void openWithOutbox(PatClient *pat, QMessageBox *b, const QString &reason)
 {
-	qsizetype sent = 0, received = 0;
-	QFile f(Files::path("pat-events.json"));
-	if (f.open(QIODevice::ReadOnly) && f.seek(m_eventsAt <= f.size() ? m_eventsAt : 0))
-		while (!f.atEnd()) {
-			const QJsonObject o = QJsonDocument::fromJson(f.readLine()).object();
-			if (o["what"].toString() != QLatin1String("exchange"))
-				continue;
-			sent += o["sent"].toArray().size();
-			received += o["received"].toArray().size();
-		}
-	QString in = tr("No new messages.");
-	if (received > 1)
-		in = tr("%1 new messages arrived.").arg(received);
-	else if (received == 1)
-		in = m_receivedTitle.isEmpty() ? tr("1 new message arrived.")
-					       : tr("\u201c%1\u201d arrived.").arg(m_receivedTitle);
-	if (sent == 0)
-		return in;
-	QString out = tr("%1 messages were sent.").arg(sent);
-	if (sent == 1)
-		out = m_sentTitle.isEmpty() ? tr("1 message was sent.") : tr("\u201c%1\u201d was sent.").arg(m_sentTitle);
-	return out + ' ' + in;
-}
-
-QString Session::failureReason(const QByteArray &why) const
-{
-	/* Pat's reason, without the time in front of it. */
-	QString reason = m_lastLog;
-	reason.remove(QRegularExpression("^\\d{4}/\\d\\d/\\d\\d \\d\\d:\\d\\d:\\d\\d "));
-	if (reason.isEmpty())
-		reason = QString::fromUtf8(why);
-	if (!m_s.answered)
-		return reason;
-	if (!m_farEnd.isEmpty())
-		return tr("The other end said: %1").arg(m_farEnd);
-	if (reason.contains("connection lost"))
-		return m_s.internet
-			? tr("The connection was lost before the session finished. Check your internet connection and try again.")
-			: tr("The radio link was lost before the session finished. This can happen when signals are weak "
-			     "or fading. You can call again or try another gateway.");
-	return reason;
+	pat->list("out", [box = QPointer<QMessageBox>(b), reason](bool ok, const QList<MailMessage> &l) {
+		if (!box)
+			return;
+		QString mail = Session::tr("%1 messages are still in the outbox. Post73 will send them the next time you connect.")
+				       .arg(l.size());
+		if (!ok)
+			mail = Session::tr("Any messages Post73 didn't finish sending are still in the outbox.");
+		else if (l.isEmpty())
+			mail = Session::tr("Your outbox is empty, so you don't have any mail waiting to go out.");
+		else if (l.size() == 1)
+			mail = Session::tr("1 message is still in the outbox. Post73 will send it the next time you connect.");
+		box->setInformativeText(reason + "\n\n" + mail);
+		box->open();
+	});
 }
 
 void Session::explainFailure(bool noAnswer, bool triedAll, const QString &reason)
@@ -518,7 +430,7 @@ void Session::explainFailure(bool noAnswer, bool triedAll, const QString &reason
 	auto *b = new QMessageBox(QMessageBox::Information, m_window->windowTitle(), QString(), QMessageBox::Ok, m_window);
 	b->setAttribute(Qt::WA_DeleteOnClose);
 	if (triedAll) {
-		sayNoneAnswered(b);
+		sayNoneAnswered(b, m_s, m_busy, m_closed);
 	} else if (m_s.internet && !m_s.answered) {
 		b->setText(tr("Couldn't reach Winlink over the internet."));
 		b->setInformativeText(tr("Check your internet connection and try again.\n\n%1").arg(reason));
@@ -528,7 +440,7 @@ void Session::explainFailure(bool noAnswer, bool triedAll, const QString &reason
 	} else if (m_s.answered) {
 		b->setText(tr("The session with %1 ended early.").arg(m_s.gateway.call));
 		m_station->note(b->text() + ' ' + reason);
-		openWithOutbox(b, reason);
+		openWithOutbox(m_pat, b, reason);
 		return;
 	} else {
 		b->setText(tr("Couldn't start the call to %1.").arg(m_s.gateway.call));
@@ -536,36 +448,4 @@ void Session::explainFailure(bool noAnswer, bool triedAll, const QString &reason
 	}
 	m_station->note(b->text() + ' ' + reason);
 	b->open();
-}
-
-void Session::sayNoneAnswered(QMessageBox *b) const
-{
-	QStringList about;
-	if (m_busy)
-		about << tr("Skipped because the channel stayed busy: %1.").arg(m_busy);
-	if (m_closed)
-		about << tr("Skipped because the gateways are off the air at this hour: %1.").arg(m_closed);
-	about << tr("You can change which gateways Post73 tries in File > Settings.");
-	b->setText(m_s.called == 1 ? tr("%1 didn't answer. There are no other gateways to try.").arg(m_s.gateway.call)
-				 : tr("None of the %1 gateways answered.").arg(m_s.called));
-	b->setInformativeText(about.join(' '));
-}
-
-/* Says what is still waiting to be sent, once Pat has counted it. */
-void Session::openWithOutbox(QMessageBox *b, const QString &reason)
-{
-	m_pat->list("out", [box = QPointer<QMessageBox>(b), reason](bool ok, const QList<MailMessage> &l) {
-		if (!box)
-			return;
-		QString mail = tr("%1 messages are still in the outbox. Post73 will send them the next time you connect.")
-				       .arg(l.size());
-		if (!ok)
-			mail = tr("Any messages Post73 didn't finish sending are still in the outbox.");
-		else if (l.isEmpty())
-			mail = tr("Your outbox is empty, so you don't have any mail waiting to go out.");
-		else if (l.size() == 1)
-			mail = tr("1 message is still in the outbox. Post73 will send it the next time you connect.");
-		box->setInformativeText(reason + "\n\n" + mail);
-		box->open();
-	});
 }

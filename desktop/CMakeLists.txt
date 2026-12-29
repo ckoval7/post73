@@ -44,10 +44,12 @@ add_executable(post73
     mailfolders.cpp
     mailforms.cpp
     mailmodel.cpp
+    mailreader.cpp
     mailview.cpp
     mainwindow.cpp
     mapwindow.cpp
     patclient.cpp
+    patprompts.cpp
     photodialog.cpp
     positions.cpp
     promptdialog.cpp
@@ -56,11 +58,13 @@ add_executable(post73
     requestdialog.cpp
     resultstrip.cpp
     session.cpp
+    sessionreport.cpp
     sessionwords.cpp
     settings.cpp
     settingsdialog.cpp
     signalreport.cpp
     station.cpp
+    stationstatus.cpp
     waterfall.cpp
     websocket.cpp
     app.qrc
