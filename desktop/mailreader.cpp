@@ -8,6 +8,7 @@
 
 #include "formsdialog.h"
 #include "gateways.h"
+#include "grib.h"
 #include "mailmodel.h"
 
 MailReader::MailReader()
@@ -69,6 +70,14 @@ void MailReader::showFiles(const QList<Attachment> &files, bool draft)
 		if (i->widget())
 			i->widget()->deleteLater();
 		delete i;
+	}
+	for (const Attachment &a : files) {
+		if (!Grib::isGrib(a.name) || draft)
+			continue;
+		auto *b = new QPushButton(tr("Show the weather map"));
+		b->setToolTip(tr("See the forecast in this file on a map"));
+		connect(b, &QPushButton::clicked, this, [this, name = a.name] { emit weatherOpened(name); });
+		row->addWidget(b);
 	}
 	for (const Attachment &a : files) {
 		const bool form = isFormData(a.name);

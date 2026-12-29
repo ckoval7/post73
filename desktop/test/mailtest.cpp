@@ -6,9 +6,11 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <cstdio>
 
 #include "addressbook.h"
+#include "grib.h"
 #include "heard.h"
 #include "redact.h"
 #include "signalreport.h"
@@ -255,9 +257,81 @@ static void testMap()
 	CHECK(near(map(90, 12), {0, -50 * degree}));
 	/* The far side of the world is the edge, on every side. */
 	CHECK(std::abs(std::hypot(map(-40, 104.99).x(), map(-40, 104.99).y()) - Projection::kFarthest) < 2);
+	for (const Propagation::Place &p : {Propagation::Place {40, -75}, {51.5, 0}, {-33, 151}, {89, 170}}) {
+		const Propagation::Place back = map.place(map(p.lat, p.lon));
+		CHECK(std::abs(back.lat - p.lat) < 1e-6 && std::abs(back.lon - p.lon) < 1e-6);
+	}
 	/* London, worked out by hand. */
 	CHECK(near(map(51.5, 0), Projection::at(50.485, 5694.2)));
 	CHECK(near(Projection({0, 0, true})(0, 30), Projection::at(90, 30 * degree)));
+}
+
+/* A GRIB message on a grid of 3 by 2 points, 40 to 41 N and 179 E to 179 W, 6 hours after
+ * noon UTC on December 29, 2026. Its values are bytes, from the north west corner on. */
+static QByteArray gribMessage(int parameter, int levelType, const QByteArray &reference, const QByteArray &values,
+			      const QByteArray &missing = {})
+{
+	QByteArray product = QByteArray::fromHex("00001c020760ff8000000000" "1a0c1d0c000106000000000015000000");
+	product[7] = char(missing.isEmpty() ? 0x80 : 0xc0);
+	product[8] = char(parameter);
+	product[9] = char(levelType);
+	/* Scans from the north. 179000 and -179000 thousandths, the second with the sign bit. */
+	const QByteArray grid = QByteArray::fromHex("00002000ff0000030002" "00a02802bb3880" "009c4082bb38" "03e803e80000000000");
+	QByteArray data = QByteArray::fromHex("0000000000" "00") + reference + char(8) + values;
+	data[2] = char(data.size());
+	QByteArray all = product + grid + missing + data + "7777";
+	QByteArray length(3, 0);
+	length[1] = char((all.size() + 8) >> 8);
+	length[2] = char(all.size() + 8);
+	return "GRIB" + length + char(1) + all;
+}
+
+static void testGrib()
+{
+	const auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
+	CHECK(Grib::isGrib("gfs20261229212703125.GRB") && Grib::isGrib("a.grib") && !Grib::isGrib("grb.txt"));
+
+	const QByteArray zero = QByteArray::fromHex("00000000");
+	const QByteArray thousand = QByteArray::fromHex("45186a00");      /* 100000 as an IBM number. */
+	const QByteArray east = gribMessage(33, 105, zero, QByteArray::fromHex("0a0a0a000000"));
+	const QByteArray north = gribMessage(34, 105, zero, QByteArray::fromHex("0000000a0a0a"));
+	const QByteArray pressure = gribMessage(2, 102, thousand, QByteArray::fromHex("00648064c800"));
+	Grib::Forecast f;
+	/* What comes between messages, or isn't known, is passed over. */
+	CHECK(Grib::read("junk" + east + "GRIB" + north + gribMessage(7, 100, zero, QByteArray(6, 1)) + pressure, &f) == Grib::Result::Ok);
+	CHECK(f.noaa && f.run == QDateTime(QDate(2026, 12, 29), QTime(12, 0), QTimeZone::utc()));
+	CHECK(f.times.size() == 1 && f.times.firstKey() == f.run.addSecs(6 * 3600));
+	CHECK(f.times.first().size() == 3 && !f.has(Grib::Rain));
+	const QDateTime when = f.nearest(f.run);
+	/* Blowing to the east is from the west, and to the north from the south. */
+	CHECK(near(f.read(when, 41, 179).wind, 10) && near(f.read(when, 41, 179).from, 270));
+	CHECK(near(f.read(when, 40, -179).from, 180));
+	CHECK(near(f.read(when, 40.5, 180).from, 225));
+	CHECK(near(f.read(when, 41, 180).pressure, 1001) && near(f.read(when, 40, 180).pressure, 1002));
+	CHECK(near(f.read(when, 40.5, -180).pressure, 1001.5));
+	CHECK(std::isnan(f.read(when, 42, 180).pressure) && std::isnan(f.read(when, 40.5, 178).pressure));
+	CHECK(std::isnan(f.read(when, 40.5, 180).rain));
+	const Grib::Grid g = f.times.first()[Grib::Pressure], fine = g.finer(4);
+	CHECK(fine.nx == 9 && fine.ny == 5 && near(fine.at(4, 0), g.at(1, 0)) && near(fine.at(8, 4), g.at(2, 1)));
+
+	/* Waves have no values on land: here the two points in the north west. */
+	const QByteArray land = QByteArray::fromHex("000007" "02" "0000" "3c");
+	CHECK(Grib::read(gribMessage(100, 1, zero, QByteArray::fromHex("03040506"), land), &f) == Grib::Result::Ok);
+	CHECK(near(f.read(when, 41, -179).waves, 3) && near(f.read(when, 40, 179).waves, 4));
+	CHECK(std::isnan(f.read(when, 41, 179).waves));
+
+	/* Damaged files. */
+	CHECK(Grib::read({}, &f) == Grib::Result::Unreadable);
+	CHECK(Grib::read(east.left(60), &f) == Grib::Result::Unreadable);
+	CHECK(Grib::read(gribMessage(33, 105, zero, QByteArray(5, 1)), &f) == Grib::Result::Unreadable);
+	CHECK(Grib::read(QByteArray::fromHex("4752494200000002") + QByteArray(20, 0), &f) == Grib::Result::Edition2);
+	for (qsizetype i = 0; i < pressure.size(); i++)
+		for (int b = 0; b < 256; b++) {
+			QByteArray broken = pressure;
+			broken[i] = char(b);
+			if (Grib::read(broken, &f) == Grib::Result::Ok)
+				f.read(f.times.firstKey(), 40.5, 180);
+		}
 }
 
 int main(int argc, char **argv)
@@ -279,6 +353,7 @@ int main(int argc, char **argv)
 	testReasons();
 	testGridSquares();
 	testMap();
+	testGrib();
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

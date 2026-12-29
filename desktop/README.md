@@ -122,7 +122,7 @@ If you use Radio > Enter a station, Post73 calls only the station you enter.
 ## The map
 
 In Find a gateway, the same filters apply to the map and the list.
-You can use the map offline because `gatewaymap.*` draws the outlines included
+You can use the map offline because `worldmap.*` draws the outlines included
 with Post73. The azimuthal equidistant projection preserves distances and
 bearings from your station. Each dot represents one gateway. Click it to
 select the most promising frequency for that gateway from the filtered list.
@@ -185,6 +185,16 @@ reply form, you can choose that when you click Reply.
 Tools > Request weather and bulletins writes a message to Saildocs (GRIB files) or
 to Winlink's `INQUIRY` address (the catalog). Only a few catalog names are built in.
 Asking for `LIST` gets the rest, and any name can be added. The answers come as mail.
+
+When a GRIB file arrives, "Show the weather map" in the message opens it in a window of
+its own (`weatherwindow.*`). You'll see a map with the wind, pressure and whatever else you
+asked for, and a table with the forecast for your station. Click the map to see the forecast
+for another place. You can still save the file and open it in another program. The map uses the
+outlines that come with Post73, so you don't need the internet.
+
+`grib.*` reads the files Saildocs sends: GRIB 1, on a latitude and longitude grid,
+with simple packing. It doesn't read GRIB 2. It shows wind, pressure, rain, temperature,
+clouds and wave height, and leaves out anything else in the file.
 
 Tools > Send position report writes to `QTH`. You can give your grid square, or
 your latitude and longitude if you want to be more exact. Post73 shows you the
@@ -260,6 +270,9 @@ replace with their own build.
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
 | `gatewaymap.*`, `projection.h` | The map itself |
 | `mapwindow.*` | The map in its own window, with live calls |
+| `worldmap.*` | The coasts and borders under both maps, with zoom and drag |
+| `grib.*` | Reads weather files |
+| `weathermap.*`, `weatherwindow.*` | The weather map, and its window with the forecast |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders Pat doesn't list |
 | `mailforms.*`, `formsdialog.*` | Winlink forms, requests and position reports |

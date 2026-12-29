@@ -50,7 +50,7 @@ QTableView { background: #ffffff; border: 0; outline: 0; color: #1d2329;
   selection-background-color: #d9e6f4; selection-color: #1d2329; }
 QTableView::item { border-bottom: 1px solid #e8ecf0; padding: 0 12px; }
 QTableView::item:selected { background: #d9e6f4; color: #1d2329; }
-QDialog QTableView { border: 1px solid #c3ccd4; }
+QDialog QTableView, #weatherWindow QTableView { border: 1px solid #c3ccd4; }
 QHeaderView { background: #f4f6f8; }
 QHeaderView::section { background: #f4f6f8; color: #4a5560; border: 0; border-bottom: 1px solid #d5dbe1;
   padding: 0 12px; height: 30px; font-size: 13px; font-weight: 600; }
@@ -89,7 +89,7 @@ QDateTimeEdit::drop-down { border: 0; width: 26px; }
 QDateTimeEdit::down-arrow { image: url(:/icons/down.svg); width: 14px; height: 14px; }
 QDateTimeEdit:focus { border: 1px solid #1b5a9e; }
 
-#mapWindow { background: #f4f6f8; }
+#mapWindow, #weatherWindow { background: #f4f6f8; }
 #mapStatus { font-size: 18px; font-weight: 600; }
 #mapButton { background: #ffffff; border: 1px solid #aab4be; padding: 0 8px; }
 #mapButton:hover { background: #f4f8fc; border-color: #7d8a96; }

@@ -2,17 +2,10 @@
  * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QList>
-#include <QPainterPath>
-#include <QPixmap>
 #include <QTimer>
-#include <QWidget>
 
 #include "gateways.h"
-#include "projection.h"
-
-class QDataStream;
-class QPainter;
-class QToolButton;
+#include "worldmap.h"
 
 /** One dot on the map: a gateway with all its frequencies that are in the list. */
 struct MapStation {
@@ -50,7 +43,7 @@ struct MapCall {
  * Gateways around the station, on outlines that come with the app. The station is
  * in the middle, and distances and directions from there are true.
  */
-class GatewayMap : public QWidget {
+class GatewayMap : public WorldMap {
 	Q_OBJECT
 public:
 	explicit GatewayMap(QWidget *parent = nullptr);
@@ -60,43 +53,21 @@ public:
 	void setStations(const QList<MapStation> &l, double km);
 	void select(int id);       /**< -1 for none. */
 	void setCalls(const QList<MapCall> &l);
-	const Projection &projection() const { return m_projection; }
-	QSize sizeHint() const override { return {440, 440}; }
-	QSize minimumSizeHint() const override { return {260, 260}; }
 
 signals:
 	void picked(int id);
 	void opened(int id);       /**< Double-clicked. */
 
 protected:
-	void paintEvent(QPaintEvent *) override;
-	void resizeEvent(QResizeEvent *) override;
-	void wheelEvent(QWheelEvent *e) override;
-	void mousePressEvent(QMouseEvent *e) override;
-	void mouseMoveEvent(QMouseEvent *e) override;
-	void mouseReleaseEvent(QMouseEvent *e) override;
+	void drawBehind(QPainter &p) const override;   /**< The rings. */
+	void drawMarks(QPainter &p) const override;
+	void clicked(const QPointF &pos) override;
 	void mouseDoubleClickEvent(QMouseEvent *e) override;
 	bool event(QEvent *e) override;
 
 private:
-	struct Line {
-		QPolygonF points;
-		QRectF bounds;
-	};
-	static void addLine(QList<Line> &to, const QPolygonF &points);
-	void loadOutlines(const Propagation::Place &home);
-	/** One line of the file. @p far is opposite the station, and @p aroundFar is whether it goes around that. */
-	QPolygonF loadLine(QDataStream &in, int count, bool filled, const Propagation::Place &far,
-			   QList<Line> &outline, bool *aroundFar);
-	void fit();
 	void updateReach();
-	void zoom(double factor, const QPointF &around);
-	void moved();
-	QRectF area() const;               /**< All but the legend. */
-	QPointF toScreen(const QPointF &km) const;
 	QList<int> under(const QPointF &pos) const;
-	void drawOutlines(QPainter &p) const;
-	void drawRings(QPainter &p) const;
 	void drawStations(QPainter &p) const;
 	QRectF freeSpot(const QPointF &c, const QSizeF &size, double gap, bool must, const QList<QRectF> &taken,
 			const QList<QPointF> &at) const;
@@ -107,9 +78,6 @@ private:
 
 	QString m_call, m_locator;
 	bool m_miles = true;
-	Projection m_projection;
-	QList<QPainterPath> m_land, m_lakes;
-	QList<Line> m_coast, m_seams, m_borders, m_states;
 
 	QList<MapStation> m_stations;      /* The least promising first, so the best are on top. */
 	int m_selected = -1;               /* An id. */
@@ -117,12 +85,4 @@ private:
 	QTimer m_tick;                     /* Moves the line while calling. */
 	int m_phase = 0;
 	double m_within = 0;               /* As given to setStations(). */
-	double m_reach = 0;                /* What fit() shows, km. */
-	double m_scale = 0.1;              /* Pixels for each km. */
-	QPointF m_center;                  /* The km in the middle of the widget. */
-	bool m_fitted = true;              /* Nobody has zoomed or moved it. */
-	QPixmap m_background;              /* Outlines and rings, until the view changes. */
-	QPointF m_pressed, m_last;
-	bool m_dragging = false;
-	QToolButton *m_in, *m_out, *m_all;
 };

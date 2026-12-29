@@ -22,9 +22,11 @@
 #include "addressbook.h"
 #include "composewindow.h"
 #include "formsdialog.h"
+#include "grib.h"
 #include "logdialog.h"
 #include "mailfolders.h"
 #include "problem.h"
+#include "weatherwindow.h"
 
 namespace {
 QString quoted(const MailMessage &m)
@@ -49,6 +51,7 @@ MailActions::MailActions(const Settings &s, PatClient *pat, MailView *view, Mail
 	connect(m_view, &MailView::draftOpened, this, &MailActions::compose);
 	connect(m_view->reader(), &MailReader::formOpened, m_forms, &MailForms::view);
 	connect(m_view->reader(), &MailReader::attachmentOpened, this, &MailActions::saveAttachment);
+	connect(m_view->reader(), &MailReader::weatherOpened, this, &MailActions::showWeather);
 	connect(m_view, &MailView::folderMenu, this, &MailActions::folderMenu);
 }
 
@@ -403,6 +406,29 @@ void MailActions::saveAttachment(const QString &name)
 		QFile f(path);
 		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
 			failed(tr("Couldn't save the attachment. Try saving it again."), ok ? f.errorString().toUtf8() : data);
+	});
+}
+
+void MailActions::showWeather(const QString &name)
+{
+	m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, name, [this](bool ok, const QByteArray &data) {
+		if (!ok) {
+			failed(tr("Couldn't open the weather file. Try again."), data);
+			return;
+		}
+		Grib::Forecast f;
+		switch (Grib::read(data, &f)) {
+		case Grib::Result::Ok:
+			(new WeatherWindow(f, m_settings, m_window))->show();
+			break;
+		case Grib::Result::Edition2:
+			failed(tr("This weather file is in the GRIB 2 format, which Post73 can't read. "
+				  "Save it and open it in XyGrib."));
+			break;
+		case Grib::Result::Unreadable:
+			failed(tr("Couldn't find a forecast in this weather file. Save it and try opening it in XyGrib."));
+			break;
+		}
 	});
 }
 
