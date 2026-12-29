@@ -29,6 +29,7 @@ set(ARDOP_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_executable(post73
     main.cpp
+    about.cpp
     addressbook.cpp
     composewindow.cpp
     devices.cpp
@@ -39,16 +40,23 @@ add_executable(post73
     heard.cpp
     livelog.cpp
     logdialog.cpp
+    mailactions.cpp
     mailfolders.cpp
+    mailforms.cpp
     mailmodel.cpp
+    mailview.cpp
     mainwindow.cpp
     mapwindow.cpp
     patclient.cpp
     photodialog.cpp
     positions.cpp
+    promptdialog.cpp
     propagation.cpp
     radiopanel.cpp
     requestdialog.cpp
+    resultstrip.cpp
+    session.cpp
+    sessionwords.cpp
     settings.cpp
     settingsdialog.cpp
     signalreport.cpp

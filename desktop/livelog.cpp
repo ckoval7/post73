@@ -106,6 +106,14 @@ LiveLog::LiveLog()
 	restoreGeometry(QSettings(Files::path("window.ini"), QSettings::IniFormat).value("log").toByteArray());
 }
 
+void LiveLog::open()
+{
+	show();
+	setWindowState(windowState() & ~Qt::WindowMinimized);
+	raise();
+	activateWindow();
+}
+
 void LiveLog::add(const QString &source, const QString &text)
 {
 	const Line l {QDateTime::currentDateTime(), source, text};

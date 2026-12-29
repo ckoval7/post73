@@ -249,7 +249,11 @@ replace with their own build.
 |---|---|
 | `station.*` | Starts, configures and stops the modem and Pat |
 | `patclient.*`, `websocket.*` | Pat's HTTP and WebSocket interfaces |
-| `mainwindow.*` | The window, and the course of a session |
+| `mainwindow.*` | The main window: menus, toolbar and status bar, and how the parts below work together |
+| `mailview.*` | The folders, the list of messages and the reading pane |
+| `mailactions.*` | What you can do with messages and folders: write, reply, move, save, print |
+| `session.*`, `sessionwords.*` | Calling gateways, answering stations, and what the app says about it |
+| `resultstrip.*` | The line under the toolbar that says how a session went |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
@@ -257,11 +261,12 @@ replace with their own build.
 | `mapwindow.*` | The map in its own window, with live calls |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders Pat doesn't list |
-| `formsdialog.*` | Winlink forms |
+| `mailforms.*`, `formsdialog.*` | Winlink forms, requests and position reports |
 | `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
 | `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
 | `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
+| `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
 | `style.qss` | Colors and sizes |

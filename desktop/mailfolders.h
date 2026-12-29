@@ -21,4 +21,8 @@ QList<MailMessage> read(const QString &dir);
 MailMessage parseHeader(const QByteArray &header);
 /** Moves everything from one directory to another, then removes the first. */
 bool dissolve(const QString &dir, const QString &into);
+
+/* Drafts are kept here, because Pat has no place for them. */
+QList<MailMessage> drafts();
+bool storeDrafts(const QList<MailMessage> &l);
 }
