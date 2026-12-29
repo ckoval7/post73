@@ -5,8 +5,13 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QStringDecoder>
+
+#include "settings.h"
 
 namespace {
 const QStringList kPats {"in", "out", "sent", "archive", "deleted"};
@@ -146,4 +151,20 @@ bool MailFolders::dissolve(const QString &dir, const QString &into)
 			return false;
 	}
 	return QDir().rmdir(dir);              /* Not if anything else is in it. */
+}
+
+QList<MailMessage> MailFolders::drafts()
+{
+	QList<MailMessage> l;
+	for (const QJsonValue &v : Files::read(Files::path("drafts.json")).array())
+		l << MailMessage::fromJson(v.toObject());
+	return l;
+}
+
+bool MailFolders::storeDrafts(const QList<MailMessage> &l)
+{
+	QJsonArray a;
+	for (const MailMessage &m : l)
+		a << m.toJson();
+	return Files::write(Files::path("drafts.json"), QJsonDocument(a));
 }

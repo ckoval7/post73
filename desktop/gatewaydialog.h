@@ -34,6 +34,8 @@ signals:
 
 private:
 	void load(bool download);
+	void showList(const QByteArray &fromPat);
+	QString listNote() const;
 	void selectionChanged();
 	void toggleFavorite();
 	void updateMap();

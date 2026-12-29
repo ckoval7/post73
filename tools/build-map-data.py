@@ -56,6 +56,16 @@ def differences(points):
     return out
 
 
+def pack(first, points):
+    """A line as the app reads it. Always kept, however small: a hole belongs to the shape before it."""
+    p = []
+    for lon, lat, *_ in points:
+        q = (round(lon * UNITS), round(lat * UNITS))
+        if not p or q != p[-1]:
+            p.append(q)
+    return struct.pack(">BH", first, len(p)) + differences(p)
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -63,16 +73,7 @@ def main():
     for name in LAYERS:
         with open(os.path.join(sys.argv[1], name + ".geojson"), encoding="utf-8") as f:
             features = json.load(f)["features"]
-        packed = []
-        for feature in features:
-            for first, points in lines(feature["geometry"]):
-                p = []
-                for lon, lat, *_ in points:
-                    q = (round(lon * UNITS), round(lat * UNITS))
-                    if not p or q != p[-1]:
-                        p.append(q)
-                # Always kept, however small: a hole belongs to the shape before it.
-                packed.append(struct.pack(">BH", first, len(p)) + differences(p))
+        packed = [pack(first, points) for feature in features for first, points in lines(feature["geometry"])]
         out += struct.pack(">I", len(packed)) + b"".join(packed)
         print(f"{name}: {len(packed)} lines")
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../desktop/map/world.bin")

@@ -17,6 +17,8 @@ class LiveLog : public QWidget {
 public:
 	LiveLog();
 
+	/** Show it, in front of the others. */
+	void open();
 	/** @p source is "Modem", "Pat", "App" or another program's name. No secrets in @p text. */
 	void add(const QString &source, const QString &text);
 	/** The lines shown, for a file or the clipboard. */

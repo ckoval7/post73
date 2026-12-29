@@ -104,7 +104,8 @@ double reportable(double degrees)
 QString coordinateText(double value, bool latitude)
 {
 	const qint64 n = std::llround(std::abs(value) * kPerDegree), whole = qint64(kPerDegree);
-	const char letter = latitude ? (value < 0 ? 'S' : 'N') : (value < 0 ? 'W' : 'E');
+	const char *letters = latitude ? "NS" : "EW";
+	const char letter = letters[value < 0 ? 1 : 0];
 	return QStringLiteral("%1%2 %3' %4").arg(n / whole).arg(QChar(0xb0))
 		.arg(double(n % whole) / 10000, 0, 'f', 4).arg(QLatin1Char(letter));
 }

@@ -21,6 +21,36 @@
 
 #include "golden_wav.h"
 
+static const char *type_name(uint8_t type)
+{
+	const ardop_frame_spec *spec = ardop_frame_spec_for(type);
+	return spec ? spec->name : "?";
+}
+
+static const char *kind_name(ardop_event_kind kind)
+{
+	switch (kind) {
+	case ARDOP_EV_LEADER_DETECTED: return "LEADER";
+	case ARDOP_EV_FRAME_DECODED:   return "DECODED";
+	default:                       return "BAD";
+	}
+}
+
+static void print_event(const ardop_event *ev, int debug)
+{
+	if (debug)
+		fprintf(stderr, "  [%s] type=%02x %s off=%.1f sn=%d len=%d\n",
+			kind_name(ev->kind), ev->frame_type,
+			type_name(ev->frame_type), (double)ev->offset_hz,
+			ev->sn, ev->data_len);
+	if (ev->kind != ARDOP_EV_FRAME_DECODED)
+		return;
+	printf("%s\t%d\t", type_name(ev->frame_type), ev->quality);
+	for (int i = 0; i < ev->data_len; i++)
+		printf("%02x", ev->data[i]);
+	printf("\n");
+}
+
 int main(int argc, char **argv)
 {
 	if (argc != 2) {
@@ -76,31 +106,8 @@ int main(int argc, char **argv)
 				"symleft=%d ne=%zu\n", off, d.state,
 				d.filtered_mixed_len, d.raw_len, d.symbols_left,
 				ne);
-		for (size_t e = 0; e < ne; e++) {
-			if (debug) {
-				const char *k =
-					evs[e].kind == ARDOP_EV_LEADER_DETECTED
-						? "LEADER"
-					: evs[e].kind == ARDOP_EV_FRAME_DECODED
-						? "DECODED"
-						: "BAD";
-				const ardop_frame_spec *s =
-					ardop_frame_spec_for(evs[e].frame_type);
-				fprintf(stderr, "  [%s] type=%02x %s off=%.1f "
-					"sn=%d len=%d\n", k, evs[e].frame_type,
-					s ? s->name : "?", (double)evs[e].offset_hz,
-					evs[e].sn, evs[e].data_len);
-			}
-			if (evs[e].kind != ARDOP_EV_FRAME_DECODED)
-				continue;
-			const ardop_frame_spec *spec =
-				ardop_frame_spec_for(evs[e].frame_type);
-			printf("%s\t%d\t", spec ? spec->name : "?",
-			       evs[e].quality);
-			for (int i = 0; i < evs[e].data_len; i++)
-				printf("%02x", evs[e].data[i]);
-			printf("\n");
-		}
+		for (size_t e = 0; e < ne; e++)
+			print_event(&evs[e], debug);
 	}
 
 	free(samples);

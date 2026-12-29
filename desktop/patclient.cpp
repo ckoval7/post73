@@ -181,7 +181,7 @@ void PatClient::followReason(const QString &line, QString *reason)
 		reason->clear();         /* It went on, so that was not the end. */
 }
 
-void PatClient::list(const QString &box, std::function<void(bool, QList<MailMessage>)> done)
+void PatClient::list(const QString &box, const std::function<void(bool, QList<MailMessage>)> &done)
 {
 	finish(m_net.get(request(inBox(box))), [done](bool ok, const QByteArray &b) {
 		QList<MailMessage> out;
@@ -192,7 +192,7 @@ void PatClient::list(const QString &box, std::function<void(bool, QList<MailMess
 }
 
 void PatClient::fetch(const QString &box, const QString &mid,
-		      std::function<void(bool, MailMessage)> done)
+		      const std::function<void(bool, MailMessage)> &done)
 {
 	finish(m_net.get(request(inBox(box, mid))),
 	       [done](bool ok, const QByteArray &b) {
@@ -201,17 +201,17 @@ void PatClient::fetch(const QString &box, const QString &mid,
 }
 
 void PatClient::fetchAttachment(const QString &box, const QString &mid,
-				const QString &name, Reply done)
+				const QString &name, const Reply &done)
 {
 	finish(m_net.get(request(inBox(box, mid, name))), done);
 }
 
-void PatClient::remove(const QString &box, const QString &mid, Reply done)
+void PatClient::remove(const QString &box, const QString &mid, const Reply &done)
 {
 	finish(m_net.deleteResource(request(inBox(box, mid))), done);
 }
 
-void PatClient::move(const QString &from, const QString &mid, const QString &to, Reply done)
+void PatClient::move(const QString &from, const QString &mid, const QString &to, const Reply &done)
 {
 	QNetworkRequest q = request(inBox(to));
 	q.setRawHeader("X-Pat-SourcePath", ("/api/" + inBox(from, mid)).toLatin1());
@@ -219,7 +219,7 @@ void PatClient::move(const QString &from, const QString &mid, const QString &to,
 	finish(m_net.post(q, QByteArray()), done);
 }
 
-void PatClient::setRead(const QString &box, const QString &mid, bool read, Reply done)
+void PatClient::setRead(const QString &box, const QString &mid, bool read, const Reply &done)
 {
 	QNetworkRequest q = request(inBox(box, mid) + "/read");
 	q.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -227,7 +227,7 @@ void PatClient::setRead(const QString &box, const QString &mid, bool read, Reply
 	       done);
 }
 
-void PatClient::post(const MailMessage &m, Reply done)
+void PatClient::post(const MailMessage &m, const Reply &done)
 {
 	auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
 	auto field = [form](const char *name, const QString &value) {
@@ -262,25 +262,25 @@ void PatClient::post(const MailMessage &m, Reply done)
 	finish(r, done);
 }
 
-void PatClient::gateways(const QString &modem, bool download, Reply done)
+void PatClient::gateways(const QString &modem, bool download, const Reply &done)
 {
 	finish(m_net.get(request("rmslist?mode=" + (modem == "vara" ? QStringLiteral("varahf") : modem)
 				 + (download ? "&force-download=true" : ""))), done);
 }
 
-void PatClient::reload(Reply done)
+void PatClient::reload(const Reply &done)
 {
 	finish(m_net.post(request("reload"), QByteArray()), done);
 }
 
-void PatClient::forms(Reply done) { finish(m_net.get(request("formcatalog")), done); }
+void PatClient::forms(const Reply &done) { finish(m_net.get(request("formcatalog")), done); }
 
-void PatClient::updateForms(Reply done)
+void PatClient::updateForms(const Reply &done)
 {
 	finish(m_net.post(request("formsUpdate"), QByteArray()), done);
 }
 
-void PatClient::filledForm(const QString &key, Reply done)
+void PatClient::filledForm(const QString &key, const Reply &done)
 {
 	finish(m_net.get(request("form?forminstance=" + part(key))), done);
 }
@@ -302,9 +302,9 @@ QUrl PatClient::formViewUrl(const QString &box, const QString &mid, const QStrin
 	return request(inBox(box, mid, file) + "?rendertohtml=true").url();
 }
 
-void PatClient::check(const QUrl &url, Reply done) { finish(m_net.get(QNetworkRequest(url)), done); }
+void PatClient::check(const QUrl &url, const Reply &done) { finish(m_net.get(QNetworkRequest(url)), done); }
 
-void PatClient::sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, Reply done)
+void PatClient::sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, const Reply &done)
 {
 	/* Pat leaves out N, S, E or W at exactly 0. */
 	const auto placed = [](double v) { return v == 0 ? 1e-9 : v; };
@@ -315,7 +315,7 @@ void PatClient::sendPosition(const QDateTime &when, double lat, double lon, cons
 		{"comment", comment}}).toJson(QJsonDocument::Compact)), done);
 }
 
-void PatClient::connectTo(const QString &url, Reply done)
+void PatClient::connectTo(const QString &url, const Reply &done)
 {
 	finish(m_net.post(request("connect?url=" + part(url)), QByteArray()), done);
 }

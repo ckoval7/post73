@@ -27,7 +27,9 @@ constexpr double kMilesPerKm = 0.621371;
 enum class Mark { Good, Fair, Poor };
 Mark markFor(double chance)
 {
-	return chance >= 0.6 ? Mark::Good : chance >= 0.25 ? Mark::Fair : Mark::Poor;
+	if (chance >= 0.6)
+		return Mark::Good;
+	return chance >= 0.25 ? Mark::Fair : Mark::Poor;
 }
 
 void drawMark(QPainter &p, const QPointF &at, Mark mark, bool favorite)
@@ -207,7 +209,8 @@ void GatewayMap::loadOutlines(const Propagation::Place &home)
 	for (int layer = 0; layer < 4; layer++) {
 		const bool filled = layer < 2;
 		QList<QPainterPath> &shapes = layer == 0 ? m_land : m_lakes;
-		QList<Line> &outline = filled ? m_coast : layer == 2 ? m_borders : m_states;
+		QList<Line> &borders = layer == 2 ? m_borders : m_states;
+		QList<Line> &outline = filled ? m_coast : borders;
 		quint32 lines = 0;
 		in >> lines;
 		for (quint32 n = 0; n < lines && in.status() == QDataStream::Ok; n++) {
@@ -675,7 +678,8 @@ void GatewayMap::mousePressEvent(QMouseEvent *e)
 {
 	if (e->button() != Qt::LeftButton)
 		return;
-	m_pressed = m_last = e->position();
+	m_last = e->position();
+	m_pressed = m_last;
 	m_dragging = false;
 }
 

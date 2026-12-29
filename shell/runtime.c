@@ -422,99 +422,80 @@ static void feed_spectrum(ardop_runtime *rt, const int16_t *samples, size_t n)
  * symbol (ARDOP_4FSK_CHAR_TONE_MAGS is 16 = four symbols x four tones). */
 #define FSK_TONES 4
 
-/*
- * Gather one frame's demodulated symbols as a constellation snapshot.
- *
- * phases[]/mags[] are exactly what ardop_decode_psk_char slices into bits, so
- * this shows where the decoder's decisions are actually landing rather than a
- * re-derived approximation. Subsampled with a stride to ARDOP_TLM_MAX_POINTS: a
- * scatter plot saturates well before the 8x520 the demodulator can hold.
- *
- * 4FSK carries no I/Q constellation (it is detected by tone magnitude, not
- * phase), so those frames are skipped rather than plotted as noise.
- */
-static void emit_constellation(ardop_runtime *rt, uint8_t frame_type)
+/* Take every so many points, so that total of them make at most
+ * ARDOP_TLM_MAX_POINTS. */
+static int point_stride(long total)
 {
-	const ardop_demod *d = &rt->demod;
-
-	if (rt->tlm_fn == NULL)
-		return;
-
-	/*
-	 * 4FSK decides on tone magnitude, not phase, so there is no I/Q plane to
-	 * plot. Send what it does decide on instead: for each symbol the winning
-	 * tone and the margin over the runner-up, as per mille of the winner.
-	 * Per mille rather than raw units so a display shows confidence without
-	 * having to know the audio gain.
-	 */
-	if (d->frame_mod == ARDOP_MOD_4FSK) {
-		int symbols = d->tone_mags_len / FSK_TONES;
-		int stride = 1;
-		while (symbols / stride > ARDOP_TLM_MAX_POINTS)
-			stride++;
-
-		uint16_t n = 0;
-		for (int s = 0; s < symbols && n < ARDOP_TLM_MAX_POINTS;
-		     s += stride) {
-			const int32_t *t = &d->frame_tone_mags[s * FSK_TONES];
-			int best = 0;
-			for (int k = 1; k < FSK_TONES; k++)
-				if (t[k] > t[best])
-					best = k;
-			int32_t second = 0;
-			for (int k = 0; k < FSK_TONES; k++)
-				if (k != best && t[k] > second)
-					second = t[k];
-
-			int margin = 0;
-			if (t[best] > 0)
-				margin = (int)(((int64_t)(t[best] - second)
-						* 1000) / t[best]);
-			rt->tlm_phase[n] = (int16_t)best;
-			rt->tlm_pmag[n] = (int16_t)margin;
-			n++;
-		}
-
-		rt->tlm_fn(rt->tlm_ctx,
-			   &(ardop_telemetry){
-				   .kind = ARDOP_TLM_CONSTELLATION,
-				   .frame_type = frame_type,
-				   .modulation = (uint8_t)d->frame_mod,
-				   .n_points = n,
-				   .phase_mrad = rt->tlm_phase,
-				   .point_mag = rt->tlm_pmag});
-		return;
-	}
-
-	/* A control frame or an empty frame has nothing to plot. Say so with an
-	 * empty snapshot rather than silence, which a display would read as
-	 * "the previous frame still stands". */
-	if (d->phases_len <= 0) {
-		rt->tlm_fn(rt->tlm_ctx,
-			   &(ardop_telemetry){
-				   .kind = ARDOP_TLM_CONSTELLATION,
-				   .frame_type = frame_type,
-				   .modulation = (uint8_t)d->frame_mod,
-				   .n_points = 0,
-				   .phase_mrad = rt->tlm_phase,
-				   .point_mag = rt->tlm_pmag});
-		return;
-	}
-
-	int carriers = d->frame_num_car;
-	if (carriers < 1)
-		carriers = 1;
-	if (carriers > ARDOP_DEMOD_MAX_CARRIERS)
-		carriers = ARDOP_DEMOD_MAX_CARRIERS;
-
-	int per_carrier = d->phases_len;
-	if (per_carrier > ARDOP_DEMOD_MAX_PSK_SYMBOLS)
-		per_carrier = ARDOP_DEMOD_MAX_PSK_SYMBOLS;
-
-	long total = (long)carriers * per_carrier;
 	int stride = 1;
 	while (total / stride > ARDOP_TLM_MAX_POINTS)
 		stride++;
+	return stride;
+}
+
+/* Send the n points gathered in tlm_phase and tlm_pmag. */
+static void send_points(ardop_runtime *rt, uint8_t frame_type, uint16_t n,
+			int16_t threshold)
+{
+	rt->tlm_fn(rt->tlm_ctx,
+		   &(ardop_telemetry){.kind = ARDOP_TLM_CONSTELLATION,
+				      .frame_type = frame_type,
+				      .modulation = (uint8_t)rt->demod.frame_mod,
+				      .n_points = n,
+				      .mag_threshold = threshold,
+				      .phase_mrad = rt->tlm_phase,
+				      .point_mag = rt->tlm_pmag});
+}
+
+/* The strongest tone of a symbol, and its margin over the runner-up as per mille
+ * of itself. */
+static int best_tone(const int32_t t[FSK_TONES], int *margin)
+{
+	int best = 0;
+	for (int k = 1; k < FSK_TONES; k++)
+		if (t[k] > t[best])
+			best = k;
+	int32_t second = 0;
+	for (int k = 0; k < FSK_TONES; k++)
+		if (k != best && t[k] > second)
+			second = t[k];
+
+	*margin = 0;
+	if (t[best] > 0)
+		*margin = (int)(((int64_t)(t[best] - second) * 1000) / t[best]);
+	return best;
+}
+
+/*
+ * 4FSK decides on tone magnitude, not phase, so there is no I/Q plane to
+ * plot. Send what it does decide on instead: for each symbol the winning
+ * tone and the margin over the runner-up, as per mille of the winner.
+ * Per mille rather than raw units so a display shows confidence without
+ * having to know the audio gain.
+ */
+static uint16_t gather_fsk(ardop_runtime *rt)
+{
+	const ardop_demod *d = &rt->demod;
+	int symbols = d->tone_mags_len / FSK_TONES;
+	int stride = point_stride(symbols);
+
+	uint16_t n = 0;
+	for (int s = 0; s < symbols && n < ARDOP_TLM_MAX_POINTS; s += stride) {
+		int margin;
+		rt->tlm_phase[n] = (int16_t)best_tone(
+			&d->frame_tone_mags[s * FSK_TONES], &margin);
+		rt->tlm_pmag[n] = (int16_t)margin;
+		n++;
+	}
+	return n;
+}
+
+static uint16_t gather_psk(ardop_runtime *rt, int carriers)
+{
+	const ardop_demod *d = &rt->demod;
+	int per_carrier = d->phases_len;
+	if (per_carrier > ARDOP_DEMOD_MAX_PSK_SYMBOLS)
+		per_carrier = ARDOP_DEMOD_MAX_PSK_SYMBOLS;
+	int stride = point_stride((long)carriers * per_carrier);
 
 	uint16_t n = 0;
 	for (int c = 0; c < carriers && n < ARDOP_TLM_MAX_POINTS; c++) {
@@ -525,6 +506,42 @@ static void emit_constellation(ardop_runtime *rt, uint8_t frame_type)
 			n++;
 		}
 	}
+	return n;
+}
+
+/*
+ * Gather one frame's demodulated symbols as a constellation snapshot.
+ *
+ * phases[]/mags[] are exactly what ardop_decode_psk_char slices into bits, so
+ * this shows where the decoder's decisions are actually landing rather than a
+ * re-derived approximation. Subsampled with a stride to ARDOP_TLM_MAX_POINTS: a
+ * scatter plot saturates well before the 8x520 the demodulator can hold.
+ */
+static void emit_constellation(ardop_runtime *rt, uint8_t frame_type)
+{
+	const ardop_demod *d = &rt->demod;
+
+	if (rt->tlm_fn == NULL)
+		return;
+
+	if (d->frame_mod == ARDOP_MOD_4FSK) {
+		send_points(rt, frame_type, gather_fsk(rt), 0);
+		return;
+	}
+
+	/* A control frame or an empty frame has nothing to plot. Say so with an
+	 * empty snapshot rather than silence, which a display would read as
+	 * "the previous frame still stands". */
+	if (d->phases_len <= 0) {
+		send_points(rt, frame_type, 0, 0);
+		return;
+	}
+
+	int carriers = d->frame_num_car;
+	if (carriers < 1)
+		carriers = 1;
+	if (carriers > ARDOP_DEMOD_MAX_CARRIERS)
+		carriers = ARDOP_DEMOD_MAX_CARRIERS;
 
 	/* 16QAM's fourth bit comes from an adaptive per-carrier magnitude
 	 * threshold, so the ring a display draws has to be the decoder's own
@@ -537,15 +554,7 @@ static void emit_constellation(ardop_runtime *rt, uint8_t frame_type)
 			sum += d->car_mag_threshold[c];
 		threshold = (int16_t)(sum / carriers);
 	}
-
-	rt->tlm_fn(rt->tlm_ctx,
-		   &(ardop_telemetry){.kind = ARDOP_TLM_CONSTELLATION,
-				      .frame_type = frame_type,
-				      .modulation = (uint8_t)d->frame_mod,
-				      .n_points = n,
-				      .mag_threshold = threshold,
-				      .phase_mrad = rt->tlm_phase,
-				      .point_mag = rt->tlm_pmag});
+	send_points(rt, frame_type, gather_psk(rt, carriers), threshold);
 }
 
 /* Report who is on the frequency: the callsigns in a call, a ping or an ID, or

@@ -26,6 +26,57 @@
 
 #include "golden_shell.h"
 
+/*
+ * An interferer outside the modem's band that naive
+ * decimation folds to 1500 Hz -- the middle of the
+ * passband: 10500 aliases to |10500 - 12000|.
+ */
+static void add_alias(int16_t *high, size_t n, unsigned rate)
+{
+	double fs = rate;
+	double f = 12000.0 - 1500.0;
+	double amp = 32767.0 * 0.316;   /* -10 dBFS */
+	for (size_t i = 0; i < n; i++) {
+		double v = high[i] + amp * sin(2.0 * 3.14159265358979 * f
+					       * (double)i / fs);
+		if (v > 32767.0)
+			v = 32767.0;
+		if (v < -32768.0)
+			v = -32768.0;
+		high[i] = (int16_t)v;
+	}
+}
+
+/* Takes the samples up to the card's rate and back down, in place. */
+static bool through_card(ardop_resampler *up, ardop_resampler *down,
+			 unsigned rate, bool alias, int16_t *samples, size_t n)
+{
+	size_t nhigh = ardop_resample_out_for(up, n);
+	int16_t *high = calloc(nhigh, sizeof *high);
+	int16_t *back = calloc(ardop_resample_out_for(down, nhigh), sizeof *back);
+	if (!high || !back) {
+		fprintf(stderr, "out of memory\n");
+		free(high);
+		free(back);
+		return false;
+	}
+
+	/* Up: what a card at that rate delivers, band-limited. */
+	(void)ardop_resample(up, samples, n, high);
+	if (alias)
+		add_alias(high, nhigh, rate);
+
+	/* Down: what the backend does with it. */
+	size_t nback = ardop_resample(down, high, nhigh, back);
+	if (nback > n)
+		nback = n;
+	memcpy(samples, back, nback * sizeof *samples);
+	memset(samples + nback, 0, (n - nback) * sizeof *samples);
+	free(high);
+	free(back);
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	unsigned rate = 48000;
@@ -53,50 +104,10 @@ int main(int argc, char **argv)
 	if (!samples)
 		return 2;
 
-	if (rate != 12000) {
-		size_t nhigh = ardop_resample_out_for(&up, (size_t)nsamp);
-		int16_t *high = calloc(nhigh, sizeof *high);
-		int16_t *back = calloc(ardop_resample_out_for(&down, nhigh),
-				       sizeof *back);
-		if (!high || !back) {
-			fprintf(stderr, "out of memory\n");
-			free(high); free(back); free(samples);
-			return 2;
-		}
-
-		/* Up: what a card at that rate delivers, band-limited. */
-		(void)ardop_resample(&up, samples, (size_t)nsamp, high);
-
-		if (alias) {
-			/*
-			 * An interferer outside the modem's band that naive
-			 * decimation folds to 1500 Hz -- the middle of the
-			 * passband: 10500 aliases to |10500 - 12000|.
-			 */
-			double fs = rate;
-			double f = 12000.0 - 1500.0;
-			double amp = 32767.0 * 0.316;   /* -10 dBFS */
-			for (size_t i = 0; i < nhigh; i++) {
-				double v = high[i] +
-					   amp * sin(2.0 * 3.14159265358979 * f
-						     * (double)i / fs);
-				if (v > 32767.0) v = 32767.0;
-				if (v < -32768.0) v = -32768.0;
-				high[i] = (int16_t)v;
-			}
-		}
-
-		/* Down: what the backend does with it. */
-		size_t nback = ardop_resample(&down, high, nhigh, back);
-		if (nback > (size_t)nsamp)
-			nback = (size_t)nsamp;
-
-		memcpy(samples, back, nback * sizeof *samples);
-		if ((long)nback < nsamp)
-			memset(samples + nback, 0,
-			       (size_t)(nsamp - (long)nback) * sizeof *samples);
-		free(high);
-		free(back);
+	if (rate != 12000
+	    && !through_card(&up, &down, rate, alias, samples, (size_t)nsamp)) {
+		free(samples);
+		return 2;
 	}
 
 	bool ok = decode_samples(samples, nsamp);

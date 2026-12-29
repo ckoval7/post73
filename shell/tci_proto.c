@@ -18,7 +18,11 @@ ardop_ws_result ardop_ws_parse(const uint8_t *buf, size_t len, size_t max,
 		return ARDOP_WS_FRAME_BAD;
 
 	uint64_t n = buf[1] & 0x7Fu;
-	size_t extra = (n == 126) ? 2 : (n == 127) ? 8 : 0;
+	size_t extra = 0;   /* Bytes of a longer length, after these two. */
+	if (n == 126)
+		extra = 2;
+	else if (n == 127)
+		extra = 8;
 	if (len < 2 + extra)
 		return ARDOP_WS_FRAME_MORE;
 	if (extra) {

@@ -99,7 +99,8 @@ void Station::connectModem()
 	});
 	connect(&m_modem, &QProcess::finished, this, [this] {
 		readModem();
-		m_up = m_radioUp = false;
+		m_up = false;
+		m_radioUp = false;
 		m_rig.abort();
 		m_rigTimer.stop();
 		emit frequency(0);
@@ -159,7 +160,8 @@ void Station::connectMercury()
 	connect(&m_mercury, &QProcess::finished, this, [this] {
 		if (!m_wanted)
 			return;
-		m_up = m_externalUp = false;
+		m_up = false;
+		m_externalUp = false;
 		emit modemDown(m_problem.isEmpty() ? tr("Mercury stopped") : m_problem);
 		m_mercuryRetry.start();
 	});
@@ -604,7 +606,8 @@ void Station::recheckModem()
 {
 	if (!m_wanted || m_settings.modem == Settings::Modem::Ardop || !m_externalUp)
 		return;
-	m_externalUp = m_up = false;
+	m_externalUp = false;
+	m_up = false;
 	emit modemDown(tr("Looking for %1").arg(m_settings.modemName()));
 	m_lookTimer.start();
 	lookForModem();
@@ -679,7 +682,8 @@ void Station::stop()
 			m_mercury.waitForFinished(1000);
 		}
 	}
-	m_up = m_externalUp = false;
+	m_up = false;
+	m_externalUp = false;
 	if (m_pat.state() != QProcess::NotRunning) {
 #ifdef Q_OS_WIN
 		m_pat.kill();      /* It has no console to be asked through. */

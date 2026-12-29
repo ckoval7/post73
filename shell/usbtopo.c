@@ -119,62 +119,62 @@ static void describe_pair(ardop_radio_candidate *c, const ardop_usb_node *audio,
 	}
 }
 
-size_t ardop_usb_pair(const ardop_usb_node *nodes, size_t n,
-		      ardop_radio_candidate *out, size_t max)
+/* Whether k is a keying interface that relates to the sound card in this way. */
+static bool keys_audio(const ardop_usb_node *audio, const ardop_usb_node *k,
+		       ardop_usb_link link)
 {
-	/* Certain pairings before inferred ones. Both are offered: see below. */
+	return k != audio && (k->is_serial || k->is_hid) && k->devnode[0]
+	       && ardop_usb_relate(audio->syspath, k->syspath) == link;
+}
+
+/*
+ * *Every* keying interface on the same hardware, not only the
+ * best-ranked one.
+ *
+ * Offering just the winner hid a DigiRig Mobile's serial bridge
+ * behind its own codec's HID interface, whose GPIO pin is not
+ * bonded to anything -- so the only method offered was the one
+ * that cannot key, and it failed silently
+ * ([20](../analysis/20-field-results.md) finding 3).
+ *
+ * The ranking answers "which device is this", which it does
+ * well. It was being read as "which line keys", and that
+ * question is not answerable from the USB tree at all: the same
+ * chip appears whether or not the pin goes anywhere. Only the
+ * operator's radio can settle it, so list what exists, in
+ * confidence order, and let the PTT test choose.
+ */
+static size_t pair_audio(const ardop_usb_node *audio, const ardop_usb_node *nodes,
+			 size_t n, ardop_radio_candidate *out, size_t max)
+{
+	/* Certain pairings before inferred ones. */
 	static const ardop_usb_link kRanks[] = {ARDOP_USB_SAME_DEVICE,
 						ARDOP_USB_SAME_HUB};
 	size_t got = 0;
 
-	for (size_t a = 0; a < n && got < max; a++) {
-		if (!nodes[a].is_audio)
-			continue;
-
-		size_t before = got;
-
-		/*
-		 * *Every* keying interface on the same hardware, not only the
-		 * best-ranked one.
-		 *
-		 * Offering just the winner hid a DigiRig Mobile's serial bridge
-		 * behind its own codec's HID interface, whose GPIO pin is not
-		 * bonded to anything -- so the only method offered was the one
-		 * that cannot key, and it failed silently
-		 * ([20](../analysis/20-field-results.md) finding 3).
-		 *
-		 * The ranking answers "which device is this", which it does
-		 * well. It was being read as "which line keys", and that
-		 * question is not answerable from the USB tree at all: the same
-		 * chip appears whether or not the pin goes anywhere. Only the
-		 * operator's radio can settle it, so list what exists, in
-		 * confidence order, and let the PTT test choose.
-		 */
-		for (size_t r = 0; r < sizeof kRanks / sizeof kRanks[0]
-				   && got < max; r++) {
-			for (size_t k = 0; k < n && got < max; k++) {
-				if (k == a)
-					continue;
-				if (!nodes[k].is_serial && !nodes[k].is_hid)
-					continue;
-				if (!nodes[k].devnode[0])
-					continue;
-				if (ardop_usb_relate(nodes[a].syspath,
-						     nodes[k].syspath) != kRanks[r])
-					continue;
-
-				describe_pair(&out[got++], &nodes[a], &nodes[k],
+	for (size_t r = 0; r < sizeof kRanks / sizeof kRanks[0]; r++)
+		for (size_t k = 0; k < n && got < max; k++)
+			if (keys_audio(audio, &nodes[k], kRanks[r]))
+				describe_pair(&out[got++], audio, &nodes[k],
 					      kRanks[r]);
-			}
-		}
 
-		/* A sound card with nothing on its hardware is still named, so
-		 * that an operator can see it was considered and reach for the
-		 * manual pickers rather than wonder. */
-		if (got == before)
-			describe_pair(&out[got++], &nodes[a], NULL,
-				      ARDOP_USB_NONE);
-	}
+	/* A sound card with nothing on its hardware is still named, so
+	 * that an operator can see it was considered and reach for the
+	 * manual pickers rather than wonder. */
+	if (got == 0)
+		describe_pair(&out[got++], audio, NULL, ARDOP_USB_NONE);
+	return got;
+}
+
+size_t ardop_usb_pair(const ardop_usb_node *nodes, size_t n,
+		      ardop_radio_candidate *out, size_t max)
+{
+	size_t got = 0;
+
+	for (size_t a = 0; a < n && got < max; a++)
+		if (nodes[a].is_audio)
+			got += pair_audio(&nodes[a], nodes, n, out + got,
+					  max - got);
 	return got;
 }
 

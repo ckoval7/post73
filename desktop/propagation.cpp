@@ -98,7 +98,9 @@ double Propagation::chance(const Place &from, double bearing, double km, double 
 
 QString Propagation::words(double chance)
 {
-	return chance >= 0.6 ? QCoreApplication::translate("Propagation", "Good")
-	     : chance >= 0.25 ? QCoreApplication::translate("Propagation", "Fair")
-			      : QCoreApplication::translate("Propagation", "Poor");
+	if (chance >= 0.6)
+		return QCoreApplication::translate("Propagation", "Good");
+	if (chance >= 0.25)
+		return QCoreApplication::translate("Propagation", "Fair");
+	return QCoreApplication::translate("Propagation", "Poor");
 }
