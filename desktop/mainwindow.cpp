@@ -1589,6 +1589,7 @@ void MainWindow::setModem(bool up, const QString &why)
 	m_panel->waterfall()->setMessage(
 		!up ? why
 		: m_settings.modem == Settings::Modem::Ardop ? tr("Waiting for receive audio")
+			: m_station->mercuryWindow() ? tr("The waterfall is in Mercury's window")
 			: tr("No signal display with %1").arg(m_settings.modemName()));
 	m_panel->clearLevel();
 	updateSession();
