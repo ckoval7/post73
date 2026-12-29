@@ -646,7 +646,9 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 			emit(rt, &(ardop_obs){.kind = ARDOP_OBS_RX_FRAME,
 					      .frame_type = ev->frame_type,
 					      .quality = ev->quality,
-					      .sn = rt->last_sn});
+					      .sn = rt->last_sn,
+					      .weak_found = ev->weak_found,
+					      .weak_read = ev->weak_read});
 			emit_frame_record(rt, ev->frame_type, ARDOP_TLM_DIR_RX,
 					  (int16_t)ev->quality, rt->last_sn);
 			capture_frame(rt, ev->frame_type, ARDOP_CAPTURE_FRAME_RX,
@@ -657,7 +659,8 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 			emit_constellation(rt, ev->frame_type);
 		} else if (ev->kind == ARDOP_EV_FRAME_BAD) {
 			emit(rt, &(ardop_obs){.kind = ARDOP_OBS_RX_FRAME_BAD,
-					      .frame_type = ev->frame_type});
+					      .frame_type = ev->frame_type,
+					      .weak_found = ev->weak_found});
 			/* The S/N is still worth carrying: a frame that failed
 			 * at a good S/N and one that failed at a bad one are
 			 * different problems. */

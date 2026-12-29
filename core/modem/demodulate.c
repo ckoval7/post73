@@ -1317,6 +1317,7 @@ static void deliver_content_control(ardop_demod *d, ardop_event *events,
 	ev.frame_type = d->frame_type;
 	ev.leader_ms = d->leader_rcvd_ms;
 	ev.quality = ardop_quality_4fsk(d->frame_tone_mags, d->tone_mags_len);
+	ev.weak_found = d->weak_found;
 	if (ok) {
 		memcpy(d->payload, d->frame_data[0],
 		       (size_t)d->frame_data_len);
@@ -1350,6 +1351,7 @@ void ardop_demod_memarq_reset(ardop_demod *d)
 	 * frame would be taken as part of the frame now arriving. */
 	memset(d->carrier_ok, 0, sizeof(d->carrier_ok));
 	memset(d->soft_count, 0, sizeof(d->soft_count));
+	d->weak_read = false;
 	d->marq_type = -1;
 	d->marq_len = 0;
 	d->marq_tone_len = 0;
@@ -1649,6 +1651,7 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 			memcpy(&d->payload[frame_len], &d->frame_data[c][1],
 			       (size_t)net);
 			ok = true;
+			d->weak_read = true;
 		}
 		if (ok)
 			d->carrier_ok[c] = true;
@@ -1682,7 +1685,9 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 
 	ev.frame_type = d->frame_type;
 	ev.leader_ms = d->leader_rcvd_ms;
+	ev.weak_found = d->weak_found;
 	if (all_ok) {
+		ev.weak_read = d->weak_read;
 		ev.kind = ARDOP_EV_FRAME_DECODED;
 		ev.data = d->payload;
 		ev.data_len = frame_len;
@@ -2074,6 +2079,7 @@ static size_t plain_receiver(ardop_demod *d, const int16_t *samples, size_t n,
 		}
 
 		d->type_unsure = false;
+		d->weak_found = false;
 		start_data(d, spec, now_samples);
 	}
 
@@ -2180,12 +2186,14 @@ static size_t weak_receiver(ardop_demod *d, uint64_t now_samples,
 		d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
 		clear_mixed(d);
 		ev = (ardop_event){.kind = ARDOP_EV_FRAME_DECODED,
-				   .frame_type = m.type};
+				   .frame_type = m.type,
+				   .weak_found = true};
 		emit(events, &nev, max_events, &ev);
 		ardop_acquire_skip(&d->acq);
 		return nev;
 	}
 	d->type_unsure = !sure;
+	d->weak_found = true;
 	start_data(d, ardop_frame_spec_for(m.type), now_samples);
 	return stream_data(d, events, nev, max_events);
 }

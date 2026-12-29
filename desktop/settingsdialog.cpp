@@ -148,6 +148,9 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_record = new QCheckBox(tr("Record received audio for troubleshooting"));
 	m_record->setToolTip(tr("About 85 MB an hour, in the recordings folder."));
 	m_record->setChecked(s.record);
+	m_debugLog = new QCheckBox(tr("Write a debug log for troubleshooting"));
+	m_debugLog->setToolTip(tr("Adds details to modem.log, such as which receiver read each frame."));
+	m_debugLog->setChecked(s.debugLog);
 
 	m_address = new QWidget;
 	auto *address = new QHBoxLayout(m_address);
@@ -193,6 +196,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
+	form->addRow(m_debugLog);
 	for (int i = 0; i < radioRow; i++)
 		m_youRows << i;
 	for (int i = radioRow; i < otherRow; i++)
@@ -480,6 +484,7 @@ void SettingsDialog::showModemChoice()
 	m_form->setRowVisible(m_modemHint, all && !ardop);
 	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
 	m_form->setRowVisible(m_record, all && ardop);
+	m_form->setRowVisible(m_debugLog, all && ardop);
 	const QString common = radio() == Settings::Radio::Thetis
 		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
 	if (runsMercury())
@@ -573,6 +578,7 @@ Settings SettingsDialog::settings() const
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.debugLog = m_debugLog->isChecked();
 	s.modem = modem();
 	s.runMercury = m_mercury->currentIndex() == 0;
 	s.modemHost = m_modemHost->text().trimmed();

@@ -81,6 +81,10 @@ typedef struct {
 	                       *   valid until the next push. */
 	int data_len;         /**< FRAME_DECODED payload length. */
 	uint8_t session_id;   /**< OVERHEARD: the session it belongs to. */
+	bool weak_found;      /**< FRAME_DECODED / FRAME_BAD: only the weak
+	                       *   search found it. */
+	bool weak_read;       /**< FRAME_DECODED: at least one carrier needed
+	                       *   the soft decoder. */
 } ardop_event;
 
 /**
@@ -260,6 +264,8 @@ typedef struct {
 	ardop_acquire acq;
 	float session_offset_hz;     /**< Tuning error of the last sure frame. */
 	bool have_session_offset;
+	bool weak_found;             /**< The weak search found this frame. */
+	bool weak_read;              /**< The soft decoder read part of it. */
 	bool type_unsure;            /**< The frame type is a weak match, so say
 	                              *   nothing unless the data proves it. */
 	uint64_t last_push;          /**< now_samples of the previous push. */

@@ -115,11 +115,15 @@ static size_t noisy_frame(uint8_t type, uint8_t session, double snr_db)
 	return n;
 }
 
+/* What the last frame listen() heard said about the weak receiver. */
+static bool g_weak_found, g_weak_read;
+
 /* Feed n samples; returns how many frames came out, and the last one's type. */
 static int listen(ardop_demod *d, size_t n, uint64_t *now, int *type)
 {
 	int frames = 0;
 
+	g_weak_found = g_weak_read = false;
 	for (size_t off = 0; off < n; off += 1200) {
 		size_t chunk = n - off < 1200 ? n - off : 1200;
 		ardop_event ev[8];
@@ -133,6 +137,8 @@ static int listen(ardop_demod *d, size_t n, uint64_t *now, int *type)
 				continue;
 			frames++;
 			*type = ev[e].frame_type;
+			g_weak_found = ev[e].weak_found;
+			g_weak_read = ev[e].weak_read;
 		}
 	}
 	return frames;
@@ -177,6 +183,36 @@ static void test_frame_is_reported_once(void **state)
 		size_t n = noisy_frame(0xF4, SESSION, snrs[i]);
 		assert_int_equal(listen(d, n, &now, &got), 1);
 		assert_int_equal(got & 0xE0, 0xE0);
+	}
+}
+
+/* The debug log credits the weak receiver only when it was needed: to find an
+ * ACK, and to read a data frame. */
+static void test_weak_receiver_is_credited(void **state)
+{
+	(void)state;
+
+	for (int weak = 0; weak < 2; weak++) {
+		int found = 0, read = 0;
+
+		for (int i = 0; i < 20; i++) {
+			uint64_t now = 1000000;
+			int got = -1;
+
+			g_rng = 1000u + (uint64_t)i;
+			ardop_demod *d = receiver();
+			size_t n = noisy_frame(0xF4, SESSION, weak ? -11 : 20);
+			listen(d, n, &now, &got);
+			found += g_weak_found;
+			assert_false(g_weak_read);   /* An ACK has no data. */
+
+			d = receiver();
+			n = noisy_frame(0x42, SESSION, weak ? -3 : 20);
+			listen(d, n, &now, &got);
+			read += g_weak_read;
+		}
+		assert_in_range(found, weak ? 12 : 0, weak ? 20 : 0);
+		assert_in_range(read, weak ? 8 : 0, weak ? 20 : 0);
 	}
 }
 
@@ -389,6 +425,7 @@ int main(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_weak_acks_are_heard),
 		cmocka_unit_test(test_frame_is_reported_once),
+		cmocka_unit_test(test_weak_receiver_is_credited),
 		cmocka_unit_test(test_other_sessions_are_ignored),
 		cmocka_unit_test(test_noise_is_not_a_frame),
 		cmocka_unit_test(test_rs_erasures),
