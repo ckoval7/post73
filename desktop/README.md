@@ -59,9 +59,13 @@ Post73 uses ARDOP during initial setup. After setup, you can switch modems
 in File > Settings > Modem.
 
 - Install [Mercury](https://github.com/Rhizomatica/mercury) separately. Post73 can
-  start the console version in the background with the sound devices you chose
-  in Settings. Each time it does, Post73 rewrites `mercury.ini` in its own data
-  folder. You can also connect to a copy of Mercury that's already running.
+  start it with the sound devices you chose in Settings. Mercury's own window
+  opens so you can see what it's doing. If you only have the console version,
+  Post73 runs that in the background. Post73 closes Mercury when it exits, and
+  opens it again if you close it, so minimize the window if it's in the way.
+  Choose the sound devices in Post73, because it passes them to Mercury every
+  time. Other changes you make in Mercury's window are saved in `mercury.ini` in
+  Post73's data folder. You can also connect to a copy of Mercury that's already running.
 - Start VARA HF yourself before you connect. We haven't tested VARA HF with
   Post73 and don't support it.
 
@@ -77,7 +81,8 @@ Here's how Mercury and VARA HF differ from ARDOP.
 - With Mercury, Post73 handles tuning (`Station::tune()`). It waits for Mercury
   to send its closing station ID before retuning. Pat would retune too soon.
 - Mercury controls how often it calls and spends about two minutes per gateway.
-- With either Mercury or VARA HF, you won't see a waterfall or receive level.
+- Post73 doesn't show a waterfall or receive level with Mercury or VARA HF. Look
+  for them in the modem's own window.
 
 ## The radio panel
 

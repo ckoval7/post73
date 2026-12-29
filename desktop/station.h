@@ -41,8 +41,11 @@ public:
 
 	/** The full path of a program that ships with the app. */
 	static QString program(const QString &name);
-	/** An installed Mercury, or empty. */
+	/** An installed Mercury, the one with a window if there is one, or empty. */
 	static QString mercury();
+
+	/** Post73 started Mercury, and it has its own window. */
+	bool mercuryWindow() const { return m_settings.startsMercury() && m_mercury.program().contains("mercury-ui"); }
 
 	void start(const Settings &s);       /**< Also restarts with new settings. */
 	void stop();                         /**< Blocks until both have stopped. */

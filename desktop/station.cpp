@@ -265,10 +265,12 @@ QString Station::mercury()
 				  "{D3B073A1-C8A5-42E1-BC9B-5A3445C555DF}_is1", QSettings::Registry64Format);
 	for (const QString &dir : {installed.value("InstallLocation").toString(),
 				   qEnvironmentVariable("ProgramFiles") + "/MercuryHF"})
-		if (!dir.isEmpty() && QFileInfo::exists(QDir(dir).filePath("mercury.exe")))
-			return QDir(dir).filePath("mercury.exe");
+		for (const char *exe : {"mercury-ui.exe", "mercury.exe"})
+			if (!dir.isEmpty() && QFileInfo::exists(QDir(dir).filePath(exe)))
+				return QDir(dir).filePath(exe);
 #endif
-	return QStandardPaths::findExecutable("mercury");
+	const QString ui = QStandardPaths::findExecutable("mercury-ui");
+	return ui.isEmpty() ? QStandardPaths::findExecutable("mercury") : ui;
 }
 
 void Station::tune(quint64 hz, std::function<void(bool)> done)
@@ -558,11 +560,12 @@ void Station::startMercury()
 	m_problem.clear();
 
 	/* A file of our own, so that a Mercury the person has set up for
-	 * something else keeps its settings. */
+	 * something else keeps its settings. Written once, because changes made in
+	 * Mercury's window are saved here. What is on the command line wins. */
 	const QString ini = Files::path("mercury.ini");
 	QFile f(ini);
-	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-		f.write("; Written by Post73 each time it starts Mercury.\n"
+	if (!f.exists() && f.open(QIODevice::WriteOnly))
+		f.write("; Made by Post73 the first time it started Mercury.\n"
 			"[main]\n"
 			"log_max_mb = 5\n"
 			"[audio]\n"
@@ -664,7 +667,10 @@ void Station::stop()
 	stopModem();             /* First, because it unkeys the radio. */
 	if (m_mercury.state() != QProcess::NotRunning) {
 #ifdef Q_OS_WIN
-		m_mercury.kill();
+		if (m_mercury.program().endsWith("mercury-ui.exe"))
+			m_mercury.terminate();   /* Closes its window, so that it remembers where that was. */
+		else
+			m_mercury.kill();        /* It has no window to close. */
 #else
 		m_mercury.terminate();
 #endif
