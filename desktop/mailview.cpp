@@ -85,7 +85,6 @@ MailView::MailView(const Settings &s, const Station *station, PatClient *pat, QW
 {
 	buildFolders();
 	buildList();
-	m_reader = new MailReader;
 	auto *split = new QSplitter(Qt::Vertical);
 	split->setChildrenCollapsible(false);
 	split->addWidget(m_table);
@@ -289,7 +288,7 @@ void MailView::selectionChanged()
 		return;
 	const Folder f = folder();
 	if (f == Drafts) {
-		m_reader->show(m, true);
+		m_reader->showMessage(m, true);
 		return;
 	}
 	const QString b = box();
@@ -300,7 +299,7 @@ void MailView::selectionChanged()
 			clearReader();
 			return;
 		}
-		m_reader->show(full, false);
+		m_reader->showMessage(full, false);
 		emit changed();
 		if (m.unread) {
 			m_pat->setRead(b, m.mid, true, [this](bool, const QByteArray &) { updateCounts(); });

@@ -6,13 +6,8 @@
 
 StationStatus::StationStatus(QStatusBar *bar) : QObject(bar)
 {
-	m_dot = new QLabel;
 	m_dot->setObjectName("stationDot");
 	m_dot->setFixedWidth(26);
-	m_radio = new QLabel;
-	m_channel = new QLabel;
-	m_session = new QLabel;
-	m_last = new QLabel;
 	bar->setSizeGripEnabled(false);
 	bar->addWidget(m_dot);
 	bar->addWidget(m_radio);

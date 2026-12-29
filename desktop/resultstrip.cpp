@@ -6,7 +6,7 @@
 #include <QStyle>
 #include <QVariant>
 
-ResultStrip::ResultStrip() : m_text(new QLabel), m_close(new QToolButton)
+ResultStrip::ResultStrip()
 {
 	setObjectName("strip");
 	setAttribute(Qt::WA_StyledBackground);

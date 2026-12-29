@@ -18,5 +18,9 @@ public:
 	void setLast(const QString &text) { m_last->setText(text); }
 
 private:
-	QLabel *m_dot, *m_radio, *m_channel, *m_session, *m_last;
+	QLabel *m_dot = new QLabel;
+	QLabel *m_radio = new QLabel;
+	QLabel *m_channel = new QLabel;
+	QLabel *m_session = new QLabel;
+	QLabel *m_last = new QLabel;
 };

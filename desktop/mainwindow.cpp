@@ -47,8 +47,6 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_mail = new MailView(m_settings, m_station, m_pat);
 	m_forms = new MailForms(m_settings, m_pat, m_mail, this);
 	m_mailActions = new MailActions(m_settings, m_pat, m_mail, m_forms, this);
-	m_strip = new ResultStrip;
-	m_panel = new RadioPanel;
 	m_status = new StationStatus(statusBar());
 
 	m_map = std::make_unique<MapWindow>(m_pat, &m_log);

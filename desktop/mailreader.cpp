@@ -14,23 +14,18 @@ MailReader::MailReader()
 {
 	setObjectName("reader");
 	setAttribute(Qt::WA_StyledBackground);
-	m_subject = new QLabel;
 	m_subject->setObjectName("readerSubject");
 	m_subject->setWordWrap(true);
 	m_subject->setTextFormat(Qt::PlainText);
 	m_subject->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_meta = new QLabel;
 	m_meta->setProperty("role", "caption");
 	m_meta->setWordWrap(true);
 	m_meta->setTextFormat(Qt::PlainText);
 	m_meta->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	m_text = new QTextBrowser;
 	m_text->setAccessibleName(tr("Message text"));
 	m_text->document()->setDocumentMargin(0);
-	m_files = new QWidget;
 	new QHBoxLayout(m_files);
 	m_files->layout()->setContentsMargins(0, 0, 0, 0);
-	m_empty = new QLabel;
 	m_empty->setProperty("role", "caption");
 	m_empty->setAlignment(Qt::AlignCenter);
 	m_empty->setWordWrap(true);
@@ -44,7 +39,7 @@ MailReader::MailReader()
 	r->addWidget(m_empty, 1);
 }
 
-void MailReader::show(const MailMessage &m, bool draft)
+void MailReader::showMessage(const MailMessage &m, bool draft)
 {
 	m_open = m;
 	m_subject->setText(m.subject.isEmpty() ? tr("(no subject)") : m.subject);

@@ -15,6 +15,6 @@ public:
 	void showResult(const QString &text, bool done);
 
 private:
-	QLabel *m_text;
-	QToolButton *m_close;
+	QLabel *m_text = new QLabel;
+	QToolButton *m_close = new QToolButton;
 };

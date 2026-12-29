@@ -88,14 +88,14 @@ private:
 	MailView *m_mail;
 	MailForms *m_forms;
 	MailActions *m_mailActions;
-	RadioPanel *m_panel;
+	RadioPanel *m_panel = new RadioPanel;
 	std::unique_ptr<MapWindow> m_map;
 	LiveLog m_live;
 	QPointer<GatewayDialog> m_finder;
 
 	QLineEdit *m_search;
 	QSplitter *m_split;         /* Mail above, the radio panel below. */
-	ResultStrip *m_strip;
+	ResultStrip *m_strip = new ResultStrip;
 	StationStatus *m_status;
 	QMenu *m_messageMenu, *m_moveMenu;
 	QAction *m_write, *m_form, *m_book;

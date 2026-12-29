@@ -65,7 +65,7 @@ private:
 	MailModel *m_model;
 	QSortFilterProxyModel *m_filter;
 	QTableView *m_table;
-	MailReader *m_reader;
+	MailReader *m_reader = new MailReader;
 	QString m_search;
 	QString m_keep;             /* Message to stay on across a refresh. */
 };
