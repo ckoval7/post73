@@ -65,6 +65,47 @@ struct app {
 	bool trace;             /* --trace: print every observation. */
 };
 
+/* What --trace prints about an observation. */
+static void trace_observation(const ardop_obs *o)
+{
+	switch (o->kind) {
+	case ARDOP_OBS_PTT:
+		fprintf(stderr, "[obs] ptt %s\n", o->key ? "key" : "unkey");
+		break;
+	case ARDOP_OBS_STATE:
+		fprintf(stderr, "[obs] state=%d remote=%s\n", o->state,
+			o->remote);
+		break;
+	case ARDOP_OBS_MODE:
+		fprintf(stderr, "[obs] mode=%d\n", o->mode);
+		break;
+	case ARDOP_OBS_BANDWIDTH:
+		fprintf(stderr, "[obs] bandwidth=%d\n", o->bandwidth);
+		break;
+	case ARDOP_OBS_RX_FRAME:
+		fprintf(stderr, "[obs] rx frame 0x%02x q=%d sn=%d\n",
+			o->frame_type, o->quality, o->sn);
+		break;
+	case ARDOP_OBS_RX_FRAME_BAD:
+		fprintf(stderr, "[obs] rx frame 0x%02x FAILED\n",
+			o->frame_type);
+		break;
+	case ARDOP_OBS_TX_FRAME:
+		fprintf(stderr, "[obs] tx frame 0x%02x\n", o->frame_type);
+		break;
+	case ARDOP_OBS_BUSY:
+		fprintf(stderr, "[obs] busy=%s\n", o->busy ? "yes" : "no");
+		break;
+	case ARDOP_OBS_BUFFER:
+		fprintf(stderr, "[obs] buffer=%zu\n", o->buffer_len);
+		break;
+	case ARDOP_OBS_HOST_MSG:
+	case ARDOP_OBS_RX_DATA:
+	case ARDOP_OBS_LEADER:
+		break;   /* Always printed, by app_observe(). */
+	}
+}
+
 /* The single observer: performs the side-effects (PTT to the backend, host
  * messages and data to the TCP client) and, under --trace, logs everything. */
 static void app_observe(void *ctx, const ardop_obs *o)
@@ -75,8 +116,6 @@ static void app_observe(void *ctx, const ardop_obs *o)
 	case ARDOP_OBS_PTT:
 		if (a->ops->set_ptt)
 			a->ops->set_ptt(a->ops->ctx, o->key);
-		if (a->trace)
-			fprintf(stderr, "[obs] ptt %s\n", o->key ? "key" : "unkey");
 		break;
 	case ARDOP_OBS_HOST_MSG:
 		printf("[host] %s\n", o->text);
@@ -88,24 +127,6 @@ static void app_observe(void *ctx, const ardop_obs *o)
 		fflush(stdout);
 		ardop_host_tcp_send_data(a->host, o->tag, o->data, o->data_len);
 		break;
-	case ARDOP_OBS_STATE:
-		if (a->trace)
-			fprintf(stderr, "[obs] state=%d remote=%s\n", o->state,
-				o->remote);
-		break;
-	case ARDOP_OBS_MODE:
-		if (a->trace)
-			fprintf(stderr, "[obs] mode=%d\n", o->mode);
-		break;
-	case ARDOP_OBS_BANDWIDTH:
-		if (a->trace)
-			fprintf(stderr, "[obs] bandwidth=%d\n", o->bandwidth);
-		break;
-	case ARDOP_OBS_RX_FRAME:
-		if (a->trace)
-			fprintf(stderr, "[obs] rx frame 0x%02x q=%d sn=%d\n",
-				o->frame_type, o->quality, o->sn);
-		break;
 	case ARDOP_OBS_LEADER:
 		/* Not behind --trace: this is the one line that tells an
 		 * operator tuning a station whether anything was heard at all,
@@ -113,24 +134,11 @@ static void app_observe(void *ctx, const ardop_obs *o)
 		fprintf(stderr, "leader: %+.0f Hz, S/N %d dB\n",
 			(double)o->offset_hz, o->sn);
 		break;
-	case ARDOP_OBS_RX_FRAME_BAD:
-		if (a->trace)
-			fprintf(stderr, "[obs] rx frame 0x%02x FAILED\n",
-				o->frame_type);
-		break;
-	case ARDOP_OBS_TX_FRAME:
-		if (a->trace)
-			fprintf(stderr, "[obs] tx frame 0x%02x\n", o->frame_type);
-		break;
-	case ARDOP_OBS_BUSY:
-		if (a->trace)
-			fprintf(stderr, "[obs] busy=%s\n", o->busy ? "yes" : "no");
-		break;
-	case ARDOP_OBS_BUFFER:
-		if (a->trace)
-			fprintf(stderr, "[obs] buffer=%zu\n", o->buffer_len);
+	default:
 		break;
 	}
+	if (a->trace)
+		trace_observation(o);
 }
 
 /* Surfaces the host command channel's own traffic -- what a client sent and
@@ -360,12 +368,188 @@ static int run_rig_only(enum backend_kind kind, ardop_tci_config *tci_cfg,
 	return status;
 }
 
-int main(int argc, char **argv)
-{
-	/* On Windows, what the desktop app started us to say reached it only when
-	 * we stopped. stderr should not be buffered in the first place. */
-	setvbuf(stderr, NULL, _IONBF, 0);
+/* What the command line asked for. */
+struct options {
+	bool listen, send_id, trace, parent, rig_only, want_tlm, ma_null_device;
+	enum backend_kind kind;
+	uint64_t null_seconds;
+	const char *cap;
+	const char *play;
+	const char *audio_backend;
+	const char *ptt_spec;
+	const char *capture_path;
+	const char *record_path;
+	const char *log_dir;
+	uint16_t host_port;
+	uint16_t tlm_port;
+	uint16_t rigctl_port;
+	uint8_t drive;
+	ardop_tci_config tci;
+};
 
+/* The command line, and how far we've read. */
+struct args {
+	int argc;
+	char **argv;
+	int i;
+};
+
+/* Whether the next n words are values rather than options. */
+static bool values_follow(const struct args *a, int n)
+{
+	if (a->i + n >= a->argc)
+		return false;
+	for (int k = 1; k <= n; k++)
+		if (a->argv[a->i + k][0] == '-')
+			return false;
+	return true;
+}
+
+static bool flag_option(struct options *o, const char *name)
+{
+	const struct { const char *name; bool *on; } flags[] = {
+		{"--listen", &o->listen},
+		{"--id", &o->send_id},
+		{"--trace", &o->trace},
+		{"--rig-only", &o->rig_only},
+		{"--parent", &o->parent},
+	};
+	for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+		if (!strcmp(name, flags[i].name)) {
+			*flags[i].on = true;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The options that choose the backend. */
+static bool backend_option(struct options *o, struct args *a, const char *name)
+{
+	if (!strcmp(name, "--null")) {
+		o->kind = BACKEND_NULL;
+		if (values_follow(a, 1))
+			o->null_seconds = (uint64_t)strtoul(a->argv[++a->i],
+							    NULL, 10);
+	} else if (!strcmp(name, "--audio")) {
+		o->kind = BACKEND_MA;
+		/* Both device selectors or neither. */
+		if (values_follow(a, 2)) {
+			o->cap = a->argv[++a->i];
+			o->play = a->argv[++a->i];
+		}
+	} else if (!strcmp(name, "--audio-null-device")) {
+		/* Test hook: miniaudio's synthetic device, so the whole
+		 * ring / resampler / drain path runs in CI. */
+		o->kind = BACKEND_MA;
+		o->ma_null_device = true;
+	} else if (!strcmp(name, "--tci")) {
+		o->kind = BACKEND_TCI;
+		if (values_follow(a, 1))
+			o->tci.address = a->argv[++a->i];
+	} else {
+		return false;
+	}
+	return true;
+}
+
+/* The options that can't do without a value. OPT_NO_VALUE if it is missing. */
+enum opt_result { OPT_OK, OPT_UNKNOWN, OPT_NO_VALUE, OPT_BAD_VALUE };
+
+static enum opt_result value_option(struct options *o, struct args *a,
+				    const char *name)
+{
+	const struct { const char *name; const char **text; uint16_t *port; } t[] = {
+		{"--audio-backend", &o->audio_backend, NULL},
+		{"--ptt", &o->ptt_spec, NULL},
+		{"--capture", &o->capture_path, NULL},
+		{"--record", &o->record_path, NULL},
+		{"--log", &o->log_dir, NULL},
+		{"--host", NULL, &o->host_port},
+		{"--rigctl", NULL, &o->rigctl_port},
+	};
+	size_t n = sizeof t / sizeof t[0];
+	size_t i = 0;
+	while (i < n && strcmp(name, t[i].name) != 0)
+		i++;
+	bool tail = !strcmp(name, "--tci-tail");
+	if (i == n && !tail)
+		return OPT_UNKNOWN;
+	if (a->i + 1 >= a->argc)
+		return OPT_NO_VALUE;
+	const char *value = a->argv[++a->i];
+
+	if (tail) {
+		unsigned long ms = strtoul(value, NULL, 10);
+		if (ms > 1000) {
+			fprintf(stderr, "--tci-tail: at most 1000\n");
+			return OPT_BAD_VALUE;
+		}
+		o->tci.tail_ms = (unsigned)ms;
+	} else if (t[i].text) {
+		*t[i].text = value;
+	} else {
+		*t[i].port = (uint16_t)strtoul(value, NULL, 10);
+	}
+	return OPT_OK;
+}
+
+static enum opt_result parse_option(struct options *o, struct args *a)
+{
+	const char *name = a->argv[a->i];
+
+	if (flag_option(o, name) || backend_option(o, a, name))
+		return OPT_OK;
+	if (!strcmp(name, "--telemetry")) {
+		o->want_tlm = true;
+		if (values_follow(a, 1))
+			o->tlm_port = (uint16_t)strtoul(a->argv[++a->i], NULL,
+							10);
+		return OPT_OK;
+	}
+	if (!strcmp(name, "--drive")) {
+		unsigned long v = a->i + 1 < a->argc
+			? strtoul(a->argv[++a->i], NULL, 10) : 0;
+		if (v < 1 || v > 100) {
+			fprintf(stderr, "--drive: 1 to 100\n");
+			return OPT_BAD_VALUE;
+		}
+		o->drive = (uint8_t)v;
+		return OPT_OK;
+	}
+	return value_option(o, a, name);
+}
+
+/* Reads everything after the callsign. False, having said why, if it is no good. */
+static bool parse_options(struct options *o, int argc, char **argv)
+{
+	for (struct args a = {argc, argv, 2}; a.i < argc; a.i++) {
+		const char *name = argv[a.i];
+		switch (parse_option(o, &a)) {
+		case OPT_OK:
+			break;
+		case OPT_BAD_VALUE:
+			return false;
+		case OPT_UNKNOWN:
+			fprintf(stderr, "unknown option: %s\n", name);
+			usage(argv[0]);
+			return false;
+		case OPT_NO_VALUE:
+			usage(argv[0]);
+			return false;
+		}
+	}
+	if (o->kind == BACKEND_TCI && o->ptt_spec) {
+		fprintf(stderr, "--tci keys the radio itself; leave out --ptt\n");
+		return false;
+	}
+	return true;
+}
+
+/* --version and --list-devices, which answer and are done. -1 if neither is
+ * there, or else what to exit with. */
+static int answer_and_exit(int argc, char **argv)
+{
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--version")) {
 			char line[160];
@@ -381,433 +565,342 @@ int main(int argc, char **argv)
 			return ardop_audio_print_devices(be) ? 0 : 1;
 		}
 	}
+	return -1;
+}
 
-	if (argc < 2) {
-		usage(argv[0]);
+/* --log DIR is sugar for --capture/--record sharing one timestamp, so
+ * the two files can never drift apart the way a hand-picked pair of
+ * names can (a session recorded under one callsign's filename that
+ * turns out, on inspection, to hold a different one). Built here, once
+ * argv is fully parsed, so the ordinary --capture/--record paths
+ * need no special-casing. 0, or what to exit with. */
+static int name_log_files(struct options *o)
+{
+	static char capture_path[600];
+	static char record_path[600];
+
+	if (!o->log_dir)
+		return 0;
+	if (o->capture_path || o->record_path) {
+		fprintf(stderr, "--log cannot be combined with --capture or "
+			"--record\n");
 		return 2;
 	}
-	const char *mycall = argv[1];
-
-	bool listen = false, send_id = false, trace = false;
-	enum backend_kind kind = BACKEND_NULL;
-	uint64_t null_seconds = 5;
-	const char *cap = NULL, *play = NULL, *ptt_spec = NULL;
-	const char *capture_path = NULL;
-	const char *record_path = NULL;
-	const char *log_dir = NULL;
-	uint16_t host_port = 0;
-	uint16_t tlm_port = 0;
-	uint16_t rigctl_port = 0;
-	uint8_t drive = 100;
-	ardop_tci_config tci_cfg = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS};
-	bool want_tlm = false;
-	bool parent = false;
-	bool rig_only = false;
-	bool ma_null_device = false;
-	const char *audio_backend = NULL;
-
-	for (int i = 2; i < argc; i++) {
-		if (!strcmp(argv[i], "--listen")) {
-			listen = true;
-		} else if (!strcmp(argv[i], "--id")) {
-			send_id = true;
-		} else if (!strcmp(argv[i], "--trace")) {
-			trace = true;
-		} else if (!strcmp(argv[i], "--null")) {
-			kind = BACKEND_NULL;
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				null_seconds = (uint64_t)strtoul(argv[++i],
-								 NULL, 10);
-		} else if (!strcmp(argv[i], "--audio")) {
-			kind = BACKEND_MA;
-			/* Both device selectors or neither. */
-			if (i + 2 < argc && argv[i + 1][0] != '-'
-			    && argv[i + 2][0] != '-') {
-				cap = argv[++i];
-				play = argv[++i];
-			}
-		} else if (!strcmp(argv[i], "--audio-null-device")) {
-			/* Test hook: miniaudio's synthetic device, so the whole
-			 * ring / resampler / drain path runs in CI. */
-			kind = BACKEND_MA;
-			ma_null_device = true;
-		} else if (!strcmp(argv[i], "--audio-backend")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			audio_backend = argv[++i];
-		} else if (!strcmp(argv[i], "--ptt")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			ptt_spec = argv[++i];
-		} else if (!strcmp(argv[i], "--host")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			host_port = (uint16_t)strtoul(argv[++i], NULL, 10);
-		} else if (!strcmp(argv[i], "--tci")) {
-			kind = BACKEND_TCI;
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				tci_cfg.address = argv[++i];
-		} else if (!strcmp(argv[i], "--tci-tail")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			unsigned long ms = strtoul(argv[++i], NULL, 10);
-			if (ms > 1000) {
-				fprintf(stderr, "--tci-tail: at most 1000\n");
-				return 2;
-			}
-			tci_cfg.tail_ms = (unsigned)ms;
-		} else if (!strcmp(argv[i], "--drive")) {
-			unsigned long v = i + 1 < argc
-				? strtoul(argv[++i], NULL, 10) : 0;
-			if (v < 1 || v > 100) {
-				fprintf(stderr, "--drive: 1 to 100\n");
-				return 2;
-			}
-			drive = (uint8_t)v;
-		} else if (!strcmp(argv[i], "--rigctl")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			rigctl_port = (uint16_t)strtoul(argv[++i], NULL, 10);
-		} else if (!strcmp(argv[i], "--rig-only")) {
-			rig_only = true;
-		} else if (!strcmp(argv[i], "--parent")) {
-			parent = true;
-		} else if (!strcmp(argv[i], "--telemetry")) {
-			want_tlm = true;
-			if (i + 1 < argc && argv[i + 1][0] != '-')
-				tlm_port = (uint16_t)strtoul(argv[++i], NULL,
-							     10);
-		} else if (!strcmp(argv[i], "--capture")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			capture_path = argv[++i];
-		} else if (!strcmp(argv[i], "--record")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			record_path = argv[++i];
-		} else if (!strcmp(argv[i], "--log")) {
-			if (i + 1 >= argc) {
-				usage(argv[0]);
-				return 2;
-			}
-			log_dir = argv[++i];
-		} else {
-			fprintf(stderr, "unknown option: %s\n", argv[i]);
-			usage(argv[0]);
-			return 2;
-		}
-	}
-
-	if (kind == BACKEND_TCI && ptt_spec) {
-		fprintf(stderr, "--tci keys the radio itself; leave out --ptt\n");
-		return 2;
-	}
-	/* --log DIR is sugar for --capture/--record sharing one timestamp, so
-	 * the two files can never drift apart the way a hand-picked pair of
-	 * names can (a session recorded under one callsign's filename that
-	 * turns out, on inspection, to hold a different one). Built here, once
-	 * argv is fully parsed, so the ordinary --capture/--record paths below
-	 * need no special-casing. */
-	char log_capture_path[600], log_record_path[600];
-	if (log_dir) {
-		if (capture_path || record_path) {
-			fprintf(stderr,
-				"--log cannot be combined with --capture or "
-				"--record\n");
-			return 2;
-		}
-		if (!ardop_mkdir_p(log_dir)) {
-			fprintf(stderr, "--log: cannot create %s\n", log_dir);
-			return 1;
-		}
-		time_t t = (time_t)(ardop_wall_ms() / 1000u);
-		struct tm tmv;
-		localtime_r(&t, &tmv);
-		char stamp[32];
-		strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv);
-
-		snprintf(log_capture_path, sizeof log_capture_path,
-			 "%s/session-%s.pcap", log_dir, stamp);
-		snprintf(log_record_path, sizeof log_record_path,
-			 "%s/session-%s.wav", log_dir, stamp);
-		capture_path = log_capture_path;
-		record_path = log_record_path;
-	}
-
-	/* Before any device is opened: an interrupt must be able to unkey. PTT
-	 * over a CAT link does not fall when the process dies -- the rig never
-	 * learns the controller is gone -- so leaving on Ctrl-C would leave a
-	 * transmitter keyed. */
-	ardop_install_signal_handlers();
-	if (parent && !ardop_stop_when_stdin_closes()) {
-		fprintf(stderr, "--parent: cannot watch standard input\n");
+	if (!ardop_mkdir_p(o->log_dir)) {
+		fprintf(stderr, "--log: cannot create %s\n", o->log_dir);
 		return 1;
 	}
+	time_t t = (time_t)(ardop_wall_ms() / 1000u);
+	struct tm tmv;
+	localtime_r(&t, &tmv);
+	char stamp[32];
+	strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv);
 
-	if (rig_only)
-		return run_rig_only(kind, &tci_cfg, ptt_spec, rigctl_port);
+	snprintf(capture_path, sizeof capture_path, "%s/session-%s.pcap",
+		 o->log_dir, stamp);
+	snprintf(record_path, sizeof record_path, "%s/session-%s.wav",
+		 o->log_dir, stamp);
+	o->capture_path = capture_path;
+	o->record_path = record_path;
+	return 0;
+}
 
-	static ardop_runtime rt;
-	if (!ardop_runtime_init(&rt, kRSLens, NUM_RSLENS)) {
+/* Everything that is open while the modem runs. */
+struct station {
+	ardop_runtime *rt;
+	ardop_platform_ops ops;
+	ardop_null_backend nb;
+	ardop_ma_backend *mb;     /* NULL unless --audio. */
+	ardop_tci_backend *tb;    /* NULL unless --tci. */
+	ardop_ptt *ptt;           /* NULL unless --audio. */
+	ardop_rigctl_tcp *rig;    /* NULL unless --rigctl. */
+	struct held_tune tune;
+	struct app app;
+};
+
+static bool init_runtime(ardop_runtime *rt, const struct options *o,
+			 const char *mycall)
+{
+	if (!ardop_runtime_init(rt, kRSLens, NUM_RSLENS)) {
 		fprintf(stderr, "runtime init failed\n");
-		return 1;
+		return false;
 	}
-	if (ardop_stationid_from_str(mycall, &rt.link.mycall)
+	if (ardop_stationid_from_str(mycall, &rt->link.mycall)
 	    != ARDOP_STATIONID_OK) {
 		fprintf(stderr, "invalid callsign: %s\n", mycall);
-		return 1;
+		return false;
 	}
-	rt.link.bw_setting = ARDOP_ARQ_BW_2000_MAX;
-	rt.link.listening = listen;
-	rt.drive_level = drive;
+	rt->link.bw_setting = ARDOP_ARQ_BW_2000_MAX;
+	rt->link.listening = o->listen;
+	rt->drive_level = o->drive;
+	return true;
+}
 
-	/* PTT is built first and independently: the keying method and the audio
-	 * device are unrelated in reality, so an operator can pair any
-	 * interface with any radio. */
-	ardop_ptt *ptt = NULL;
-	if (kind == BACKEND_MA) {
+/* PTT is built first and independently: the keying method and the audio
+ * device are unrelated in reality, so an operator can pair any
+ * interface with any radio. 0, or what to exit with. */
+static int open_ptt(struct station *s, const struct options *o)
+{
+	if (o->kind == BACKEND_MA) {
 		ardop_ptt_config pc;
-		if (!ardop_ptt_parse(ptt_spec, &pc))
+		if (!ardop_ptt_parse(o->ptt_spec, &pc))
 			return 2;
-		ptt = ardop_ptt_open(&pc);
-		if (!ptt) {
+		s->ptt = ardop_ptt_open(&pc);
+		if (!s->ptt) {
 			fprintf(stderr, "ptt: failed to open\n");
 			return 1;
 		}
 	}
-	if (rigctl_port != 0 && kind != BACKEND_TCI && !ardop_ptt_has_freq(ptt)) {
+	if (o->rigctl_port != 0 && o->kind != BACKEND_TCI
+	    && !ardop_ptt_has_freq(s->ptt)) {
 		fprintf(stderr, "--rigctl needs --tci, or --ptt with civ:, "
 			"kenwood:, yaesu: or flrig\n");
-		ardop_ptt_close(ptt);
+		ardop_ptt_close(s->ptt);
 		return 2;
 	}
+	return 0;
+}
 
-	/* Build the backend and its ops. */
-	ardop_platform_ops ops;
-	ardop_null_backend nb;
-	ardop_ma_backend *mb = NULL;
-	ardop_tci_backend *tb = NULL;
-	switch (kind) {
-	case BACKEND_NULL:
-		ardop_backend_null_init(&nb, &ops,
-					null_seconds * ARDOP_MOD_SAMPLE_RATE);
-		nb.verbose = true;
-		nb.realtime = (host_port != 0);   /* live pacing for host use. */
-		fprintf(stderr, "backend: null (%llu s)\n",
-			(unsigned long long)null_seconds);
-		break;
-
-	case BACKEND_MA: {
-		ardop_ma_config mc = {
-			.capture_id = cap,
-			.playback_id = play,
-			.ptt = ptt,
-			.use_null_device = ma_null_device,
-			.backend_name = audio_backend,
-		};
-		mb = ardop_backend_ma_open(&mc, &ops);
-		if (!mb) {
-			ardop_ptt_close(ptt);
-			return 1;
-		}
-		/* The backend falls back to the system default. Keying a radio
-		 * while playing into the computer's own speakers is never what
-		 * someone who named a device wanted. */
-		if (!named_device_ok(cap, ardop_backend_ma_capture_match(mb))
-		    || !named_device_ok(play,
-					ardop_backend_ma_playback_match(mb))) {
-			ardop_backend_ma_close(mb);
-			ardop_ptt_close(ptt);
-			return 1;
-		}
-		break;
+static bool open_sound_card(struct station *s, const struct options *o)
+{
+	const ardop_ma_config mc = {
+		.capture_id = o->cap,
+		.playback_id = o->play,
+		.ptt = s->ptt,
+		.use_null_device = o->ma_null_device,
+		.backend_name = o->audio_backend,
+	};
+	s->mb = ardop_backend_ma_open(&mc, &s->ops);
+	if (!s->mb) {
+		ardop_ptt_close(s->ptt);
+		return false;
 	}
+	/* The backend falls back to the system default. Keying a radio
+	 * while playing into the computer's own speakers is never what
+	 * someone who named a device wanted. */
+	if (!named_device_ok(o->cap, ardop_backend_ma_capture_match(s->mb))
+	    || !named_device_ok(o->play,
+				ardop_backend_ma_playback_match(s->mb))) {
+		ardop_backend_ma_close(s->mb);
+		ardop_ptt_close(s->ptt);
+		return false;
+	}
+	return true;
+}
+
+static bool open_backend(struct station *s, const struct options *o)
+{
+	switch (o->kind) {
+	case BACKEND_NULL:
+		ardop_backend_null_init(&s->nb, &s->ops,
+					o->null_seconds * ARDOP_MOD_SAMPLE_RATE);
+		s->nb.verbose = true;
+		s->nb.realtime = (o->host_port != 0);   /* live pacing for host use. */
+		fprintf(stderr, "backend: null (%llu s)\n",
+			(unsigned long long)o->null_seconds);
+		return true;
+
+	case BACKEND_MA:
+		return open_sound_card(s, o);
 
 	case BACKEND_TCI:
-		tb = ardop_backend_tci_open(&tci_cfg, &ops);
-		if (!tb)
-			return 1;
-		break;
+		s->tb = ardop_backend_tci_open(&o->tci, &s->ops);
+		return s->tb != NULL;
 	}
+	return false;
+}
 
-	ardop_rigctl_tcp *rig = NULL;
-	struct held_tune tune = {.rt = &rt};
-	if (rigctl_port != 0) {
-		tune.rig = (ardop_rigctl_ops){
-			.ctx = tb,
+/* Lets a host program tune the radio (--rigctl). */
+static bool open_rigctl(struct station *s, const struct options *o)
+{
+	if (o->rigctl_port == 0)
+		return true;
+	if (o->kind == BACKEND_TCI)
+		s->tune.rig = (ardop_rigctl_ops){
+			.ctx = s->tb,
 			.get_freq = rig_get_freq,
 			.set_freq = rig_set_freq,
 			.get_ptt = rig_get_ptt,
 		};
-		if (kind != BACKEND_TCI)
-			tune.rig = (ardop_rigctl_ops){
-				.ctx = ptt,
-				.get_freq = cat_get_freq,
-				.set_freq = cat_set_freq,
-				.get_ptt = cat_get_ptt,
-			};
-		const ardop_rigctl_ops ro = {
-			.ctx = &tune,
-			.get_freq = held_get_freq,
-			.set_freq = held_set_freq,
-			.get_ptt = held_get_ptt,
+	else
+		s->tune.rig = (ardop_rigctl_ops){
+			.ctx = s->ptt,
+			.get_freq = cat_get_freq,
+			.set_freq = cat_set_freq,
+			.get_ptt = cat_get_ptt,
 		};
-		rig = ardop_rigctl_tcp_open(rigctl_port, &ro);
-		if (!rig) {
-			if (mb)
-				ardop_backend_ma_close(mb);
-			ardop_ptt_close(ptt);
-			ardop_backend_tci_close(tb);
-			return 1;
-		}
-	}
+	const ardop_rigctl_ops ro = {
+		.ctx = &s->tune,
+		.get_freq = held_get_freq,
+		.set_freq = held_set_freq,
+		.get_ptt = held_get_ptt,
+	};
+	s->rig = ardop_rigctl_tcp_open(o->rigctl_port, &ro);
+	if (s->rig)
+		return true;
+	if (s->mb)
+		ardop_backend_ma_close(s->mb);
+	ardop_ptt_close(s->ptt);
+	ardop_backend_tci_close(s->tb);
+	return false;
+}
 
-	static struct app app;
-	app.ops = &ops;
-	app.trace = trace;
-	if (host_port != 0) {
-		app.host = ardop_host_tcp_open(host_port);
-		if (!app.host) {
-			fprintf(stderr, "host: failed to open port %u\n",
-				(unsigned)host_port);
-			return 1;
-		}
-		ardop_host_tcp_observe(app.host, app_host_watch, &app);
-	}
+/* 0, or what to exit with. */
+static int open_telemetry(struct station *s, const struct options *o)
+{
+	if (!o->want_tlm)
+		return 0;
 	/* Default the telemetry port to host_port + 2, clear of the command and
 	 * data ports (PORT and PORT + 1). */
-	if (want_tlm) {
-		if (tlm_port == 0) {
-			if (host_port == 0) {
-				fprintf(stderr, "--telemetry needs a port when "
-					"--host is not given\n");
-				return 2;
-			}
-			tlm_port = (uint16_t)(host_port + 2);
+	uint16_t port = o->tlm_port;
+	if (port == 0) {
+		if (o->host_port == 0) {
+			fprintf(stderr, "--telemetry needs a port when "
+				"--host is not given\n");
+			return 2;
 		}
-		app.tlm = ardop_telemetry_tcp_open(tlm_port);
-		if (!app.tlm) {
-			fprintf(stderr, "telemetry: failed to open port %u\n",
-				(unsigned)tlm_port);
+		port = (uint16_t)(o->host_port + 2);
+	}
+	s->app.tlm = ardop_telemetry_tcp_open(port);
+	if (!s->app.tlm) {
+		fprintf(stderr, "telemetry: failed to open port %u\n",
+			(unsigned)port);
+		return 1;
+	}
+	ardop_telemetry_tcp_attach(s->app.tlm, s->rt);
+	return 0;
+}
+
+/* Connects the runtime's observations to whoever wants them. 0, or what to exit
+ * with. */
+static int open_observers(struct station *s, const struct options *o)
+{
+	s->app.ops = &s->ops;
+	s->app.trace = o->trace;
+	if (o->host_port != 0) {
+		s->app.host = ardop_host_tcp_open(o->host_port);
+		if (!s->app.host) {
+			fprintf(stderr, "host: failed to open port %u\n",
+				(unsigned)o->host_port);
 			return 1;
 		}
-		ardop_telemetry_tcp_attach(app.tlm, &rt);
+		ardop_host_tcp_observe(s->app.host, app_host_watch, &s->app);
 	}
-	if (capture_path) {
-		app.capture = ardop_capture_open(capture_path);
-		if (!app.capture) {
+	int status = open_telemetry(s, o);
+	if (status != 0)
+		return status;
+	if (o->capture_path) {
+		s->app.capture = ardop_capture_open(o->capture_path);
+		if (!s->app.capture) {
 			fprintf(stderr, "capture: cannot open %s\n",
-				capture_path);
+				o->capture_path);
 			return 1;
 		}
-		ardop_runtime_set_capture(&rt, app.capture);
+		ardop_runtime_set_capture(s->rt, s->app.capture);
 	}
-	if (record_path) {
-		app.rec = ardop_wav_writer_open(record_path);
-		if (!app.rec) {
-			fprintf(stderr, "record: cannot open %s\n", record_path);
+	if (o->record_path) {
+		s->app.rec = ardop_wav_writer_open(o->record_path);
+		if (!s->app.rec) {
+			fprintf(stderr, "record: cannot open %s\n",
+				o->record_path);
 			return 1;
 		}
 	}
-	ardop_runtime_observe(&rt, app_observe, &app);
+	ardop_runtime_observe(s->rt, app_observe, &s->app);
+	return 0;
+}
 
-	if (send_id) {
-		ardop_host_cmd id = {0};
-		id.kind = ARDOP_CMD_SEND_ID;
-		ardop_runtime_host(&rt, &id, 0);
+/* Serves the host command channel, and cancels a call if its client left. */
+static void service_host(struct station *s, uint64_t now, bool *was_connected)
+{
+	if (!s->app.host)
+		return;
+	ardop_host_tcp_service(s->app.host, s->rt, now);
+
+	/*
+	 * Pat has no host command that cancels a call in
+	 * progress (confirmed live) --
+	 * dropping the TNC connection is the only cancellation
+	 * signal it ever gives. A client that leaves mid-call,
+	 * before anyone has answered, is the one case this
+	 * loop can resolve on its own. Scoped to ISS_CON_REQ
+	 * because any other state is a real
+	 * session an operator or a reconnecting guest may
+	 * still want.
+	 */
+	bool connected = ardop_host_tcp_client_connected(s->app.host);
+	if (*was_connected && !connected
+	    && s->rt->link.state == ARDOP_LINK_ISS_CON_REQ) {
+		const ardop_host_cmd abort_cmd = {.kind = ARDOP_CMD_ABORT};
+		ardop_runtime_host(s->rt, &abort_cmd, now);
 	}
+	*was_connected = connected;
+}
 
-	/* The driver loop, interleaved with servicing the host command channel
-	 * (which runs ardop_host_command against the runtime between audio
-	 * blocks). Equivalent to ardop_loop_run when there is no host server. */
+/*
+ * Device faults are polled here rather than signalled through
+ * ardop_platform_ops, because the reaction is policy and
+ * loop.c must hold none. A modem that believes it is
+ * transmitting into a device that has gone away must not keep
+ * feeding the link.
+ */
+static bool stopped_by_fault(struct station *s, uint64_t now)
+{
+	ardop_fault f = ARDOP_FAULT_NONE;
+	if (s->mb)
+		f = ardop_backend_ma_fault(s->mb);
+	else if (s->tb)
+		f = ardop_backend_tci_fault(s->tb);
+	if (f == ARDOP_FAULT_NONE)
+		f = ardop_ptt_fault(s->ptt);
+	if (f == ARDOP_FAULT_NONE)
+		return false;
+
+	fprintf(stderr, "\nfault: %s -- aborting the session "
+		"and unkeying\n", ardop_fault_str(f));
+	const ardop_host_cmd disc = {.kind = ARDOP_CMD_DISCONNECT};
+	ardop_runtime_host(s->rt, &disc, now);
+	if (s->ops.set_ptt)
+		s->ops.set_ptt(s->ops.ctx, false);
+	ardop_host_tcp_notify(s->app.host, "FAULT device lost");
+	return true;
+}
+
+/* The driver loop, interleaved with servicing the host command channel
+ * (which runs ardop_host_command against the runtime between audio
+ * blocks). Equivalent to ardop_loop_run when there is no host server. */
+static void run_station(struct station *s)
+{
 	ardop_loop lp;
-	ardop_loop_init(&lp, &rt, &ops);
-	lp.rec = app.rec;
-	if (mb)
-		lp.block = ardop_backend_ma_block(mb);
-	if (tb)
-		lp.block = ardop_backend_tci_block(tb);
+	ardop_loop_init(&lp, s->rt, &s->ops);
+	lp.rec = s->app.rec;
+	if (s->mb)
+		lp.block = ardop_backend_ma_block(s->mb);
+	if (s->tb)
+		lp.block = ardop_backend_tci_block(s->tb);
 
-	/* Edge detector for the host client's presence -- see the ABORT injection
-	 * below. */
 	bool host_was_connected = false;
-
 	while (!ardop_stop_requested()
-	       && !(ops.should_stop && ops.should_stop(ops.ctx))) {
-		if (app.host) {
-			ardop_host_tcp_service(app.host, &rt, lp.t);
-
-			/*
-			 * Pat has no host command that cancels a call in
-			 * progress (confirmed live) --
-			 * dropping the TNC connection is the only cancellation
-			 * signal it ever gives. A client that leaves mid-call,
-			 * before anyone has answered, is the one case this
-			 * loop can resolve on its own. Scoped to ISS_CON_REQ
-			 * because any other state is a real
-			 * session an operator or a reconnecting guest may
-			 * still want.
-			 */
-			bool host_connected =
-				ardop_host_tcp_client_connected(app.host);
-			if (host_was_connected && !host_connected
-			    && rt.link.state == ARDOP_LINK_ISS_CON_REQ) {
-				ardop_host_cmd abort_cmd = {
-					.kind = ARDOP_CMD_ABORT};
-				ardop_runtime_host(&rt, &abort_cmd, lp.t);
-			}
-			host_was_connected = host_connected;
-		}
-		ardop_telemetry_tcp_service(app.tlm, &rt);
-		ardop_rigctl_tcp_service(rig);
-		tune_if_held(&tune);
+	       && !(s->ops.should_stop && s->ops.should_stop(s->ops.ctx))) {
+		service_host(s, lp.t, &host_was_connected);
+		ardop_telemetry_tcp_service(s->app.tlm, s->rt);
+		ardop_rigctl_tcp_service(s->rig);
+		tune_if_held(&s->tune);
 		ardop_loop_step(&lp);
-
-		/*
-		 * Device faults are polled here rather than signalled through
-		 * ardop_platform_ops, because the reaction is policy and
-		 * loop.c must hold none. A modem that believes it is
-		 * transmitting into a device that has gone away must not keep
-		 * feeding the link.
-		 */
-		ardop_fault f = mb ? ardop_backend_ma_fault(mb)
-			      : tb ? ardop_backend_tci_fault(tb)
-				   : ARDOP_FAULT_NONE;
-		if (f == ARDOP_FAULT_NONE)
-			f = ardop_ptt_fault(ptt);
-		if (f != ARDOP_FAULT_NONE) {
-			fprintf(stderr, "\nfault: %s -- aborting the session "
-				"and unkeying\n", ardop_fault_str(f));
-			ardop_host_cmd disc = {.kind = ARDOP_CMD_DISCONNECT};
-			ardop_runtime_host(&rt, &disc, lp.t);
-			if (ops.set_ptt)
-				ops.set_ptt(ops.ctx, false);
-			ardop_host_tcp_notify(app.host, "FAULT device lost");
+		if (stopped_by_fault(s, lp.t))
 			break;
-		}
 	}
+}
 
-	if (app.host)
-		ardop_host_tcp_close(app.host);
-	ardop_telemetry_tcp_close(app.tlm);
-	ardop_capture_close(app.capture);
-	ardop_wav_writer_close(app.rec);
-	ardop_rigctl_tcp_close(rig);
-	ardop_backend_tci_close(tb);
+static void close_station(struct station *s)
+{
+	if (s->app.host)
+		ardop_host_tcp_close(s->app.host);
+	ardop_telemetry_tcp_close(s->app.tlm);
+	ardop_capture_close(s->app.capture);
+	ardop_wav_writer_close(s->app.rec);
+	ardop_rigctl_tcp_close(s->rig);
+	ardop_backend_tci_close(s->tb);
 	/*
 	 * A faulted device is not safe to close gracefully: ardop_backend_ma_
 	 * close() joins the device's worker thread with no timeout of its
@@ -822,10 +915,72 @@ int main(int argc, char **argv)
 	 * so skipping the close and letting process exit reclaim the device
 	 * handles is safe here specifically.
 	 */
-	if (mb && ardop_backend_ma_fault(mb) == ARDOP_FAULT_NONE)
-		ardop_backend_ma_close(mb);
+	if (s->mb && ardop_backend_ma_fault(s->mb) == ARDOP_FAULT_NONE)
+		ardop_backend_ma_close(s->mb);
 	/* After the backends: unkeying must outlive the device that keyed. */
-	ardop_ptt_close(ptt);
+	ardop_ptt_close(s->ptt);
+}
+
+int main(int argc, char **argv)
+{
+	/* On Windows, what the desktop app started us to say reached it only when
+	 * we stopped. stderr should not be buffered in the first place. */
+	setvbuf(stderr, NULL, _IONBF, 0);
+
+	int status = answer_and_exit(argc, argv);
+	if (status >= 0)
+		return status;
+	if (argc < 2) {
+		usage(argv[0]);
+		return 2;
+	}
+
+	struct options o = {
+		.kind = BACKEND_NULL,
+		.null_seconds = 5,
+		.drive = 100,
+		.tci = {.tail_ms = ARDOP_TCI_DEFAULT_TAIL_MS},
+	};
+	if (!parse_options(&o, argc, argv))
+		return 2;
+	status = name_log_files(&o);
+	if (status != 0)
+		return status;
+
+	/* Before any device is opened: an interrupt must be able to unkey. PTT
+	 * over a CAT link does not fall when the process dies -- the rig never
+	 * learns the controller is gone -- so leaving on Ctrl-C would leave a
+	 * transmitter keyed. */
+	ardop_install_signal_handlers();
+	if (o.parent && !ardop_stop_when_stdin_closes()) {
+		fprintf(stderr, "--parent: cannot watch standard input\n");
+		return 1;
+	}
+
+	if (o.rig_only)
+		return run_rig_only(o.kind, &o.tci, o.ptt_spec, o.rigctl_port);
+
+	static ardop_runtime rt;
+	static struct station s;
+	s.rt = &rt;
+	s.tune.rt = &rt;
+	if (!init_runtime(&rt, &o, argv[1]))
+		return 1;
+	status = open_ptt(&s, &o);
+	if (status != 0)
+		return status;
+	if (!open_backend(&s, &o) || !open_rigctl(&s, &o))
+		return 1;
+	status = open_observers(&s, &o);
+	if (status != 0)
+		return status;
+
+	if (o.send_id) {
+		const ardop_host_cmd id = {.kind = ARDOP_CMD_SEND_ID};
+		ardop_runtime_host(&rt, &id, 0);
+	}
+	run_station(&s);
+	close_station(&s);
 	fprintf(stderr, "stopped.\n");
 	return 0;
 }

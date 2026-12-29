@@ -479,6 +479,31 @@ void ardop_backend_ma_close(ardop_ma_backend *b)
 	free(b);
 }
 
+/* What the devices' own block sizes mean for unkeying and for the loop. */
+static void set_timing(ardop_ma_backend *b)
+{
+	/* What unkeying waits for is on the playback side. */
+	ma_uint32 period = b->playback.playback.internalPeriodSizeInFrames;
+	ma_uint32 rate = b->playback.playback.internalSampleRate;
+	b->period_ms = period && rate ? (unsigned)((period * 1000ull) / rate)
+				      : 10u;
+	if (b->period_ms == 0)
+		b->period_ms = 1;
+
+	/* Drive the loop in whole device periods where that is smaller than the
+	 * default, so capture-to-link latency tracks the hardware rather than a
+	 * fixed 100 ms. */
+	period = b->capture.capture.internalPeriodSizeInFrames;
+	rate = b->capture.capture.internalSampleRate;
+	b->block = ARDOP_LOOP_BLOCK;
+	if (period && rate) {
+		size_t modem_period =
+			((size_t)period * ARDOP_RATE + rate - 1u) / rate;
+		if (modem_period >= 120 && modem_period < b->block)
+			b->block = modem_period;
+	}
+}
+
 ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 					ardop_platform_ops *ops)
 {
@@ -549,26 +574,7 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 	b->playback_started = true;
 	b->playback_rate = (unsigned)b->playback.sampleRate;
 
-	/* What unkeying waits for is on the playback side. */
-	ma_uint32 period = b->playback.playback.internalPeriodSizeInFrames;
-	ma_uint32 rate = b->playback.playback.internalSampleRate;
-	b->period_ms = period && rate ? (unsigned)((period * 1000ull) / rate)
-				      : 10u;
-	if (b->period_ms == 0)
-		b->period_ms = 1;
-
-	/* Drive the loop in whole device periods where that is smaller than the
-	 * default, so capture-to-link latency tracks the hardware rather than a
-	 * fixed 100 ms. */
-	period = b->capture.capture.internalPeriodSizeInFrames;
-	rate = b->capture.capture.internalSampleRate;
-	b->block = ARDOP_LOOP_BLOCK;
-	if (period && rate) {
-		size_t modem_period =
-			((size_t)period * ARDOP_RATE + rate - 1u) / rate;
-		if (modem_period >= 120 && modem_period < b->block)
-			b->block = modem_period;
-	}
+	set_timing(b);
 
 	/* One second of device audio each way. write_audio blocks when the
 	 * playback ring is full, so this is slack, not a transmit budget. */

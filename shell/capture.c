@@ -195,6 +195,90 @@ size_t ardop_capture_encode_host_msg(uint8_t *out, size_t cap,
 
 /* --- pure: decode ------------------------------------------------------------ */
 
+/* The body of each kind of record. False if it is cut short. */
+
+static bool parse_frame(const uint8_t *p, size_t left, ardop_capture_record *out)
+{
+	if (left < 9u)
+		return false;
+	out->frame_type = p[0];
+	out->quality = get_i16(p + 1);
+	out->sn = get_i16(p + 3);
+	out->bandwidth_hz = get_u16(p + 5);
+	out->payload_len = get_u16(p + 7);
+	if (left < 9u + (size_t)out->payload_len)
+		return false;
+	out->payload = out->payload_len ? p + 9 : NULL;
+	return true;
+}
+
+static bool parse_leader(const uint8_t *p, size_t left, ardop_capture_record *out)
+{
+	if (left < 6u)
+		return false;
+	out->offset_hz = get_f32(p);
+	out->sn = get_i16(p + 4);
+	return true;
+}
+
+static bool parse_state(const uint8_t *p, size_t left, ardop_capture_record *out)
+{
+	if (left < 2u)
+		return false;
+	out->link_state = p[0];
+	out->remote_len = p[1];
+	if (left < 2u + (size_t)out->remote_len)
+		return false;
+	out->remote = out->remote_len ? (const char *)(p + 2) : "";
+	return true;
+}
+
+static bool parse_flag(const uint8_t *p, size_t left, ardop_capture_record *out)
+{
+	if (left < 1u)
+		return false;
+	out->flag = p[0] != 0;
+	return true;
+}
+
+static bool parse_bandwidth(const uint8_t *p, size_t left,
+			    ardop_capture_record *out)
+{
+	if (left < 2u)
+		return false;
+	out->bandwidth_hz = get_u16(p);
+	return true;
+}
+
+static bool parse_rx_data(const uint8_t *p, size_t left,
+			  ardop_capture_record *out)
+{
+	if (left < 1u)
+		return false;
+	out->tag_len = p[0];
+	const size_t body = 1u + (size_t)out->tag_len + 2u;   /* Where the data starts. */
+	if (left < body)
+		return false;
+	out->tag = out->tag_len ? (const char *)(p + 1) : "";
+	out->payload_len = get_u16(p + 1 + out->tag_len);
+	if (left < body + (size_t)out->payload_len)
+		return false;
+	out->payload = out->payload_len ? p + body : NULL;
+	return true;
+}
+
+static bool parse_host_msg(const uint8_t *p, size_t left,
+			   ardop_capture_record *out)
+{
+	if (left < 2u)
+		return false;
+	out->text_len = get_u16(p);
+	if (left < 2u + (size_t)out->text_len)
+		return false;
+	out->text = out->text_len ? (const char *)(p + 2) : "";
+	return true;
+}
+
 bool ardop_capture_parse_record(const uint8_t *buf, size_t avail,
 				ardop_capture_record *out)
 {
@@ -218,71 +302,20 @@ bool ardop_capture_parse_record(const uint8_t *buf, size_t avail,
 	case ARDOP_CAPTURE_FRAME_RX:
 	case ARDOP_CAPTURE_FRAME_TX:
 	case ARDOP_CAPTURE_FRAME_RX_FAILED:
-		if (left < 9u)
-			return false;
-		out->frame_type = p[0];
-		out->quality = get_i16(p + 1);
-		out->sn = get_i16(p + 3);
-		out->bandwidth_hz = get_u16(p + 5);
-		out->payload_len = get_u16(p + 7);
-		if (left < 9u + (size_t)out->payload_len)
-			return false;
-		out->payload = out->payload_len ? p + 9 : NULL;
-		return true;
-
+		return parse_frame(p, left, out);
 	case ARDOP_CAPTURE_LEADER:
-		if (left < 6u)
-			return false;
-		out->offset_hz = get_f32(p);
-		out->sn = get_i16(p + 4);
-		return true;
-
+		return parse_leader(p, left, out);
 	case ARDOP_CAPTURE_STATE:
-		if (left < 2u)
-			return false;
-		out->link_state = p[0];
-		out->remote_len = p[1];
-		if (left < 2u + (size_t)out->remote_len)
-			return false;
-		out->remote = out->remote_len ? (const char *)(p + 2) : "";
-		return true;
-
+		return parse_state(p, left, out);
 	case ARDOP_CAPTURE_PTT:
 	case ARDOP_CAPTURE_BUSY:
-		if (left < 1u)
-			return false;
-		out->flag = p[0] != 0;
-		return true;
-
+		return parse_flag(p, left, out);
 	case ARDOP_CAPTURE_BANDWIDTH:
-		if (left < 2u)
-			return false;
-		out->bandwidth_hz = get_u16(p);
-		return true;
-
+		return parse_bandwidth(p, left, out);
 	case ARDOP_CAPTURE_RX_DATA:
-		if (left < 1u)
-			return false;
-		out->tag_len = p[0];
-		if (left < 1u + (size_t)out->tag_len + 2u)
-			return false;
-		out->tag = out->tag_len ? (const char *)(p + 1) : "";
-		out->payload_len = get_u16(p + 1 + out->tag_len);
-		if (left < 1u + (size_t)out->tag_len + 2u + (size_t)out->payload_len)
-			return false;
-		out->payload = out->payload_len
-					? p + 1 + out->tag_len + 2
-					: NULL;
-		return true;
-
+		return parse_rx_data(p, left, out);
 	case ARDOP_CAPTURE_HOST_MSG:
-		if (left < 2u)
-			return false;
-		out->text_len = get_u16(p);
-		if (left < 2u + (size_t)out->text_len)
-			return false;
-		out->text = out->text_len ? (const char *)(p + 2) : "";
-		return true;
+		return parse_host_msg(p, left, out);
 	}
 
 	return false;   /* unrecognised kind */

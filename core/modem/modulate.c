@@ -51,6 +51,37 @@ static uint8_t type_parity(uint8_t frame_type)
 	return parity & 0x3u;
 }
 
+/* What resonator j adds to the output. The outermost ones, and in a 500 Hz frame
+ * the next ones in, are turned down to shape the edges of the band. */
+static float resonator_share(const ardop_mod *m, int j)
+{
+	const float out = m->zout_0[j];
+	const bool edge = j == m->first || j == m->last;
+
+	switch (m->fwidth) {
+	case 200:
+		return edge ? 0.7389f * out : -out;
+	case 500:
+		if (edge)
+			return 0.10601f * out;
+		if (j == m->first + 1 || j == m->last - 1)
+			return -(0.59383f * out);
+		break;
+	case 1000:
+		if (edge)
+			return 0.377f * out;
+		break;
+	case 2000:
+		if (edge)
+			return 0.371f * out;
+		break;
+	default:
+		return 0;
+	}
+	const float whole = (float)(int)out;
+	return (j & 1) == 0 ? whole : -whole;
+}
+
 /*
  * Feed one input sample through the comb + resonator filter. After a warm-up of
  * FILTER_LEN/2 samples each input yields one filtered output sample, appended to
@@ -82,45 +113,8 @@ static void sample_sink(ardop_mod *m, short sample)
 		m->zout_2[j] = m->zout_1[j];
 		m->zout_1[j] = m->zout_0[j];
 
-		if (m->sample_no < fil_len)
-			continue;
-
-		switch (m->fwidth) {
-		case 200:
-			if (j == m->first || j == m->last)
-				filtered += 0.7389f * m->zout_0[j];
-			else
-				filtered -= m->zout_0[j];
-			break;
-		case 500:
-			if (j == m->first || j == m->last)
-				filtered += 0.10601f * m->zout_0[j];
-			else if (j == m->first + 1 || j == m->last - 1)
-				filtered -= 0.59383f * m->zout_0[j];
-			else if ((j & 1) == 0)
-				filtered += (float)(int)m->zout_0[j];
-			else
-				filtered -= (float)(int)m->zout_0[j];
-			break;
-		case 1000:
-			if (j == m->first || j == m->last)
-				filtered += 0.377f * m->zout_0[j];
-			else if ((j & 1) == 0)
-				filtered += (float)(int)m->zout_0[j];
-			else
-				filtered -= (float)(int)m->zout_0[j];
-			break;
-		case 2000:
-			if (j == m->first || j == m->last)
-				filtered += 0.371f * m->zout_0[j];
-			else if ((j & 1) == 0)
-				filtered += (float)(int)m->zout_0[j];
-			else
-				filtered -= (float)(int)m->zout_0[j];
-			break;
-		default:
-			break;
-		}
+		if (m->sample_no >= fil_len)
+			filtered += resonator_share(m, j);
 	}
 
 	if (m->sample_no >= fil_len) {
@@ -350,9 +344,30 @@ static int calc_psk_symbols(uint8_t *symbols, ardop_modulation mod,
 	return symbol_count;
 }
 
+/* The first carrier's template. The carriers sit around 1500 Hz. */
+static int first_carrier(int num_cars)
+{
+	switch (num_cars) {
+	case 1:  return 4;
+	case 2:  return 3;
+	case 4:  return 2;
+	default: return 0;
+	}
+}
+
+/* Sample n of a symbol on one carrier. Phases 4..7 are the negatives of 0..3;
+ * bit 3 halves the magnitude via a right shift. */
+static int psk_carrier_sample(uint8_t sym, int car_index, int n)
+{
+	int phase = sym & 0x07;
+	int shift = sym >> 3;
+	if (phase < 4)
+		return intPSK100bdCarTemplate[car_index][phase][n] >> shift;
+	return -(intPSK100bdCarTemplate[car_index][phase - 4][n] >> shift);
+}
+
 /*
- * Sum every carrier's template at each sample, scale, soft-clip, emit. Phases
- * 4..7 are the negatives of 0..3; bit 3 halves the magnitude via a right shift.
+ * Sum every carrier's template at each sample, scale, soft-clip, emit.
  * Carrier 4 (1500 Hz) is the single-carrier slot and is skipped by multi-carrier
  * modes. Ported from PlayPSKSymbols.
  */
@@ -360,23 +375,15 @@ static void play_psk_symbols(ardop_mod *m, uint8_t symbols[8][462],
 			     int num_cars, int symbol_count, float scaling)
 {
 	const int samp_per_sym = 120;
-	int car_start = (num_cars == 1) ? 4 : (num_cars == 2) ? 3
-		      : (num_cars == 4) ? 2 : 0;
+	const int car_start = first_carrier(num_cars);
 
 	for (int sy = 0; sy < symbol_count; sy++) {
 		for (int n = 0; n < samp_per_sym; n++) {
 			int sample = 0;
 			int car_index = car_start;
 			for (int i = 0; i < num_cars; i++) {
-				uint8_t sym = symbols[i][sy];
-				int phase = sym & 0x07;
-				int shift = sym >> 3;
-				if (phase < 4)
-					sample += intPSK100bdCarTemplate
-						[car_index][phase][n] >> shift;
-				else
-					sample -= intPSK100bdCarTemplate
-						[car_index][phase - 4][n] >> shift;
+				sample += psk_carrier_sample(symbols[i][sy],
+							     car_index, n);
 				car_index++;
 				if (car_index == 4)
 					car_index++;  /* skip 1500 Hz slot */
@@ -388,6 +395,17 @@ static void play_psk_symbols(ardop_mod *m, uint8_t symbols[8][462],
 			sample = (int)((double)sample * (double)scaling);
 			sample_sink(m, (short)soft_clip(sample));
 		}
+	}
+}
+
+/* The width of the frame's filter, in Hz. */
+static int psk_filter_width(int num_cars)
+{
+	switch (num_cars) {
+	case 1:  return 200;
+	case 2:  return 500;
+	case 4:  return 1000;
+	default: return 2000;
 	}
 }
 
@@ -421,9 +439,7 @@ static bool modulate_psk(ardop_mod *m, const ardop_frame_spec *spec,
 	if (2 + (size_t)num_car * (size_t)bytes_per_carrier > len)
 		return false;
 
-	int width = (num_car == 1) ? 200 : (num_car == 2) ? 500
-		  : (num_car == 4) ? 1000 : 2000;
-	init_filter(m, width, 1500);
+	init_filter(m, psk_filter_width(num_car), 1500);
 	send_leader_and_sync(m, encoded, leader_ms);
 
 	float scaling = psk_scaling(spec->carriers, spec->modulation);

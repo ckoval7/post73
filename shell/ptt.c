@@ -111,6 +111,115 @@ static bool set_address(ardop_ptt_config *out, const char *spec,
 	return true;
 }
 
+/* "cm108", with an optional ":PATH" or ":VID:PID", and "+PIN" after either. */
+static bool parse_cm108(ardop_ptt_config *out, const char *spec)
+{
+	out->method = ARDOP_PTT_CM108;
+	out->gpio = ARDOP_CM108_DEFAULT_GPIO;
+
+	char rest[ARDOP_PTT_TARGET_MAX];
+	snprintf(rest, sizeof rest, "%s", spec[5] == ':' ? spec + 6 : spec + 5);
+
+	/* "+N" selects the GPIO pin, and may follow any of the forms. */
+	char *plus = strrchr(rest, '+');
+	if (plus) {
+		*plus = '\0';
+		long g = strtol(plus + 1, NULL, 10);
+		if (g < 1 || g > 8) {
+			fprintf(stderr, "ptt: cm108 GPIO pin must be "
+				"1..8, not %ld\n", g);
+			return false;
+		}
+		out->gpio = (unsigned)g;
+	}
+
+	/* "VID:PID" narrows an otherwise ambiguous scan. */
+	unsigned v = 0;
+	unsigned d = 0;
+	if (strlen(rest) == 9 && rest[4] == ':'
+	    && sscanf(rest, "%4x:%4x", &v, &d) == 2) {
+		out->hid_vid = (uint16_t)v;
+		out->hid_pid = (uint16_t)d;
+		return true;
+	}
+
+	if (*rest && strcmp(rest, "auto") != 0)
+		snprintf(out->target, sizeof out->target, "%s", rest);
+	return true;
+}
+
+/* The radio families keyed over CAT, as they are written before the port. */
+static const char *cat_prefix(const char *spec)
+{
+	static const char *const kCat[] = {"civ:", "icom:", "xiegu:",
+					   "kenwood:", "yaesu:"};
+	for (size_t i = 0; i < sizeof kCat / sizeof kCat[0]; i++)
+		if (strncmp(spec, kCat[i], strlen(kCat[i])) == 0)
+			return kCat[i];
+	return NULL;
+}
+
+/* "FAMILY:PORT[:BAUD][@ADDR]". */
+static bool parse_cat(ardop_ptt_config *out, const char *spec, const char *prefix)
+{
+	size_t n = strlen(prefix);
+	char word[16];
+	snprintf(word, sizeof word, "%.*s", (int)(n - 1), prefix);
+	ardop_cat_family fam;
+	(void)ardop_cat_family_from_str(word, &fam);
+
+	out->method = ARDOP_PTT_CAT;
+	out->cat_family = (int)fam;
+	out->civ_addr = ARDOP_CIV_DEFAULT_ADDR;
+
+	char rest[ARDOP_PTT_TARGET_MAX];
+	snprintf(rest, sizeof rest, "%s", spec + n);
+
+	/* "@a4" is the CI-V transceiver address, in hex. It is
+	 * a property of the radio -- a4 for the Xiegu X6100,
+	 * X6200 and G90, 94 for an IC-7300 -- so the radio table
+	 * carries it and an operator never has to know. */
+	/* Trailing modifiers, innermost first: the address is
+	 * written after the rate ("PORT:38400@a4"), so stripping
+	 * the rate first would take the address with it. */
+	char *at = strrchr(rest, '@');
+	if (at) {
+		*at = '\0';
+		unsigned a = 0;
+		if (sscanf(at + 1, "%2x", &a) != 1 || a > 0xFF) {
+			fprintf(stderr, "ptt: bad CI-V address '%s'\n", at + 1);
+			return false;
+		}
+		out->civ_addr = (uint8_t)a;
+	}
+
+	/* ":19200" overrides the baud rate. A radio set to
+	 * something else simply does not answer, which looks
+	 * exactly like a dead cable. */
+	char *baud = strrchr(rest, ':');
+	if (baud) {
+		long b = strtol(baud + 1, NULL, 10);
+		if (b >= 1200 && b <= 115200) {
+			*baud = '\0';
+			out->baud = (unsigned)b;
+		}
+	}
+
+	if (!*rest) {
+		fprintf(stderr, "ptt: %s needs a serial port, "
+			"e.g. %s/dev/ttyUSB0\n", word, prefix);
+		return false;
+	}
+	set_target(out, rest);
+	return true;
+}
+
+static bool is_cm108(const char *spec)
+{
+	return strncmp(spec, "cm108", 5) == 0
+	       && (spec[5] == '\0' || spec[5] == ':' || spec[5] == '+');
+}
+
 bool ardop_ptt_parse(const char *spec, ardop_ptt_config *out)
 {
 	memset(out, 0, sizeof(*out));
@@ -140,102 +249,12 @@ bool ardop_ptt_parse(const char *spec, ardop_ptt_config *out)
 		return set_address(out, spec, spec + (spec[5] ? 6 : 5),
 				   ARDOP_FLRIG_PORT);
 	}
+	if (is_cm108(spec))
+		return parse_cm108(out, spec);
 
-	if (strncmp(spec, "cm108", 5) == 0 &&
-	    (spec[5] == '\0' || spec[5] == ':' || spec[5] == '+')) {
-		out->method = ARDOP_PTT_CM108;
-		out->gpio = ARDOP_CM108_DEFAULT_GPIO;
-
-		char rest[ARDOP_PTT_TARGET_MAX];
-		snprintf(rest, sizeof rest, "%s", spec[5] == ':' ? spec + 6
-							         : spec + 5);
-
-		/* "+N" selects the GPIO pin, and may follow any of the forms. */
-		char *plus = strrchr(rest, '+');
-		if (plus) {
-			*plus = '\0';
-			long g = strtol(plus + 1, NULL, 10);
-			if (g < 1 || g > 8) {
-				fprintf(stderr, "ptt: cm108 GPIO pin must be "
-					"1..8, not %ld\n", g);
-				return false;
-			}
-			out->gpio = (unsigned)g;
-		}
-
-		/* "VID:PID" narrows an otherwise ambiguous scan. */
-		unsigned v = 0, d = 0;
-		if (strlen(rest) == 9 && rest[4] == ':' &&
-		    sscanf(rest, "%4x:%4x", &v, &d) == 2) {
-			out->hid_vid = (uint16_t)v;
-			out->hid_pid = (uint16_t)d;
-			return true;
-		}
-
-		if (*rest && strcmp(rest, "auto") != 0)
-			snprintf(out->target, sizeof out->target, "%s", rest);
-		return true;
-	}
-	{
-		static const char *const kCat[] = {"civ:", "icom:", "xiegu:",
-						   "kenwood:", "yaesu:"};
-		for (size_t i = 0; i < sizeof kCat / sizeof kCat[0]; i++) {
-			size_t n = strlen(kCat[i]);
-			if (strncmp(spec, kCat[i], n) != 0)
-				continue;
-
-			char word[16];
-			snprintf(word, sizeof word, "%.*s", (int)(n - 1), kCat[i]);
-			ardop_cat_family fam;
-			(void)ardop_cat_family_from_str(word, &fam);
-
-			out->method = ARDOP_PTT_CAT;
-			out->cat_family = (int)fam;
-			out->civ_addr = ARDOP_CIV_DEFAULT_ADDR;
-
-			char rest[ARDOP_PTT_TARGET_MAX];
-			snprintf(rest, sizeof rest, "%s", spec + n);
-
-			/* "@a4" is the CI-V transceiver address, in hex. It is
-			 * a property of the radio -- a4 for the Xiegu X6100,
-			 * X6200 and G90, 94 for an IC-7300 -- so the radio table
-			 * carries it and an operator never has to know. */
-			/* Trailing modifiers, innermost first: the address is
-			 * written after the rate ("PORT:38400@a4"), so stripping
-			 * the rate first would take the address with it. */
-			char *at = strrchr(rest, '@');
-			if (at) {
-				*at = '\0';
-				unsigned a = 0;
-				if (sscanf(at + 1, "%2x", &a) != 1 || a > 0xFF) {
-					fprintf(stderr, "ptt: bad CI-V address "
-						"'%s'\n", at + 1);
-					return false;
-				}
-				out->civ_addr = (uint8_t)a;
-			}
-
-			/* ":19200" overrides the baud rate. A radio set to
-			 * something else simply does not answer, which looks
-			 * exactly like a dead cable. */
-			char *baud = strrchr(rest, ':');
-			if (baud) {
-				long b = strtol(baud + 1, NULL, 10);
-				if (b >= 1200 && b <= 115200) {
-					*baud = '\0';
-					out->baud = (unsigned)b;
-				}
-			}
-
-			if (!*rest) {
-				fprintf(stderr, "ptt: %s needs a serial port, "
-					"e.g. %s/dev/ttyUSB0\n", word, kCat[i]);
-				return false;
-			}
-			set_target(out, rest);
-			return true;
-		}
-	}
+	const char *cat = cat_prefix(spec);
+	if (cat)
+		return parse_cat(out, spec, cat);
 
 	if (strncmp(spec, "gpio:", 5) == 0) {
 		fprintf(stderr, "ptt: GPIO keying is not implemented yet "
@@ -760,6 +779,152 @@ bool ardop_ptt_set_freq(ardop_ptt *p, uint64_t hz)
 
 /* --- lifecycle ------------------------------------------------------------- */
 
+/* Opening each kind. On failure they say why, and leave nothing open. */
+
+static bool open_serial_line(ardop_ptt *p)
+{
+	if (!serial_open(p))
+		return false;
+	snprintf(p->describe, sizeof(p->describe), "%s:%s",
+		 p->cfg.method == ARDOP_PTT_SERIAL_DTR ? "dtr" : "rts",
+		 p->cfg.target);
+	return true;
+}
+
+static bool open_rigctld(ardop_ptt *p)
+{
+	const ardop_ptt_config *cfg = &p->cfg;
+	p->rig = ardop_net_connect(cfg->target, cfg->port);
+	if (!ardop_net_valid(p->rig)) {
+		fprintf(stderr, "ptt: cannot reach rigctld at %s:%u\n",
+			cfg->target, (unsigned)cfg->port);
+		return false;
+	}
+	(void)ardop_net_set_nonblock(p->rig);
+	snprintf(p->describe, sizeof(p->describe), "rigctld:%s:%u",
+		 cfg->target, (unsigned)cfg->port);
+	/* Prove the link now rather than at the first transmission. */
+	rig_set(p, false);
+	if (p->fault != ARDOP_FAULT_NONE) {
+		ardop_net_close(&p->rig);
+		return false;
+	}
+	return true;
+}
+
+static bool open_flrig(ardop_ptt *p)
+{
+	p->flrig = ardop_flrig_open(p->cfg.target, p->cfg.port);
+	if (!p->flrig || !ardop_flrig_set_ptt(p->flrig, false)) {
+		ardop_flrig_close(p->flrig);
+		return false;
+	}
+	p->freq_hz = ardop_flrig_get_freq(p->flrig);
+	snprintf(p->describe, sizeof(p->describe), "flrig (%s)",
+		 ardop_flrig_radio(p->flrig));
+	return true;
+}
+
+static bool open_cat(ardop_ptt *p)
+{
+	const ardop_ptt_config *cfg = &p->cfg;
+	const ardop_cat_family family = (ardop_cat_family)cfg->cat_family;
+
+	if (!serial_open(p))
+		return false;
+	if (!serial_configure(p, cfg->baud ? cfg->baud : 19200)) {
+		fprintf(stderr, "ptt: cannot configure %s\n", cfg->target);
+		serial_close(p);
+		return false;
+	}
+	if (family == ARDOP_CAT_CIV && cfg->civ_addr == ARDOP_CIV_DEFAULT_ADDR)
+		civ_find_address(p);
+	snprintf(p->describe, sizeof(p->describe), "%s:%s@%02x",
+		 ardop_cat_family_str(family), cfg->target, cfg->civ_addr);
+	/* Prove the link now rather than at the first transmission, the
+	 * same way the rigctld path does. */
+	cat_set(p, false);
+	if (!ardop_cat_is_acknowledged(family) && p->fault == ARDOP_FAULT_NONE
+	    && ardop_ptt_get_freq(p) == 0) {
+		fprintf(stderr, "ptt: no answer from a %s radio on %s; "
+			"check the port and its speed\n",
+			ardop_cat_family_str(family), cfg->target);
+		p->fault = ARDOP_FAULT_PTT_LOST;
+	}
+	if (p->fault != ARDOP_FAULT_NONE) {
+		serial_close(p);
+		return false;
+	}
+	return true;
+}
+
+/* Looks for the one CM108 there is, or that the settings single out. */
+static bool find_cm108(const ardop_ptt_config *cfg, char *path, size_t cap)
+{
+	ardop_cm108_candidate cands[16];
+	size_t n = ardop_cm108_scan(cands, 16);
+	size_t idx = 0;
+	char why[512] = "";
+	if (ardop_cm108_choose(cands, n, cfg->hid_vid, cfg->hid_pid, &idx, why,
+			       sizeof why) != 1) {
+		fprintf(stderr, "ptt: %s\n", why);
+		return false;
+	}
+	snprintf(path, cap, "%s", cands[idx].path);
+
+	/* The pin has to exist on this chip: a default of 3 does
+	 * nothing at all on an SSS162x, which has two. */
+	unsigned have = ardop_cm108_gpio_count(cands[idx].vid, cands[idx].pid);
+	if (have && cfg->gpio > have) {
+		fprintf(stderr,
+			"ptt: %s has %u GPIO pin(s); pin %u does "
+			"not exist. Use cm108:...+%u or lower.\n",
+			ardop_cm108_chip_name(cands[idx].vid, cands[idx].pid),
+			have, cfg->gpio, have);
+		return false;
+	}
+	return true;
+}
+
+static bool open_cm108(ardop_ptt *p)
+{
+	char path[ARDOP_PTT_TARGET_MAX];
+	snprintf(path, sizeof path, "%s", p->cfg.target);
+
+	if (!path[0] && !find_cm108(&p->cfg, path, sizeof path))
+		return false;
+	p->hid = ardop_cm108_open(path, p->cfg.gpio);
+	if (!p->hid)
+		return false;
+	snprintf(p->describe, sizeof(p->describe), "cm108:%s+%u", path,
+		 p->cfg.gpio);
+	return true;
+}
+
+static bool open_method(ardop_ptt *p)
+{
+	switch (p->cfg.method) {
+	case ARDOP_PTT_NONE:
+		snprintf(p->describe, sizeof(p->describe), "none (VOX)");
+		return true;
+	case ARDOP_PTT_SERIAL_RTS:
+	case ARDOP_PTT_SERIAL_DTR:
+		return open_serial_line(p);
+	case ARDOP_PTT_RIGCTLD:
+		return open_rigctld(p);
+	case ARDOP_PTT_FLRIG:
+		return open_flrig(p);
+	case ARDOP_PTT_CAT:
+		return open_cat(p);
+	case ARDOP_PTT_CM108:
+		return open_cm108(p);
+	case ARDOP_PTT_GPIO:
+		break;
+	}
+	fprintf(stderr, "ptt: GPIO keying is not implemented yet\n");
+	return false;
+}
+
 ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg)
 {
 	ardop_ptt *p = calloc(1, sizeof(*p));
@@ -772,142 +937,8 @@ ardop_ptt *ardop_ptt_open(const ardop_ptt_config *cfg)
 #else
 	p->serial_fd = -1;
 #endif
-
-	switch (cfg->method) {
-	case ARDOP_PTT_NONE:
-		snprintf(p->describe, sizeof(p->describe), "none (VOX)");
+	if (open_method(p))
 		return p;
-
-	case ARDOP_PTT_SERIAL_RTS:
-	case ARDOP_PTT_SERIAL_DTR:
-		if (!serial_open(p)) {
-			free(p);
-			return NULL;
-		}
-		snprintf(p->describe, sizeof(p->describe), "%s:%s",
-			 cfg->method == ARDOP_PTT_SERIAL_DTR ? "dtr" : "rts",
-			 cfg->target);
-		return p;
-
-	case ARDOP_PTT_RIGCTLD:
-		p->rig = ardop_net_connect(cfg->target, cfg->port);
-		if (!ardop_net_valid(p->rig)) {
-			fprintf(stderr, "ptt: cannot reach rigctld at %s:%u\n",
-				cfg->target, (unsigned)cfg->port);
-			free(p);
-			return NULL;
-		}
-		(void)ardop_net_set_nonblock(p->rig);
-		snprintf(p->describe, sizeof(p->describe), "rigctld:%s:%u",
-			 cfg->target, (unsigned)cfg->port);
-		/* Prove the link now rather than at the first transmission. */
-		rig_set(p, false);
-		if (p->fault != ARDOP_FAULT_NONE) {
-			ardop_net_close(&p->rig);
-			free(p);
-			return NULL;
-		}
-		return p;
-
-	case ARDOP_PTT_FLRIG:
-		p->flrig = ardop_flrig_open(cfg->target, cfg->port);
-		if (!p->flrig || !ardop_flrig_set_ptt(p->flrig, false)) {
-			ardop_flrig_close(p->flrig);
-			free(p);
-			return NULL;
-		}
-		p->freq_hz = ardop_flrig_get_freq(p->flrig);
-		snprintf(p->describe, sizeof(p->describe), "flrig (%s)",
-			 ardop_flrig_radio(p->flrig));
-		return p;
-
-	case ARDOP_PTT_CAT:
-		if (!serial_open(p)) {
-			free(p);
-			return NULL;
-		}
-		if (!serial_configure(p, cfg->baud ? cfg->baud : 19200)) {
-			fprintf(stderr, "ptt: cannot configure %s\n", cfg->target);
-			serial_close(p);
-			free(p);
-			return NULL;
-		}
-		if (cfg->cat_family == ARDOP_CAT_CIV
-		    && cfg->civ_addr == ARDOP_CIV_DEFAULT_ADDR)
-			civ_find_address(p);
-		snprintf(p->describe, sizeof(p->describe), "%s:%s@%02x",
-			 ardop_cat_family_str((ardop_cat_family)cfg->cat_family),
-			 cfg->target, p->cfg.civ_addr);
-		/* Prove the link now rather than at the first transmission, the
-		 * same way the rigctld path does. */
-		cat_set(p, false);
-		if (!ardop_cat_is_acknowledged((ardop_cat_family)cfg->cat_family)
-		    && p->fault == ARDOP_FAULT_NONE
-		    && ardop_ptt_get_freq(p) == 0) {
-			fprintf(stderr, "ptt: no answer from a %s radio on %s; "
-				"check the port and its speed\n",
-				ardop_cat_family_str(
-					(ardop_cat_family)cfg->cat_family),
-				cfg->target);
-			p->fault = ARDOP_FAULT_PTT_LOST;
-		}
-		if (p->fault != ARDOP_FAULT_NONE) {
-			serial_close(p);
-			free(p);
-			return NULL;
-		}
-		return p;
-
-	case ARDOP_PTT_CM108: {
-		char path[ARDOP_PTT_TARGET_MAX];
-		snprintf(path, sizeof path, "%s", cfg->target);
-
-		if (!path[0]) {
-			ardop_cm108_candidate cands[16];
-			size_t n = ardop_cm108_scan(cands, 16);
-			size_t idx = 0;
-			char why[512];
-			why[0] = '\0';
-			if (ardop_cm108_choose(cands, n, cfg->hid_vid,
-					       cfg->hid_pid, &idx, why,
-					       sizeof why) != 1) {
-				fprintf(stderr, "ptt: %s\n", why);
-				free(p);
-				return NULL;
-			}
-			snprintf(path, sizeof path, "%s", cands[idx].path);
-
-			/* The pin has to exist on this chip: a default of 3 does
-			 * nothing at all on an SSS162x, which has two. */
-			unsigned have = ardop_cm108_gpio_count(cands[idx].vid,
-							       cands[idx].pid);
-			if (have && p->cfg.gpio > have) {
-				fprintf(stderr,
-					"ptt: %s has %u GPIO pin(s); pin %u does "
-					"not exist. Use cm108:...+%u or lower.\n",
-					ardop_cm108_chip_name(cands[idx].vid,
-							      cands[idx].pid),
-					have, p->cfg.gpio, have);
-				free(p);
-				return NULL;
-			}
-		}
-
-		p->hid = ardop_cm108_open(path, p->cfg.gpio);
-		if (!p->hid) {
-			free(p);
-			return NULL;
-		}
-		snprintf(p->describe, sizeof(p->describe), "cm108:%s+%u", path,
-			 p->cfg.gpio);
-		return p;
-	}
-
-	case ARDOP_PTT_GPIO:
-		break;
-	}
-
-	fprintf(stderr, "ptt: GPIO keying is not implemented yet\n");
 	free(p);
 	return NULL;
 }

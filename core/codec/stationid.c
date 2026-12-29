@@ -186,6 +186,12 @@ ardop_stationid_err ardop_stationid_from_str_slice(const char *str, size_t len,
 	return out;
 }
 
+/* C-locale isspace(), plus a comma and the end of the text. */
+static bool is_separator(char c)
+{
+	return c == '\0' || strchr(", \f\n\r\t\v", c) != NULL;
+}
+
 ardop_stationid_err ardop_stationid_from_str_to_array(const char *str,
 						      ardop_stationid *stations,
 						      size_t capacity,
@@ -195,37 +201,20 @@ ardop_stationid_err ardop_stationid_from_str_to_array(const char *str,
 
 	*len = 0;
 	const char *r_start = NULL;
-	const char *state = str;
-	while (state < last && *len < capacity) {
-		switch (*state) {  /* C-locale isspace() plus comma */
-		case '\0':
-		case ',':
-		case '\x20':
-		case '\f':
-		case '\n':
-		case '\r':
-		case '\t':
-		case '\v':
-			if (r_start && state >= r_start) {
-				ardop_stationid_err e =
-					ardop_stationid_from_str_slice(
-						r_start,
-						(size_t)(state - r_start),
-						&stations[*len]);
-				if (e)
-					return e;
-				r_start = NULL;
-				*len += 1;
-				break;
-			}
-			if (*state == '\0')
-				return ARDOP_STATIONID_OK;
-			break;
-		default:
+	for (const char *state = str; state < last && *len < capacity; state++) {
+		if (!is_separator(*state)) {
 			if (!r_start)
 				r_start = state;
+			continue;
 		}
-		state += 1;
+		if (!r_start)
+			continue;
+		ardop_stationid_err e = ardop_stationid_from_str_slice(
+			r_start, (size_t)(state - r_start), &stations[*len]);
+		if (e)
+			return e;
+		r_start = NULL;
+		*len += 1;
 	}
 
 	return ARDOP_STATIONID_OK;

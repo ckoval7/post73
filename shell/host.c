@@ -106,40 +106,542 @@ static bool state_is_connected(const ardop_runtime *rt)
 	return strcmp(s, "DISC") != 0 && strcmp(s, "FECSEND") != 0;
 }
 
+/* One command from the host, taken apart. */
+struct request {
+	ardop_runtime *rt;
+	ardop_link *l;
+	uint64_t now;
+	const char *orig;   /* The whole line as it was sent. */
+	const char *kw;     /* The command, in capitals. */
+	char *params;       /* What follows it, in capitals. NULL for nothing. */
+	char *reply;
+	size_t cap;
+};
+
 /* printf into the reply buffer. */
-static void replyf(char *reply, size_t cap, const char *fmt, ...)
+static void replyf(const struct request *q, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
-	(void)vsnprintf(reply, cap, fmt, ap);
+	(void)vsnprintf(q->reply, q->cap, fmt, ap);
 	va_end(ap);
+}
+
+static void reply_syntax_err(const struct request *q)
+{
+	replyf(q, "FAULT Syntax Err: %s %s", q->kw, q->params);
 }
 
 /* A boolean TRUE/FALSE command: query echoes state, set validates and applies.
  * Mirrors DoTrueFalseCmd, including its reply strings. */
-static void do_bool(const char *kw, const char *params, bool *value,
-		    char *reply, size_t cap)
+static void do_bool(const struct request *q, bool *value)
 {
-	if (params == NULL) {
-		replyf(reply, cap, "%s %s", kw, *value ? "TRUE" : "FALSE");
+	if (q->params == NULL) {
+		replyf(q, "%s %s", q->kw, *value ? "TRUE" : "FALSE");
 		return;
 	}
-	if (strcmp(params, "TRUE") == 0)
+	if (strcmp(q->params, "TRUE") == 0)
 		*value = true;
-	else if (strcmp(params, "FALSE") == 0)
+	else if (strcmp(q->params, "FALSE") == 0)
 		*value = false;
 	else {
-		replyf(reply, cap, "FAULT Syntax Err: %s %s", kw, params);
+		reply_syntax_err(q);
 		return;
 	}
-	replyf(reply, cap, "%s now %s", kw, *value ? "TRUE" : "FALSE");
+	replyf(q, "%s now %s", q->kw, *value ? "TRUE" : "FALSE");
+}
+
+/* A whole number from min to max. True if it was set. */
+static bool do_number(const struct request *q, int *value, long min, long max)
+{
+	if (q->params == NULL) {
+		replyf(q, "%s %d", q->kw, *value);
+		return false;
+	}
+	char *end = NULL;
+	long v = strtol(q->params, &end, 10);
+	if (end == q->params || *end != '\0' || v < min || v > max) {
+		reply_syntax_err(q);
+		return false;
+	}
+	*value = (int)v;
+	replyf(q, "%s now %ld", q->kw, v);
+	return true;
 }
 
 /* Feed one host action command through the runtime. */
-static void inject(ardop_runtime *rt, const ardop_host_cmd *cmd, uint64_t now)
+static void inject(const struct request *q, const ardop_host_cmd *cmd)
 {
-	ardop_runtime_host(rt, cmd, now);
+	ardop_runtime_host(q->rt, cmd, q->now);
 }
+
+static bool mycall_is_set(const struct request *q)
+{
+	if (q->l->mycall.str[0] != '\0')
+		return true;
+	replyf(q, "FAULT MYCALL not set");
+	return false;
+}
+
+/* --- actions ------------------------------------------------------------- */
+
+static void cmd_abort(const struct request *q)
+{
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_ABORT};
+	inject(q, &c);
+	replyf(q, "ABORT");   /* To DD as well. */
+}
+
+static void cmd_arqcall(const struct request *q)
+{
+	const ardop_link *l = q->l;
+
+	if (q->params == NULL) {
+		replyf(q, "FAULT Syntax Err: ARQCALL: expected \"TARGET NATTEMPTS\"");
+		return;
+	}
+	char *sp = strchr(q->params, ' ');
+	long attempts = 0;   /* 0: the link's default. */
+	if (sp) {
+		*sp++ = '\0';
+		char *end = NULL;
+		attempts = strtol(sp, &end, 10);
+		if (end == sp || *end != '\0' || attempts < 1
+		    || attempts > 10000) {
+			replyf(q, "FAULT Syntax Err: ARQCALL "
+			       "%s %s: NATTEMPTS not valid", q->params, sp);
+			return;
+		}
+	}
+	ardop_stationid target;
+	ardop_stationid_err e = ardop_stationid_from_str(q->params, &target);
+	if (e) {
+		replyf(q, "FAULT Syntax Err: ARQCALL %s: %s",
+		       q->params, ardop_stationid_strerror(e));
+		return;
+	}
+	if (!mycall_is_set(q))
+		return;
+	if (l->mode != ARDOP_MODE_ARQ) {
+		replyf(q, "FAULT Not from mode %s",
+		       l->mode == ARDOP_MODE_FEC ? "FEC" : "RXO");
+		return;
+	}
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_CONNECT, .target = target,
+				  .bandwidth = ARDOP_ARQ_BW_UNDEFINED,
+				  .arg = (int)attempts};
+	inject(q, &c);
+	replyf(q, "%s", q->orig);   /* echo the original command. */
+}
+
+static void cmd_disconnect(const struct request *q)
+{
+	if (!state_is_connected(q->rt)) {
+		replyf(q, "DISCONNECT IGNORED");
+		return;
+	}
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_DISCONNECT};
+	inject(q, &c);
+	replyf(q, "DISCONNECT NOW TRUE");
+}
+
+static void cmd_break(const struct request *q)
+{
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_BREAK};
+	inject(q, &c);
+	/* no reply, as in the original. */
+}
+
+static void cmd_sendid(const struct request *q)
+{
+	if (!mycall_is_set(q))
+		return;
+	if (q->l->state != ARDOP_LINK_DISC) {
+		replyf(q, "FAULT Not from State %s", host_state_name(q->rt));
+		return;
+	}
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_SEND_ID};
+	inject(q, &c);
+	replyf(q, "SENDID");
+}
+
+static void cmd_fecsend(const struct request *q)
+{
+	const ardop_link *l = q->l;
+
+	if (q->params == NULL) {
+		replyf(q, "FAULT Syntax Err: FECSEND");
+		return;
+	}
+	if (strcmp(q->params, "TRUE") != 0) {
+		replyf(q, "FECSEND now FALSE");
+		return;
+	}
+	if (!mycall_is_set(q))
+		return;
+	if (l->tx_len == 0 || !ardop_frame_is_data(l->fec_frame_type)) {
+		replyf(q, "FAULT StartFEC failed for FECSEND TRUE.");
+		return;
+	}
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_FEC_SEND,
+				  .arg = l->fec_frame_type};
+	inject(q, &c);
+	replyf(q, "FECSEND now TRUE");
+}
+
+/* --- configuration ------------------------------------------------------- */
+
+static void cmd_mycall(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "MYCALL %s", q->l->mycall.str);
+		return;
+	}
+	ardop_stationid id;
+	ardop_stationid_err e = ardop_stationid_from_str(q->params, &id);
+	if (e) {
+		replyf(q, "FAULT Syntax Err: MYCALL %s: %s",
+		       q->params, ardop_stationid_strerror(e));
+		return;
+	}
+	q->l->mycall = id;
+	replyf(q, "MYCALL now %s", q->l->mycall.str);
+}
+
+static void cmd_gridsquare(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "GRIDSQUARE %s", q->l->grid.grid);
+		return;
+	}
+	ardop_locator loc;
+	ardop_locator_err e = ardop_locator_from_str(q->params, &loc);
+	if (e) {
+		replyf(q, "FAULT Syntax Err: GRIDSQUARE %s: %s",
+		       q->params, ardop_locator_strerror(e));
+		return;
+	}
+	q->l->grid = loc;
+	replyf(q, "GRIDSQUARE now %s", q->l->grid.grid);
+}
+
+/* "MYAUX N0AAA,N0BBB", with the given start. */
+static void reply_auxcalls(const struct request *q, const char *start)
+{
+	const ardop_link *l = q->l;
+	int off = snprintf(q->reply, q->cap, "%s", start);
+	for (size_t i = 0; i < l->n_aux && off > 0 && (size_t)off < q->cap; i++)
+		off += snprintf(q->reply + off, q->cap - (size_t)off, "%s%s",
+				i == 0 ? " " : ",", l->auxcalls[i].str);
+}
+
+static void cmd_myaux(const struct request *q)
+{
+	if (q->params == NULL) {
+		reply_auxcalls(q, "MYAUX");
+		return;
+	}
+	size_t count = 0;
+	ardop_stationid_err e = ardop_stationid_from_str_to_array(
+		q->params, q->l->auxcalls, ARDOP_LINK_MAX_AUX, &count);
+	if (e) {
+		q->l->n_aux = 0;
+		replyf(q, "FAULT Syntax Err: at callsign %zu: %s",
+		       count, ardop_stationid_strerror(e));
+		return;
+	}
+	q->l->n_aux = count;
+	reply_auxcalls(q, "MYAUX now");
+}
+
+static void cmd_arqbw(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "ARQBW %s", kBandwidths[q->l->bw_setting]);
+		return;
+	}
+	ardop_arq_bandwidth bw;
+	if (!ardop_host_bandwidth_for_name(q->params, &bw)) {
+		reply_syntax_err(q);
+		return;
+	}
+	q->l->bw_setting = bw;
+	replyf(q, "ARQBW now %s", ardop_host_bandwidth_name(bw));
+}
+
+static void cmd_protocolmode(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "PROTOCOLMODE %s", ardop_host_mode_name(q->l->mode));
+		return;
+	}
+	ardop_link_mode m;
+	if (!ardop_host_mode_for_name(q->params, &m)) {
+		reply_syntax_err(q);
+		return;
+	}
+	const ardop_host_cmd c = {.kind = ARDOP_CMD_SET_MODE, .arg = (int)m};
+	inject(q, &c);
+	replyf(q, "PROTOCOLMODE now %s", q->params);
+}
+
+static void cmd_fecmode(const struct request *q)
+{
+	if (q->params == NULL) {
+		char name[32];
+		bool known = ardop_data_frame_name(q->l->fec_frame_type, name,
+						   sizeof(name));
+		replyf(q, "FECMODE %s", known ? name : "UNKNOWN");
+		return;
+	}
+	uint8_t ft;
+	if (!ardop_data_frame_type_for_name(q->params, &ft)) {
+		reply_syntax_err(q);
+		return;
+	}
+	q->l->fec_frame_type = ft;
+	replyf(q, "FECMODE now %s", q->params);
+}
+
+static void cmd_fecrepeats(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "FECREPEATS %d", q->l->fec_repeats);
+		return;
+	}
+	int v = atoi(q->params);
+	if (v < 0 || v > 5) {
+		reply_syntax_err(q);
+		return;
+	}
+	q->l->fec_repeats = v;
+	replyf(q, "FECREPEATS now %d", q->l->fec_repeats);
+}
+
+/* DATATOSEND and BUFFER, which mean the same. */
+static void cmd_buffer(const struct request *q)
+{
+	if (q->params == NULL) {
+		replyf(q, "%s %zu", q->kw, q->l->tx_len);
+		return;
+	}
+	if (atoi(q->params) != 0) {
+		reply_syntax_err(q);
+		return;
+	}
+	q->l->tx_len = 0;
+	replyf(q, "%s now 0", q->kw);
+}
+
+static void cmd_purgebuffer(const struct request *q)
+{
+	q->l->tx_len = 0;
+	replyf(q, "PURGEBUFFER");
+}
+
+static void cmd_listen(const struct request *q)
+{
+	do_bool(q, &q->l->listening);
+}
+
+static void cmd_faststart(const struct request *q)
+{
+	do_bool(q, &q->l->fast_start);
+}
+
+static void cmd_autobreak(const struct request *q)
+{
+	do_bool(q, &q->l->auto_break);
+}
+
+static void cmd_fskonly(const struct request *q)
+{
+	do_bool(q, &q->l->fsk_only);
+}
+
+static void cmd_use600modes(const struct request *q)
+{
+	do_bool(q, &q->l->use_600_modes);
+}
+
+static void cmd_enablepingack(const struct request *q)
+{
+	do_bool(q, &q->l->enable_ping_ack);
+}
+
+static void cmd_drivelevel(const struct request *q)
+{
+	int level = q->rt->drive_level;
+	if (do_number(q, &level, 0, 100))
+		q->rt->drive_level = (uint8_t)level;
+}
+
+/*
+ * BUSYDET, which was reachable from this program's own settings and not
+ * from a guest's.
+ * One validator, one path, and a client can set it exactly as ARIM
+ * expects to.
+ */
+static void cmd_busydet(const struct request *q)
+{
+	(void)do_number(q, &q->rt->busy_det, 0, 10);
+}
+
+/*
+ * ARQTIMEOUT: seconds of silence before giving up (link.h's
+ * ardop_link::arq_timeout, enforced by rule 1.7 in core/link/link.c --
+ * an active but unproductive IDLE/ACK exchange does not trip it, only
+ * genuine silence does). Lives on the link, not the runtime, matching
+ * AUTOBREAK just above: it is link.c's own timer that reads it.
+ *
+ * Pat's TNC client (wl2k-go/transport/ardop) sends this immediately
+ * after PROTOCOLMODE during its own INITIALIZE handshake and, like
+ * INITIALIZE itself, waits on the reply -- an unrecognised-command
+ * FAULT here stopped a client's connect sequence dead, one step further
+ * into it than the INITIALIZE gap.
+ */
+static void cmd_arqtimeout(const struct request *q)
+{
+	(void)do_number(q, &q->l->arq_timeout, 30, 240);
+}
+
+/*
+ * IDLETIMEOUT: seconds with nothing productive -- no data delivered,
+ * none queued to send -- before giving up anyway (link.h's
+ * ardop_link::idle_timeout). Not an ARDOP host command; not in any
+ * reference implementation's command list. ARQTIMEOUT deliberately
+ * does not cover this case (its own doc comment, and rule 1.7's), so
+ * a spec-faithful link has no opinion about a peer that stays
+ * connected, alive, and silent forever -- correct per spec, and, on a
+ * live field session, meant a human had to notice an active-but-
+ * empty link and disconnect it by hand. This is that judgment call,
+ * opted into locally: 0 disables it and restores the standard
+ * behavior.
+ */
+static void cmd_idletimeout(const struct request *q)
+{
+	(void)do_number(q, &q->l->idle_timeout, 0, 600);
+}
+
+static const char *cwid_name(const ardop_runtime *rt)
+{
+	if (!rt->want_cwid)
+		return "FALSE";
+	return rt->cwid_onoff ? "ONOFF" : "TRUE";
+}
+
+/*
+ * CWID: a Morse identifier appended after an IDFRAME, in one of two
+ * styles (TRUE: FSK mark/space tones; ONOFF: traditional on-off keying)
+ * or disabled (FALSE). Three states, not a boolean, matching the
+ * reference exactly. Like ARQTIMEOUT, this is on Pat's handshake path
+ * and had to answer before the gap in what it *does* was reachable: the
+ * value is stored and reported, but nothing generates the actual CW
+ * audio yet (core/modem/modulate.c has no Morse keyer).
+ */
+static void cmd_cwid(const struct request *q)
+{
+	ardop_runtime *rt = q->rt;
+
+	if (q->params == NULL) {
+		replyf(q, "CWID %s", cwid_name(rt));
+		return;
+	}
+	if (strcmp(q->params, "TRUE") == 0) {
+		rt->want_cwid = true;
+		rt->cwid_onoff = false;
+	} else if (strcmp(q->params, "FALSE") == 0) {
+		rt->want_cwid = false;
+	} else if (strcmp(q->params, "ONOFF") == 0) {
+		rt->want_cwid = true;
+		rt->cwid_onoff = true;
+	} else {
+		reply_syntax_err(q);
+		return;
+	}
+	replyf(q, "CWID now %s", cwid_name(rt));
+}
+
+/* --- queries / info ------------------------------------------------------ */
+
+static void cmd_state(const struct request *q)
+{
+	if (q->params == NULL)
+		replyf(q, "STATE %s", host_state_name(q->rt));
+	else
+		reply_syntax_err(q);
+}
+
+static void cmd_version(const struct request *q)
+{
+	replyf(q, "VERSION %s_%s", ARDOP_HOST_PRODUCT, ardop_build_id());
+}
+
+static void cmd_rdy(const struct request *q)
+{
+	(void)q;   /* no reply required. */
+}
+
+/*
+ * INITIALIZE. docs/Host_Interface_Commands.md: "Performs initialization
+ * of the modem. The first command that needs to be issued to the modem",
+ * and it is the first line in every one of that document's three example
+ * handshakes -- so a station that faults on it faults on the first thing
+ * a client says to it.
+ *
+ * There is nothing left to do -- the runtime is already initialised by
+ * the time any socket exists -- but the reply is not optional. The docs
+ * say "None"; the reference source (src/common/HostInterface.c) says
+ * SendReplyToHost("INITIALIZE") -- the bare keyword, echoed back -- and
+ * that is the one that is right: Pat's TNC client (wl2k-go/transport/
+ * ardop) blocks on its response channel for a reply whose command word
+ * is INITIALIZE before it sends anything else, so a station that stays
+ * silent here never gets a second command. Observed directly: Pat's
+ * activity log stops dead at "INITIALIZE" and never reaches PROTOCOLMODE,
+ * MYCALL or a connect attempt.
+ */
+static void cmd_initialize(const struct request *q)
+{
+	replyf(q, "INITIALIZE");
+}
+
+static const struct {
+	const char *kw;
+	void (*run)(const struct request *q);
+} kCommands[] = {
+	{"ABORT", cmd_abort},
+	{"ARQBW", cmd_arqbw},
+	{"ARQCALL", cmd_arqcall},
+	{"ARQTIMEOUT", cmd_arqtimeout},
+	{"AUTOBREAK", cmd_autobreak},
+	{"BREAK", cmd_break},
+	{"BUFFER", cmd_buffer},
+	{"BUSYDET", cmd_busydet},
+	{"CWID", cmd_cwid},
+	{"DATATOSEND", cmd_buffer},
+	{"DD", cmd_abort},
+	{"DISCONNECT", cmd_disconnect},
+	{"DRIVELEVEL", cmd_drivelevel},
+	{"ENABLEPINGACK", cmd_enablepingack},
+	{"FASTSTART", cmd_faststart},
+	{"FECMODE", cmd_fecmode},
+	{"FECREPEATS", cmd_fecrepeats},
+	{"FECSEND", cmd_fecsend},
+	{"FSKONLY", cmd_fskonly},
+	{"GRIDSQUARE", cmd_gridsquare},
+	{"IDLETIMEOUT", cmd_idletimeout},
+	{"INITIALIZE", cmd_initialize},
+	{"LISTEN", cmd_listen},
+	{"MYAUX", cmd_myaux},
+	{"MYCALL", cmd_mycall},
+	{"PROTOCOLMODE", cmd_protocolmode},
+	{"PURGEBUFFER", cmd_purgebuffer},
+	{"RDY", cmd_rdy},
+	{"SENDID", cmd_sendid},
+	{"STATE", cmd_state},
+	{"USE600MODES", cmd_use600modes},
+	{"VERSION", cmd_version},
+};
 
 void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 			char *reply, size_t cap)
@@ -159,7 +661,6 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 		up[n] = (char)toupper((unsigned char)orig[n]);
 	up[n] = '\0';
 
-	char *kw = up;
 	char *params = strchr(up, ' ');
 	if (params) {
 		*params++ = '\0';
@@ -169,462 +670,21 @@ void ardop_host_command(ardop_runtime *rt, const char *line, uint64_t now,
 			params = NULL;
 	}
 
-	ardop_link *l = &rt->link;
-
-	/* --- actions ----------------------------------------------------- */
-
-	if (strcmp(kw, "ABORT") == 0 || strcmp(kw, "DD") == 0) {
-		ardop_host_cmd c = {.kind = ARDOP_CMD_ABORT};
-		inject(rt, &c, now);
-		replyf(reply, cap, "ABORT");
-		return;
-	}
-	if (strcmp(kw, "ARQCALL") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap,
-			       "FAULT Syntax Err: ARQCALL: expected \"TARGET NATTEMPTS\"");
+	const struct request q = {
+		.rt = rt, .l = &rt->link, .now = now,
+		.orig = orig, .kw = up, .params = params,
+		.reply = reply, .cap = cap,
+	};
+	for (size_t i = 0; i < sizeof kCommands / sizeof kCommands[0]; i++) {
+		if (strcmp(up, kCommands[i].kw) == 0) {
+			kCommands[i].run(&q);
 			return;
 		}
-		char *sp = strchr(params, ' ');
-		long attempts = 0;   /* 0: the link's default. */
-		if (sp) {
-			*sp++ = '\0';
-			char *end = NULL;
-			attempts = strtol(sp, &end, 10);
-			if (end == sp || *end != '\0' || attempts < 1
-			    || attempts > 10000) {
-				replyf(reply, cap, "FAULT Syntax Err: ARQCALL "
-				       "%s %s: NATTEMPTS not valid", params, sp);
-				return;
-			}
-		}
-		ardop_stationid target;
-		ardop_stationid_err e = ardop_stationid_from_str(params, &target);
-		if (e) {
-			replyf(reply, cap, "FAULT Syntax Err: ARQCALL %s: %s",
-			       params, ardop_stationid_strerror(e));
-			return;
-		}
-		if (l->mycall.str[0] == '\0') {
-			replyf(reply, cap, "FAULT MYCALL not set");
-			return;
-		}
-		if (l->mode != ARDOP_MODE_ARQ) {
-			replyf(reply, cap, "FAULT Not from mode %s",
-			       l->mode == ARDOP_MODE_FEC ? "FEC" : "RXO");
-			return;
-		}
-		ardop_host_cmd c = {.kind = ARDOP_CMD_CONNECT, .target = target,
-				    .bandwidth = ARDOP_ARQ_BW_UNDEFINED,
-				    .arg = (int)attempts};
-		inject(rt, &c, now);
-		replyf(reply, cap, "%s", orig);   /* echo the original command. */
-		return;
-	}
-	if (strcmp(kw, "DISCONNECT") == 0) {
-		if (state_is_connected(rt)) {
-			ardop_host_cmd c = {.kind = ARDOP_CMD_DISCONNECT};
-			inject(rt, &c, now);
-			replyf(reply, cap, "DISCONNECT NOW TRUE");
-		} else {
-			replyf(reply, cap, "DISCONNECT IGNORED");
-		}
-		return;
-	}
-	if (strcmp(kw, "BREAK") == 0) {
-		ardop_host_cmd c = {.kind = ARDOP_CMD_BREAK};
-		inject(rt, &c, now);
-		return;   /* no reply, as in the original. */
-	}
-	if (strcmp(kw, "SENDID") == 0) {
-		if (l->mycall.str[0] == '\0') {
-			replyf(reply, cap, "FAULT MYCALL not set");
-			return;
-		}
-		if (rt->link.state != ARDOP_LINK_DISC) {
-			replyf(reply, cap, "FAULT Not from State %s",
-			       host_state_name(rt));
-			return;
-		}
-		ardop_host_cmd c = {.kind = ARDOP_CMD_SEND_ID};
-		inject(rt, &c, now);
-		replyf(reply, cap, "SENDID");
-		return;
-	}
-	if (strcmp(kw, "FECSEND") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "FAULT Syntax Err: FECSEND");
-			return;
-		}
-		if (strcmp(params, "TRUE") != 0) {
-			replyf(reply, cap, "FECSEND now FALSE");
-			return;
-		}
-		if (l->mycall.str[0] == '\0') {
-			replyf(reply, cap, "FAULT MYCALL not set");
-			return;
-		}
-		if (l->tx_len == 0 || !ardop_frame_is_data(l->fec_frame_type)) {
-			replyf(reply, cap,
-			       "FAULT StartFEC failed for FECSEND TRUE.");
-			return;
-		}
-		ardop_host_cmd c = {.kind = ARDOP_CMD_FEC_SEND,
-				    .arg = l->fec_frame_type};
-		inject(rt, &c, now);
-		replyf(reply, cap, "FECSEND now TRUE");
-		return;
-	}
-
-	/* --- configuration ----------------------------------------------- */
-
-	if (strcmp(kw, "MYCALL") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "MYCALL %s", l->mycall.str);
-			return;
-		}
-		ardop_stationid id;
-		ardop_stationid_err e = ardop_stationid_from_str(params, &id);
-		if (e)
-			replyf(reply, cap, "FAULT Syntax Err: MYCALL %s: %s",
-			       params, ardop_stationid_strerror(e));
-		else {
-			l->mycall = id;
-			replyf(reply, cap, "MYCALL now %s", l->mycall.str);
-		}
-		return;
-	}
-	if (strcmp(kw, "GRIDSQUARE") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "GRIDSQUARE %s", l->grid.grid);
-			return;
-		}
-		ardop_locator loc;
-		ardop_locator_err e = ardop_locator_from_str(params, &loc);
-		if (e)
-			replyf(reply, cap, "FAULT Syntax Err: GRIDSQUARE %s: %s",
-			       params, ardop_locator_strerror(e));
-		else {
-			l->grid = loc;
-			replyf(reply, cap, "GRIDSQUARE now %s", l->grid.grid);
-		}
-		return;
-	}
-	if (strcmp(kw, "MYAUX") == 0) {
-		if (params == NULL) {
-			int off = snprintf(reply, cap, "MYAUX");
-			for (size_t i = 0; i < l->n_aux && off > 0
-			     && (size_t)off < cap; i++)
-				off += snprintf(reply + off, cap - (size_t)off,
-						"%s%s", i == 0 ? " " : ",",
-						l->auxcalls[i].str);
-			return;
-		}
-		size_t count = 0;
-		ardop_stationid_err e = ardop_stationid_from_str_to_array(
-			params, l->auxcalls, ARDOP_LINK_MAX_AUX, &count);
-		if (e) {
-			l->n_aux = 0;
-			replyf(reply, cap, "FAULT Syntax Err: at callsign %zu: %s",
-			       count, ardop_stationid_strerror(e));
-			return;
-		}
-		l->n_aux = count;
-		int off = snprintf(reply, cap, "MYAUX now");
-		for (size_t i = 0; i < l->n_aux && off > 0
-		     && (size_t)off < cap; i++)
-			off += snprintf(reply + off, cap - (size_t)off, "%s%s",
-					i == 0 ? " " : ",", l->auxcalls[i].str);
-		return;
-	}
-	if (strcmp(kw, "ARQBW") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "ARQBW %s",
-			       kBandwidths[l->bw_setting]);
-			return;
-		}
-		ardop_arq_bandwidth bw;
-		if (!ardop_host_bandwidth_for_name(params, &bw))
-			replyf(reply, cap, "FAULT Syntax Err: ARQBW %s", params);
-		else {
-			l->bw_setting = bw;
-			replyf(reply, cap, "ARQBW now %s",
-			       ardop_host_bandwidth_name(bw));
-		}
-		return;
-	}
-	if (strcmp(kw, "PROTOCOLMODE") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "PROTOCOLMODE %s",
-			       ardop_host_mode_name(l->mode));
-			return;
-		}
-		ardop_link_mode m;
-		if (!ardop_host_mode_for_name(params, &m)) {
-			replyf(reply, cap, "FAULT Syntax Err: PROTOCOLMODE %s",
-			       params);
-			return;
-		}
-		ardop_host_cmd c = {.kind = ARDOP_CMD_SET_MODE, .arg = (int)m};
-		inject(rt, &c, now);
-		replyf(reply, cap, "PROTOCOLMODE now %s", params);
-		return;
-	}
-	if (strcmp(kw, "FECMODE") == 0) {
-		char name[32];
-		if (params == NULL) {
-			if (ardop_data_frame_name(l->fec_frame_type, name,
-						  sizeof(name)))
-				replyf(reply, cap, "FECMODE %s", name);
-			else
-				replyf(reply, cap, "FECMODE UNKNOWN");
-			return;
-		}
-		uint8_t ft;
-		if (!ardop_data_frame_type_for_name(params, &ft))
-			replyf(reply, cap, "FAULT Syntax Err: FECMODE %s",
-			       params);
-		else {
-			l->fec_frame_type = ft;
-			replyf(reply, cap, "FECMODE now %s", params);
-		}
-		return;
-	}
-	if (strcmp(kw, "FECREPEATS") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "FECREPEATS %d", l->fec_repeats);
-			return;
-		}
-		int v = atoi(params);
-		if (v < 0 || v > 5)
-			replyf(reply, cap, "FAULT Syntax Err: FECREPEATS %s",
-			       params);
-		else {
-			l->fec_repeats = v;
-			replyf(reply, cap, "FECREPEATS now %d", l->fec_repeats);
-		}
-		return;
-	}
-	if (strcmp(kw, "DATATOSEND") == 0 || strcmp(kw, "BUFFER") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "%s %zu", kw, l->tx_len);
-			return;
-		}
-		if (atoi(params) == 0) {
-			l->tx_len = 0;
-			replyf(reply, cap, "%s now 0", kw);
-		} else {
-			replyf(reply, cap, "FAULT Syntax Err: %s %s", kw, params);
-		}
-		return;
-	}
-	if (strcmp(kw, "PURGEBUFFER") == 0) {
-		l->tx_len = 0;
-		replyf(reply, cap, "PURGEBUFFER");
-		return;
-	}
-	if (strcmp(kw, "LISTEN") == 0) {
-		do_bool("LISTEN", params, &l->listening, reply, cap);
-		return;
-	}
-	if (strcmp(kw, "FASTSTART") == 0) {
-		do_bool("FASTSTART", params, &l->fast_start, reply, cap);
-		return;
-	}
-	if (strcmp(kw, "AUTOBREAK") == 0) {
-		do_bool("AUTOBREAK", params, &l->auto_break, reply, cap);
-		return;
-	}
-	if (strcmp(kw, "FSKONLY") == 0) {
-		do_bool("FSKONLY", params, &l->fsk_only, reply, cap);
-		return;
-	}
-	if (strcmp(kw, "USE600MODES") == 0) {
-		do_bool("USE600MODES", params, &l->use_600_modes, reply, cap);
-		return;
-	}
-	if (strcmp(kw, "ENABLEPINGACK") == 0) {
-		do_bool("ENABLEPINGACK", params, &l->enable_ping_ack, reply, cap);
-		return;
-	}
-
-	/* --- queries / info ---------------------------------------------- */
-
-	if (strcmp(kw, "DRIVELEVEL") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "DRIVELEVEL %u",
-			       (unsigned)rt->drive_level);
-			return;
-		}
-		char *end = NULL;
-		long v = strtol(params, &end, 10);
-		if (end == params || *end != '\0' || v < 0 || v > 100) {
-			replyf(reply, cap, "FAULT Syntax Err: DRIVELEVEL %s",
-			       params);
-			return;
-		}
-		rt->drive_level = (uint8_t)v;
-		replyf(reply, cap, "DRIVELEVEL now %ld", v);
-		return;
-	}
-	if (strcmp(kw, "STATE") == 0) {
-		if (params == NULL)
-			replyf(reply, cap, "STATE %s", host_state_name(rt));
-		else
-			replyf(reply, cap, "FAULT Syntax Err: STATE %s", params);
-		return;
-	}
-	if (strcmp(kw, "VERSION") == 0) {
-		replyf(reply, cap, "VERSION %s_%s", ARDOP_HOST_PRODUCT,
-		       ardop_build_id());
-		return;
-	}
-	if (strcmp(kw, "RDY") == 0)
-		return;   /* no reply required. */
-
-	/*
-	 * INITIALIZE. docs/Host_Interface_Commands.md: "Performs initialization
-	 * of the modem. The first command that needs to be issued to the modem",
-	 * and it is the first line in every one of that document's three example
-	 * handshakes -- so a station that faults on it faults on the first thing
-	 * a client says to it.
-	 *
-	 * There is nothing left to do -- the runtime is already initialised by
-	 * the time any socket exists -- but the reply is not optional. The docs
-	 * say "None"; the reference source (src/common/HostInterface.c) says
-	 * SendReplyToHost("INITIALIZE") -- the bare keyword, echoed back -- and
-	 * that is the one that is right: Pat's TNC client (wl2k-go/transport/
-	 * ardop) blocks on its response channel for a reply whose command word
-	 * is INITIALIZE before it sends anything else, so a station that stays
-	 * silent here never gets a second command. Observed directly: Pat's
-	 * activity log stops dead at "INITIALIZE" and never reaches PROTOCOLMODE,
-	 * MYCALL or a connect attempt.
-	 */
-	if (strcmp(kw, "INITIALIZE") == 0) {
-		replyf(reply, cap, "INITIALIZE");
-		return;
-	}
-
-	/*
-	 * BUSYDET, which was reachable from this program's own settings and not
-	 * from a guest's.
-	 * One validator, one path, and a client can set it exactly as ARIM
-	 * expects to.
-	 */
-	if (strcmp(kw, "BUSYDET") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "BUSYDET %d", rt->busy_det);
-			return;
-		}
-		char *end = NULL;
-		long v = strtol(params, &end, 10);
-		if (end == params || *end != '\0' || v < 0 || v > 10) {
-			replyf(reply, cap, "FAULT Syntax Err: BUSYDET %s",
-			       params);
-			return;
-		}
-		rt->busy_det = (int)v;
-		replyf(reply, cap, "BUSYDET now %ld", v);
-		return;
-	}
-
-	/*
-	 * ARQTIMEOUT: seconds of silence before giving up (link.h's
-	 * ardop_link::arq_timeout, enforced by rule 1.7 in core/link/link.c --
-	 * an active but unproductive IDLE/ACK exchange does not trip it, only
-	 * genuine silence does). Lives on the link, not the runtime, matching
-	 * AUTOBREAK just above: it is link.c's own timer that reads it.
-	 *
-	 * Pat's TNC client (wl2k-go/transport/ardop) sends this immediately
-	 * after PROTOCOLMODE during its own INITIALIZE handshake and, like
-	 * INITIALIZE itself, waits on the reply -- an unrecognised-command
-	 * FAULT here stopped a client's connect sequence dead, one step further
-	 * into it than the INITIALIZE gap.
-	 */
-	if (strcmp(kw, "ARQTIMEOUT") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "ARQTIMEOUT %d", l->arq_timeout);
-			return;
-		}
-		char *end = NULL;
-		long v = strtol(params, &end, 10);
-		if (end == params || *end != '\0' || v < 30 || v > 240) {
-			replyf(reply, cap, "FAULT Syntax Err: ARQTIMEOUT %s",
-			       params);
-			return;
-		}
-		l->arq_timeout = (int)v;
-		replyf(reply, cap, "ARQTIMEOUT now %ld", v);
-		return;
-	}
-
-	/*
-	 * IDLETIMEOUT: seconds with nothing productive -- no data delivered,
-	 * none queued to send -- before giving up anyway (link.h's
-	 * ardop_link::idle_timeout). Not an ARDOP host command; not in any
-	 * reference implementation's command list. ARQTIMEOUT deliberately
-	 * does not cover this case (its own doc comment, and rule 1.7's), so
-	 * a spec-faithful link has no opinion about a peer that stays
-	 * connected, alive, and silent forever -- correct per spec, and, on a
-	 * live field session, meant a human had to notice an active-but-
-	 * empty link and disconnect it by hand. This is that judgment call,
-	 * opted into locally: 0 disables it and restores the standard
-	 * behavior.
-	 */
-	if (strcmp(kw, "IDLETIMEOUT") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "IDLETIMEOUT %d", l->idle_timeout);
-			return;
-		}
-		char *end = NULL;
-		long v = strtol(params, &end, 10);
-		if (end == params || *end != '\0' || v < 0 || v > 600) {
-			replyf(reply, cap, "FAULT Syntax Err: IDLETIMEOUT %s",
-			       params);
-			return;
-		}
-		l->idle_timeout = (int)v;
-		replyf(reply, cap, "IDLETIMEOUT now %ld", v);
-		return;
-	}
-
-	/*
-	 * CWID: a Morse identifier appended after an IDFRAME, in one of two
-	 * styles (TRUE: FSK mark/space tones; ONOFF: traditional on-off keying)
-	 * or disabled (FALSE). Three states, not a boolean, matching the
-	 * reference exactly. Like ARQTIMEOUT, this is on Pat's handshake path
-	 * and had to answer before the gap in what it *does* was reachable: the
-	 * value is stored and reported, but nothing generates the actual CW
-	 * audio yet (core/modem/modulate.c has no Morse keyer).
-	 */
-	if (strcmp(kw, "CWID") == 0) {
-		if (params == NULL) {
-			replyf(reply, cap, "CWID %s",
-			       !rt->want_cwid ? "FALSE"
-					      : rt->cwid_onoff ? "ONOFF" : "TRUE");
-			return;
-		}
-		if (strcmp(params, "TRUE") == 0) {
-			rt->want_cwid = true;
-			rt->cwid_onoff = false;
-		} else if (strcmp(params, "FALSE") == 0) {
-			rt->want_cwid = false;
-		} else if (strcmp(params, "ONOFF") == 0) {
-			rt->want_cwid = true;
-			rt->cwid_onoff = true;
-		} else {
-			replyf(reply, cap, "FAULT Syntax Err: CWID %s", params);
-			return;
-		}
-		replyf(reply, cap, "CWID now %s",
-		       !rt->want_cwid ? "FALSE"
-				      : rt->cwid_onoff ? "ONOFF" : "TRUE");
-		return;
 	}
 
 	/* Unknown command. The reply text (typo and all) is the frozen wire
 	 * string the inherited TNC sends. */
-	replyf(reply, cap, "FAULT CMD %s not recoginized", kw);
+	replyf(&q, "FAULT CMD %s not recoginized", up);
 }
 
 /* --- data channel framing ------------------------------------------------ */
