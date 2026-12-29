@@ -1,4 +1,9 @@
-# Post73
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/post73-wordmark-dark.svg">
+    <img src="docs/brand/post73-wordmark-light.svg" alt="Post73" width="360">
+  </picture>
+</h1>
 
 <!-- The tagline is also in desktop/CMakeLists.txt. -->
 **The modern Winlink-compatible email client.**

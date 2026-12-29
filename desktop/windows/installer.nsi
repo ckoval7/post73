@@ -40,6 +40,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "post73.ico"
 !define MUI_UNICON "post73.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "setup-side.bmp"
 Page custom WhoPage WhoPageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FolderPageShow
 !insertmacro MUI_PAGE_DIRECTORY
