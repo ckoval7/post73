@@ -195,8 +195,11 @@ QString WeatherWindow::summary(const Grib::Reading &r) const
 	if (!std::isnan(r.wind))
 		parts << (r.wind < 0.5 ? tr("no wind") : tr("wind from the %1").arg(wind(r)));
 	if (!std::isnan(r.rain)) {
-		const bool cold = r.temperature < 0, warm = r.temperature > 5;   /* Neither if unknown. */
-		const QString what = cold ? tr("snow") : warm ? tr("rain") : tr("rain or snow");
+		QString what = tr("rain or snow");
+		if (r.temperature < 0)           /* Neither if it is unknown. */
+			what = tr("snow");
+		else if (r.temperature > 5)
+			what = tr("rain");
 		parts << (r.rain < 0.1 ? tr("no rain or snow") : tr("%1 %2").arg(rain(r).toLower(), what));
 	}
 	if (!std::isnan(r.temperature))
@@ -225,7 +228,11 @@ QString WeatherWindow::rain(const Grib::Reading &r) const
 {
 	if (std::isnan(r.rain))
 		return unknown();
-	return r.rain < 0.1 ? tr("None") : r.rain < 2.5 ? tr("Light") : r.rain < 7.6 ? tr("Moderate") : tr("Heavy");
+	if (r.rain < 0.1)
+		return tr("None");
+	if (r.rain < 2.5)
+		return tr("Light");
+	return r.rain < 7.6 ? tr("Moderate") : tr("Heavy");
 }
 
 QString WeatherWindow::temperature(const Grib::Reading &r) const

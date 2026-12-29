@@ -202,7 +202,9 @@ void GatewayMap::drawBehind(QPainter &p) const
 	f.setPixelSize(11);
 	p.setFont(f);
 	const double corner = std::hypot(width(), height()) + std::hypot(home.x(), home.y());
-	for (double d = step; d * unit < Projection::kFarthest && d * unit * scale() < corner; d += step) {
+	const double farthest = std::min(Projection::kFarthest, corner / scale());
+	for (int n = 1; n * step * unit < farthest; n++) {
+		const double d = n * step;
 		const double r = d * unit * scale();
 		p.setPen(QPen(kRing, 1, Qt::DashLine));
 		p.setBrush(Qt::NoBrush);

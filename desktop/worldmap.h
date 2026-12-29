@@ -39,8 +39,8 @@ protected:
 	/** Text that can be read on top of lines. */
 	static void drawText(QPainter &p, const QPointF &baseline, const QString &text, const QColor &color);
 
-	virtual void drawUnderLines(QPainter &) const {}   /**< On the land and sea, below the lines. */
-	virtual void drawBehind(QPainter &) const {}       /**< On the lines. Kept until the view changes. */
+	virtual void drawUnderLines(QPainter &) const { /* Not every map has any. */ }   /**< On the land and sea, below the lines. */
+	virtual void drawBehind(QPainter &) const { /* The same. */ }   /**< On the lines. Kept until the view changes. */
 	virtual void drawMarks(QPainter &p) const = 0;     /**< On top, each time. */
 	virtual void clicked(const QPointF &pos) = 0;
 	void ignoreRelease() { m_dragging = true; }        /**< It is not a click. */

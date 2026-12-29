@@ -93,7 +93,11 @@ bool readTimes(Bytes &product, QDateTime *run, QDateTime *when)
 	static const QMap<quint32, qint64> units {{0, 60}, {1, 3600}, {2, 86400}, {10, 3 * 3600}, {11, 6 * 3600}, {12, 12 * 3600}};
 	const quint32 unit = product.u(18), kind = product.u(21);
 	/* A total or an average over some time counts for when that ends. */
-	const quint32 steps = kind == 10 ? product.u(19, 2) : kind >= 2 && kind <= 5 ? product.u(20) : product.u(19);
+	quint32 steps = 0;
+	if (kind == 10)
+		steps = product.u(19, 2);
+	else
+		steps = product.u(kind >= 2 && kind <= 5 ? 20 : 19);
 	if (!product.ok || !run->isValid() || !units.contains(unit))
 		return false;
 	*when = run->addSecs(steps * units[unit]);
@@ -230,7 +234,7 @@ double Grid::sample(double lat, double lon) const
 	const int x0 = std::clamp(int(x), 0, nx - 2), y0 = std::clamp(int(y), 0, ny - 2);
 	const double fx = x - x0, fy = std::clamp(y - y0, 0.0, 1.0);
 	/* Next to land, waves have values on one side only. */
-	if (std::isnan(at(x0 + (fx > 0.5), y0 + (fy > 0.5))))
+	if (std::isnan(at(x0 + (fx > 0.5 ? 1 : 0), y0 + (fy > 0.5 ? 1 : 0))))
 		return NAN;
 	double sum = 0, weights = 0;
 	for (int i = 0; i < 4; i++) {
@@ -307,17 +311,18 @@ Result read(const QByteArray &data, Forecast *out)
 	bool newer = false;
 	qsizetype total = 0;
 	const auto *p = reinterpret_cast<const uchar *>(data.constData());
-	for (qsizetype at = data.indexOf("GRIB"); at >= 0; at = data.indexOf("GRIB", at)) {
+	qsizetype at = data.indexOf("GRIB");
+	while (at >= 0) {
 		Bytes start(p + at, data.size() - at);
 		const qsizetype length = start.u(5, 3);
 		const quint32 edition = start.u(8);
 		newer = newer || (start.ok && edition == 2);
 		if (!start.ok || edition != 1 || length < 12 || length > data.size() - at) {
-			at += 4;                 /* The next one may be fine. */
+			at = data.indexOf("GRIB", at + 4);       /* The next one may be fine. */
 			continue;
 		}
 		readMessage(Bytes(p + at + 8, length - 8), out, &total);
-		at += length;
+		at = data.indexOf("GRIB", at + length);
 	}
 	if (!out->times.isEmpty())
 		return Result::Ok;

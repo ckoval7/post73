@@ -69,25 +69,34 @@ double valueOf(WeatherLayer l, const Grib::Fields &now, const Propagation::Place
 	}
 }
 
+/* Where the line at a level crosses the edges of the cell with its south west corner at x, y. */
+QList<QPointF> cutsIn(const Grib::Grid &g, int x, int y, double level, const Projection &to)
+{
+	static constexpr int across[] = {0, 1, 1, 0}, up[] = {0, 0, 1, 1};     /* Its corners, in turn. */
+	QList<QPointF> cuts;
+	for (int i = 0; i < 4; i++) {
+		const int j = (i + 1) % 4;
+		const double a = g.at(x + across[i], y + up[i]) - level, b = g.at(x + across[j], y + up[j]) - level;
+		if ((a < 0) == (b < 0) || std::isnan(a) || std::isnan(b))
+			continue;
+		const QPointF from = to(g.south + g.dy * (y + up[i]), g.west + g.dx * (x + across[i]));
+		const QPointF until = to(g.south + g.dy * (y + up[j]), g.west + g.dx * (x + across[j]));
+		cuts << from + (until - from) * (a / (a - b));
+	}
+	return cuts;
+}
+
 /* Straight pieces of the line where g is level, one or two in each cell. */
 QList<QLineF> levelLines(const Grib::Grid &g, double level, const Projection &to)
 {
 	QList<QLineF> out;
-	const auto corner = [&](int x, int y) { return to(g.south + g.dy * y, g.west + g.dx * x); };
 	for (int y = 0; y + 1 < g.ny; y++)
 		for (int x = 0; x + 1 < g.nx; x++) {
-			const int cx[] = {x, x + 1, x + 1, x}, cy[] = {y, y, y + 1, y + 1};
-			QList<QPointF> cuts;
-			for (int i = 0; i < 4; i++) {
-				const int j = (i + 1) % 4;
-				const double a = g.at(cx[i], cy[i]) - level, b = g.at(cx[j], cy[j]) - level;
-				if ((a < 0) == (b < 0) || std::isnan(a) || std::isnan(b))
-					continue;
-				const QPointF from = corner(cx[i], cy[i]);
-				cuts << from + (corner(cx[j], cy[j]) - from) * (a / (a - b));
-			}
-			for (int i = 0; i + 1 < cuts.size(); i += 2)
-				out << QLineF(cuts[i], cuts[i + 1]);
+			const QList<QPointF> cuts = cutsIn(g, x, y, level, to);
+			if (cuts.size() >= 2)
+				out << QLineF(cuts[0], cuts[1]);
+			if (cuts.size() == 4)
+				out << QLineF(cuts[2], cuts[3]);
 		}
 	return out;
 }
@@ -226,7 +235,7 @@ void WeatherMap::drawIsobars(QPainter &p) const
 		p.setPen(QPen(kPressure, 1.6, Qt::SolidLine, Qt::RoundCap));
 		p.drawLines(shown);
 		/* One number on each, near the middle of what can be seen of it. */
-		shown.removeIf([&](const QLineF &l) { return !inside.contains(l.center()); });
+		shown.removeIf([&inside](const QLineF &l) { return !inside.contains(l.center()); });
 		const QString text = QString::number(i.mb);
 		for (qsizetype n = 0; n < shown.size(); n++) {
 			const QPointF at = shown[(shown.size() / 2 + n) % shown.size()].center();
