@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "link/bandwidth.h"
 
 #include <stdbool.h>

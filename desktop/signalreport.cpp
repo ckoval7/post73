@@ -39,11 +39,15 @@ QString SignalReport::received() const
 	if (!m_at.isValid())
 		return {};
 	const QString db = tr("%1 dB").arg(m_sn);
-	return m_quality < 0 ? db : m_quality ? tr("%1, %2%").arg(db).arg(m_quality) : tr("%1, not readable").arg(db);
+	if (m_quality < 0)
+		return db;
+	return m_quality ? tr("%1, %2%").arg(db).arg(m_quality) : tr("%1, not readable").arg(db);
 }
 
 QString SignalReport::reported() const
 {
+	if (m_reported < 0)
+		return {};
 	/* 38 is the lowest the frame can say. */
-	return m_reported < 0 ? QString() : m_reported <= 38 ? tr("38% or less") : tr("%1%").arg(m_reported);
+	return m_reported <= 38 ? tr("38% or less") : tr("%1%").arg(m_reported);
 }

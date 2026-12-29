@@ -160,12 +160,13 @@ QStringList Settings::radioArgs() const
 {
 	if (radio == Radio::Thetis)
 		return {"--tci", QStringLiteral("%1:%2").arg(tciHost).arg(tciPort)};
-	const QString ptt =
-		radio == Radio::Flrig
-			? QStringLiteral("flrig:%1:%2").arg(flrigHost).arg(flrigPort)
-			: QStringLiteral("%1:%2:%3")
-				  .arg(radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)], serialPort)
-				  .arg(baud);
+	QString ptt;
+	if (radio == Radio::Flrig) {
+		ptt = QStringLiteral("flrig:%1:%2").arg(flrigHost).arg(flrigPort);
+	} else {
+		const QString protocol = radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)];
+		ptt = QStringLiteral("%1:%2:%3").arg(protocol, serialPort).arg(baud);
+	}
 	if (modem != Modem::Ardop)
 		return {"--ptt", ptt};
 	return {"--audio", audioIn, audioOut, "--ptt", ptt};

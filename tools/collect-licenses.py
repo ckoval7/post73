@@ -114,6 +114,19 @@ def qt_parts(tree):
             yield e["Name"], e.get("License", ""), "\n".join(c) if isinstance(c, list) else c, text
 
 
+def module_text(cache, name, version):
+    d = os.path.join(cache, re.sub("[A-Z]", lambda m: "!" + m.group().lower(), f"{name}@{version}"))
+    if not os.path.isdir(d):
+        sys.exit(f"{d}: not there. Build Pat on this computer first, or run go mod download.")
+    files = [f for f in sorted(os.listdir(d)) if re.match(r"(licen[sc]e|copying|notice)", f, re.I)]
+    if not files and name not in NO_LICENSE_FILE:
+        sys.exit(f"{name} {version}: no license file. Find out its terms before shipping it.")
+    text = "\n\n".join(read(os.path.join(d, f)) for f in files) or NO_LICENSE_FILE[name]
+    if "Mozilla Public License" in text:
+        text = f"Unchanged source: https://proxy.golang.org/{name}/@v/{version}.zip\n\n" + text
+    return text
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--pat", required=True)
@@ -139,16 +152,7 @@ def main():
     add("In Pat: the Go language and its library\nhttps://go.dev", read(f"{go_env('GOROOT')}/LICENSE"))
     cache = go_env("GOMODCACHE")
     for name, version in modules(a.pat):
-        d = os.path.join(cache, re.sub("[A-Z]", lambda m: "!" + m.group().lower(), f"{name}@{version}"))
-        if not os.path.isdir(d):
-            sys.exit(f"{d}: not there. Build Pat on this computer first, or run go mod download.")
-        files = [f for f in sorted(os.listdir(d)) if re.match(r"(licen[sc]e|copying|notice)", f, re.I)]
-        if not files and name not in NO_LICENSE_FILE:
-            sys.exit(f"{name} {version}: no license file. Find out its terms before shipping it.")
-        text = "\n\n".join(read(os.path.join(d, f)) for f in files) or NO_LICENSE_FILE[name]
-        if "Mozilla Public License" in text:
-            text = f"Unchanged source: https://proxy.golang.org/{name}/@v/{version}.zip\n\n" + text
-        add(f"In Pat: {name} {version}\nhttps://pkg.go.dev/{name}@{version}", text)
+        add(f"In Pat: {name} {version}\nhttps://pkg.go.dev/{name}@{version}", module_text(cache, name, version))
 
     if a.qt_source:
         add("Qt 6\nhttps://www.qt.io",

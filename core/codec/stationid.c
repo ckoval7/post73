@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "codec/stationid.h"
 
 #include <assert.h>

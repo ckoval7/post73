@@ -40,9 +40,11 @@ void MailModel::markRead(int row, bool read)
 QVariant MailModel::data(const QModelIndex &i, int role) const
 {
 	const MailMessage &m = m_list[i.row()];
-	const QString who = m_outgoing ? m.to.join(", ")
-			    : m.from.compare(m_me, Qt::CaseInsensitive) == 0 ? tr("To %1").arg(m.to.join(", "))
-									    : m.from;
+	QString who = m.from;
+	if (m_outgoing)
+		who = m.to.join(", ");
+	else if (m.from.compare(m_me, Qt::CaseInsensitive) == 0)
+		who = tr("To %1").arg(m.to.join(", "));
 	switch (role) {
 	case Qt::DisplayRole:
 	case Qt::ToolTipRole:

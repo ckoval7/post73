@@ -17,6 +17,15 @@ constexpr int kRetryMs = 1000;
 /* If the buffer ever grows past this without yielding a record the stream is
  * not what we think it is; drop it and resynchronise by reconnecting. */
 constexpr int kMaxBuffer = 4 * ARDOP_TLM_MAX_RECORD;
+
+FrameRecord::Direction directionOf(int fromStream)
+{
+	switch (fromStream) {
+	case ARDOP_TLM_DIR_TX: return FrameRecord::Sent;
+	case ARDOP_TLM_DIR_RX: return FrameRecord::Received;
+	default: return FrameRecord::Unreadable;
+	}
+}
 }   // namespace
 
 TelemetryClient::TelemetryClient(QObject *parent)
@@ -181,9 +190,7 @@ void TelemetryClient::consume()
 		case ARDOP_TLM_FRAME: {
 			FrameRecord f;
 			f.frameType = r.frame_type;
-			f.direction = r.frame_dir == ARDOP_TLM_DIR_TX ? FrameRecord::Sent
-				      : r.frame_dir == ARDOP_TLM_DIR_RX ? FrameRecord::Received
-									: FrameRecord::Unreadable;
+			f.direction = directionOf(r.frame_dir);
 			f.sn = r.sn;
 			f.quality = r.quality;
 			emit frame(f);

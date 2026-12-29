@@ -118,8 +118,11 @@ void LiveLog::add(const QString &source, const QString &text)
 
 bool LiveLog::shown(const Line &l) const
 {
-	/* Mercury is a modem as well. */
-	const QCheckBox *c = l.source == QLatin1String("Pat") ? m_pat : l.source == QLatin1String("App") ? m_app : m_modem;
+	const QCheckBox *c = m_modem;   /* Mercury is a modem as well. */
+	if (l.source == QLatin1String("Pat"))
+		c = m_pat;
+	else if (l.source == QLatin1String("App"))
+		c = m_app;
 	return c->isChecked() && (m_find->text().isEmpty() || plain(l).contains(m_find->text(), Qt::CaseInsensitive));
 }
 
@@ -135,8 +138,12 @@ void LiveLog::append(const Line &l)
 	const int was = bar->value();
 	QTextCharFormat dim, name, body;
 	dim.setForeground(QColor("#5d6975"));
-	name.setForeground(QColor(l.source == QLatin1String("Pat") ? "#1f6b41"
-				  : l.source == QLatin1String("App") ? "#1b5a9e" : "#7a4a00"));
+	const char *color = "#7a4a00";
+	if (l.source == QLatin1String("Pat"))
+		color = "#1f6b41";
+	else if (l.source == QLatin1String("App"))
+		color = "#1b5a9e";
+	name.setForeground(QColor(color));
 	body.setForeground(QColor("#1d2329"));
 	QTextCursor c(m_view->document());
 	c.movePosition(QTextCursor::End);

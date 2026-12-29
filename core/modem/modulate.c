@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include "modem/modulate.h"
 
 #include <math.h>

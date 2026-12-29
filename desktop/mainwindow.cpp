@@ -203,7 +203,8 @@ void MainWindow::buildMenus()
 	view->addSeparator();
 	add(view, tr("&Refresh"), [this] { refresh(); }, QKeySequence::Refresh);
 
-	QMenu *message = m_messageMenu = menuBar()->addMenu(tr("&Message"));
+	QMenu *message = menuBar()->addMenu(tr("&Message"));
+	m_messageMenu = message;
 	m_reply = add(message, tr("&Reply"), [this] { reply(false); }, QKeySequence("Ctrl+R"));
 	m_reply->setIcon(icon("reply"));
 	m_replyAll = add(message, tr("Reply to &all"), [this] { reply(true); }, QKeySequence("Ctrl+Shift+R"));
@@ -728,7 +729,7 @@ void MainWindow::applySettings()
 
 /* Pat reads its settings only when told to. It cannot be told while a session
  * is running, because that ends the session. */
-void MainWindow::reloadPat(std::function<void(bool)> then)
+void MainWindow::reloadPat(const std::function<void(bool)> &then)
 {
 	if (m_session != RadioPanel::Session::None || !m_settings.complete()) {
 		m_reloadLater = m_session != RadioPanel::Session::None;
@@ -1084,20 +1085,26 @@ void MainWindow::reply(bool all)
 }
 
 /* Some forms come with another for the answer, as ICS-213 does. */
+static bool hasReplyForm(const QByteArray &form)
+{
+	QXmlStreamReader x(form);
+	while (!x.atEnd())
+		if (x.readNext() == QXmlStreamReader::StartElement && x.name() == u"reply_template"
+		    && !x.readElementText(QXmlStreamReader::SkipChildElements).trimmed().isEmpty())
+			return true;
+	return false;
+}
+
 void MainWindow::replyToForm(const MailMessage &m, const QString &file)
 {
 	const QString b = box(), mid = m_open.mid;
 	m_pat->fetchAttachment(b, mid, file, [this, m, b, mid, file](bool ok, const QByteArray &data) {
-		QString answer;
-		for (QXmlStreamReader x(ok ? data : QByteArray()); answer.isEmpty() && !x.atEnd();)
-			if (x.readNext() == QXmlStreamReader::StartElement && x.name() == u"reply_template")
-				answer = x.readElementText(QXmlStreamReader::SkipChildElements).trimmed();
-		const QString key = FormWait::newKey();
-		const QUrl url = m_pat->formReplyUrl(b, mid, file, key);
-		if (answer.isEmpty()) {
+		if (!ok || !hasReplyForm(data)) {
 			compose(m);
 			return;
 		}
+		const QString key = FormWait::newKey();
+		const QUrl url = m_pat->formReplyUrl(b, mid, file, key);
 		QMessageBox ask(QMessageBox::Question, tr("Reply"),
 				tr("This form has its own reply form."), QMessageBox::Cancel, this);
 		auto *fill = ask.addButton(tr("Fill in the reply form"), QMessageBox::AcceptRole);
@@ -1160,7 +1167,7 @@ void MainWindow::composeWith(const MailMessage &m)
 }
 
 void MainWindow::forEach(const QList<MailMessage> &l, const QString &problem,
-			 std::function<void(const MailMessage &, PatClient::Reply)> what)
+			 const std::function<void(const MailMessage &, PatClient::Reply)> &what)
 {
 	m_keep.clear();
 	auto left = std::make_shared<int>(int(l.size()));
@@ -1204,7 +1211,7 @@ void MainWindow::removeSelected()
 		storeDrafts(d);
 		return;
 	}
-	forEach(l, tr("Couldn't delete one or more messages. Check the folder and try again."), [this](const MailMessage &m, PatClient::Reply done) {
+	forEach(l, tr("Couldn't delete one or more messages. Check the folder and try again."), [this](const MailMessage &m, const PatClient::Reply &done) {
 		m_pat->remove(box(Deleted), m.mid, done);
 	});
 }
@@ -1216,7 +1223,7 @@ void MainWindow::moveSelected(const QString &to)
 		return;
 	QDir().mkpath(boxDir(to));               /* Pat makes only its own four. */
 	forEach(selection(), tr("Couldn't move one or more messages. Check the folder and try again."),
-		[this, from, to](const MailMessage &m, PatClient::Reply done) { m_pat->move(from, m.mid, to, done); });
+		[this, from, to](const MailMessage &m, const PatClient::Reply &done) { m_pat->move(from, m.mid, to, done); });
 }
 
 void MainWindow::fillMoveMenu()
@@ -1245,7 +1252,7 @@ void MainWindow::markUnread()
 	const QString b = box();
 	m_table->clearSelection();
 	forEach(l, tr("Couldn't mark one or more messages as unread. Try again."),
-		[this, b](const MailMessage &m, PatClient::Reply done) { m_pat->setRead(b, m.mid, false, done); });
+		[this, b](const MailMessage &m, const PatClient::Reply &done) { m_pat->setRead(b, m.mid, false, done); });
 }
 
 /* --- folders --------------------------------------------------------------- */
@@ -1356,7 +1363,7 @@ void MainWindow::emptyDeleted()
 	if (ask.clickedButton() != yes)
 		return;
 	forEach(MailFolders::read(boxDir(box(Deleted))), tr("Couldn't delete one or more messages. Check the folder and try again."),
-		[this](const MailMessage &m, PatClient::Reply done) { m_pat->remove(box(Deleted), m.mid, done); });
+		[this](const MailMessage &m, const PatClient::Reply &done) { m_pat->remove(box(Deleted), m.mid, done); });
 }
 
 /* --- forms, requests and reports ------------------------------------------- */
@@ -1582,22 +1589,31 @@ void MainWindow::setModem(bool up, const QString &why)
 		q.drawEllipse(QRectF(12, 4.5, 9, 9));
 		return p;
 	}());
-	m_stRadio->setText(up ? tr("Radio connected")
-			   : m_station->radioUp() ? tr("%1 not running").arg(m_settings.modemName())
-						  : tr("Radio not connected"));
+	QString radio = tr("Radio not connected");
+	if (up)
+		radio = tr("Radio connected");
+	else if (m_station->radioUp())
+		radio = tr("%1 not running").arg(m_settings.modemName());
+	m_stRadio->setText(radio);
 	m_stChannel->clear();
-	m_panel->waterfall()->setMessage(
-		!up ? why
-		: m_settings.modem == Settings::Modem::Ardop ? tr("Waiting for receive audio")
-			: m_station->mercuryWindow() ? tr("The waterfall is in Mercury's window")
-			: tr("No signal display with %1").arg(m_settings.modemName()));
+	QString message = tr("No signal display with %1").arg(m_settings.modemName());
+	if (!up)
+		message = why;
+	else if (m_settings.modem == Settings::Modem::Ardop)
+		message = tr("Waiting for receive audio");
+	else if (m_station->mercuryWindow())
+		message = tr("The waterfall is in Mercury's window");
+	m_panel->waterfall()->setMessage(message);
 	m_panel->clearLevel();
 	updateSession();
 }
 
 void MainWindow::onLink(const LinkStatus &s)
 {
-	m_stChannel->setText(s.ptt ? tr("Transmitting") : s.busy ? tr("Channel busy") : tr("Channel clear"));
+	if (s.ptt)
+		m_stChannel->setText(tr("Transmitting"));
+	else
+		m_stChannel->setText(s.busy ? tr("Channel busy") : tr("Channel clear"));
 }
 
 /* Named as in the protocol, which is what anyone reading this along with another
@@ -1670,14 +1686,18 @@ QString MainWindow::mailMoved() const
 			sent += o["sent"].toArray().size();
 			received += o["received"].toArray().size();
 		}
-	const QString out = sent == 0 ? QString()
-		: sent > 1 ? tr("%1 messages were sent.").arg(sent)
-		: m_sentTitle.isEmpty() ? tr("1 message was sent.") : tr("\u201c%1\u201d was sent.").arg(m_sentTitle);
-	const QString in = received == 0 ? tr("No new messages.")
-		: received > 1 ? tr("%1 new messages arrived.").arg(received)
-		: m_receivedTitle.isEmpty() ? tr("1 new message arrived.")
-					    : tr("\u201c%1\u201d arrived.").arg(m_receivedTitle);
-	return out.isEmpty() ? in : out + ' ' + in;
+	QString in = tr("No new messages.");
+	if (received > 1)
+		in = tr("%1 new messages arrived.").arg(received);
+	else if (received == 1)
+		in = m_receivedTitle.isEmpty() ? tr("1 new message arrived.")
+					       : tr("\u201c%1\u201d arrived.").arg(m_receivedTitle);
+	if (sent == 0)
+		return in;
+	QString out = tr("%1 messages were sent.").arg(sent);
+	if (sent == 1)
+		out = m_sentTitle.isEmpty() ? tr("1 message was sent.") : tr("\u201c%1\u201d was sent.").arg(m_sentTitle);
+	return out + ' ' + in;
 }
 
 void MainWindow::showLog()
@@ -1745,10 +1765,13 @@ MainWindow::Words MainWindow::idleWords() const
 		w.note = tr("%1 messages waiting to send").arg(m_waiting);
 	if (m_station->answering()) {
 		w.session = m_listening ? tr("Answering calls") : tr("Not answering calls yet");
-		w.note = !m_lastCall.isEmpty() ? m_lastCall
-		       : m_listening ? tr("Answering calls to %1. Your radio will transmit when a station calls.")
-					       .arg(m_settings.callsign)
-				     : tr("Getting ready to answer calls\u2026");
+		if (!m_lastCall.isEmpty())
+			w.note = m_lastCall;
+		else if (m_listening)
+			w.note = tr("Answering calls to %1. Your radio will transmit when a station calls.")
+					 .arg(m_settings.callsign);
+		else
+			w.note = tr("Getting ready to answer calls\u2026");
 	}
 	return w;
 }
@@ -1777,17 +1800,20 @@ MainWindow::Words MainWindow::callingWords() const
 MainWindow::Words MainWindow::connectedWords() const
 {
 	Words w;
-	w.session = m_internet ? tr("Connected to Winlink over the internet")
-		  : (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
-	w.note = !m_progress.isEmpty() ? m_progress : m_internet ? tr("Connected to Winlink. Checking for mail\u2026") : w.session;
-	if (!m_internet) {
-		/* Not how many were tried: beside "Connected", that bar would look
-		 * like the progress of the mail. */
-		w.card.headline = w.session;
-		w.card.detail = !m_progress.isEmpty() ? m_progress
-			      : m_gateway.dialKhz > 0 ? m_gateway.label() : QString();
-		w.card.connected = true;
+	if (m_internet) {
+		w.session = tr("Connected to Winlink over the internet");
+		w.note = m_progress.isEmpty() ? tr("Connected to Winlink. Checking for mail\u2026") : m_progress;
+		return w;
 	}
+	w.session = (m_incoming ? tr("%1 called and is connected") : tr("Connected to %1")).arg(m_gateway.call);
+	w.note = m_progress.isEmpty() ? w.session : m_progress;
+	/* Not how many were tried: beside "Connected", that bar would look
+	 * like the progress of the mail. */
+	w.card.headline = w.session;
+	w.card.detail = m_progress;
+	if (m_progress.isEmpty() && m_gateway.dialKhz > 0)
+		w.card.detail = m_gateway.label();
+	w.card.connected = true;
 	return w;
 }
 
@@ -1828,10 +1854,15 @@ void MainWindow::updateMap(const QString &session)
 		m_map->setSession(P::Idle, {}, say ? session : QString());
 		return;
 	}
-	const P phase = m_session == S::Connected || (m_session == S::Ending && m_answered) ? P::Connected
-			: m_session == S::Ending ? P::Ending
-			: m_settle.isActive() ? P::Next
-			: !m_promptId.isEmpty() ? P::Waiting : P::Calling;
+	P phase = P::Calling;
+	if (m_session == S::Connected || (m_session == S::Ending && m_answered))
+		phase = P::Connected;
+	else if (m_session == S::Ending)
+		phase = P::Ending;
+	else if (m_settle.isActive())
+		phase = P::Next;
+	else if (!m_promptId.isEmpty())
+		phase = P::Waiting;
 	QString text = session;
 	if (phase == P::Waiting)
 		text += tr(". Waiting for a clear channel\u2026");
@@ -1928,7 +1959,9 @@ void MainWindow::connectNow()
 	m_panel->setGateways(m_log, m_settings.modemKey());
 	m_session = RadioPanel::Session::Calling;
 	m_signal.clear();
-	m_answered = m_stopped = m_internet = false;
+	m_answered = false;
+	m_stopped = false;
+	m_internet = false;
 	/* A station typed in by hand was called for itself, not for its mail. */
 	m_trying = m_settings.tryNext && m_gateway.km >= 0;
 	if (!m_trying) {
@@ -1949,7 +1982,10 @@ void MainWindow::connectInternet()
 	m_session = RadioPanel::Session::Calling;
 	m_signal.clear();
 	m_internet = true;
-	m_answered = m_stopped = m_trying = m_busySkip = false;
+	m_answered = false;
+	m_stopped = false;
+	m_trying = false;
+	m_busySkip = false;
 	beginSession();
 	updateSession();
 	const quint64 run = ++m_run;
@@ -1976,7 +2012,7 @@ void MainWindow::call()
 }
 
 /* Call m_gateway. Pat tunes the radio for ARDOP, and the app for other modems. */
-void MainWindow::dial(PatClient::Reply done)
+void MainWindow::dial(const PatClient::Reply &done)
 {
 	const QString url = m_gateway.url(m_trying ? m_settings.tryCalls : 0);
 	if (m_gateway.ardop() || m_gateway.dialKhz <= 0) {
@@ -2001,7 +2037,10 @@ void MainWindow::prepareToTry()
 {
 	m_queue.clear();
 	m_tried.clear();
-	m_called = m_total = m_busy = m_closed = 0;
+	m_called = 0;
+	m_total = 0;
+	m_busy = 0;
+	m_closed = 0;
 	m_homeHz = m_hz;
 	const Gateway from = m_gateway;
 	m_pat->gateways(m_gateway.modem, false, [this, from](bool ok, const QByteArray &list) {
@@ -2143,8 +2182,10 @@ void MainWindow::onCall(const QString &from)
 
 	m_gateway = Gateway();
 	m_gateway.call = from;
-	m_incoming = m_answered = true;
-	m_stopped = m_internet = false;
+	m_incoming = true;
+	m_answered = true;
+	m_stopped = false;
+	m_internet = false;
 	m_received = 0;
 	m_calledAt = QTime::currentTime().toString("HH:mm");
 	beginSession();
@@ -2160,9 +2201,11 @@ void MainWindow::onCall(const QString &from)
 void MainWindow::callOver()
 {
 	const bool cut = !m_stopped && !m_lastLog.contains("Disconnected.");
-	const QString mail = m_received == 0 ? tr("No new messages.")
-			     : m_received == 1 ? tr("1 new message.")
-					       : tr("%1 new messages.").arg(m_received);
+	QString mail = tr("%1 new messages.").arg(m_received);
+	if (m_received == 0)
+		mail = tr("No new messages.");
+	else if (m_received == 1)
+		mail = tr("1 new message.");
 	m_lastCall = tr("%1 called at %2.").arg(m_gateway.call, m_calledAt)
 		     + ' ' + mail + (cut ? ' ' + tr("The connection dropped before the session ended.") : QString());
 	m_incoming = false;

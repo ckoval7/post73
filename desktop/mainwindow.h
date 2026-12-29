@@ -87,7 +87,7 @@ private:
 	void removeSelected();
 	/** One after another, then shows what is left. */
 	void forEach(const QList<MailMessage> &l, const QString &problem,
-		     std::function<void(const MailMessage &, PatClient::Reply)> what);
+		     const std::function<void(const MailMessage &, PatClient::Reply)> &what);
 	void moveSelected(const QString &to);
 	void fillMoveMenu();
 	void markUnread();
@@ -112,11 +112,11 @@ private:
 	void editSettings(bool guided);
 	void useSettings(const SettingsDialog &d);
 	void applySettings();
-	void reloadPat(std::function<void(bool)> then);
+	void reloadPat(const std::function<void(bool)> &then);
 	void findGateway();
 	void enterGateway();
 	void connectNow();
-	void dial(PatClient::Reply done);
+	void dial(const PatClient::Reply &done);
 	void connectInternet();
 	void stopSession();
 	void sessionOver(bool ok, const QByteArray &why);

@@ -30,7 +30,7 @@ public:
 		m_chance.clear();
 		const QDateTime now = QDateTime::currentDateTime();
 		for (const Gateway &g : l)
-			m_chance << (g.km < 0 ? -1 : g.openAt(now) ? chanceOf(g, m_settings, now) : 0);
+			m_chance << shownChance(g, now);
 		endResetModel();
 	}
 	void favoritesChanged()
@@ -39,6 +39,12 @@ public:
 			emit dataChanged(index(0, Star), index(int(m_list.size()) - 1, Star));
 	}
 	const Gateway &at(int r) const { return m_list[r]; }
+	double shownChance(const Gateway &g, const QDateTime &now) const
+	{
+		if (g.km < 0)
+			return -1;
+		return g.openAt(now) ? chanceOf(g, m_settings, now) : 0;
+	}
 	double chance(int r) const { return m_chance[r]; }   /* Below 0 if unknown. */
 	int rowCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : int(m_list.size()); }
 	int columnCount(const QModelIndex &p = QModelIndex()) const override { return p.isValid() ? 0 : Columns; }
@@ -413,6 +419,21 @@ void GatewayDialog::updateMap()
 	m_map->select(chosen(&g) ? m_dots.value(placeOf(g), -1) : -1);
 }
 
+/* About the list itself, for when no gateway is selected. */
+QString GatewayDialog::listNote() const
+{
+	if (m_model->rowCount() == 0)
+		return {};
+	if (m_filter->rowCount() > 0)
+		return tr("This list includes registered gateways even when they're off the air.");
+	if (m_onlyFavorites->isChecked())
+		return tr("No favorites match. Clear Favorites only, select a gateway and choose Add to favorites.");
+	if (!m_search->text().trimmed().isEmpty())
+		return tr("That callsign isn't on the gateway list. To call another station, "
+			  "use Radio > Enter a station.");
+	return tr("No gateways match. Try another band or increase the distance.");
+}
+
 void GatewayDialog::selectionChanged()
 {
 	Gateway g;
@@ -422,15 +443,7 @@ void GatewayDialog::selectionChanged()
 	m_favorite->setText(on && m_log->isFavorite(g) ? tr("Remove from favorites") : tr("Add to favorites"));
 	m_ok->setEnabled(on && m_canConnect);
 	if (!on)
-		m_note->setText(m_model->rowCount() == 0 ? QString()
-				: m_filter->rowCount() == 0 && m_onlyFavorites->isChecked()
-					? tr("No favorites match. Clear Favorites only, select a gateway and choose Add to favorites.")
-				: m_filter->rowCount() == 0 && !m_search->text().trimmed().isEmpty()
-					? tr("That callsign isn't on the gateway list. To call another station, "
-					     "use Radio > Enter a station.")
-				: m_filter->rowCount() == 0
-					? tr("No gateways match. Try another band or increase the distance.")
-					: tr("This list includes registered gateways even when they're off the air."));
+		m_note->setText(listNote());
 	else if (!m_canConnect)
 		m_note->setText(tr("You can call %1 once the radio is connected.").arg(g.call));
 	else if (!g.openAt(QDateTime::currentDateTime()))
@@ -449,24 +462,28 @@ void GatewayDialog::load(bool download)
 		if (!self)
 			return;
 		self->m_update->setEnabled(true);
-		if (!ok) {
+		if (ok)
+			self->showList(b);
+		else
 			self->m_note->setText(tr("Couldn't get the gateway list. Check your internet "
 						 "connection, then choose Update list."));
-			return;
-		}
-		self->m_model->set(Gateway::listFromPat(b, self->m_settings.modemKey()));
-		/* Start with the band the radio is on, if it has any. */
-		const int here = self->m_here.isEmpty() ? -1 : self->m_band->findData(self->m_here);
-		self->m_here.clear();
-		if (here > 0) {
-			self->m_band->setCurrentIndex(here);
-			if (self->m_filter->rowCount() == 0)
-				self->m_band->setCurrentIndex(0);
-		}
-		self->m_table->selectRow(0);         /* The best chance, unless sorted otherwise. */
-		self->updateMap();
-		self->selectionChanged();
 	});
+}
+
+void GatewayDialog::showList(const QByteArray &fromPat)
+{
+	m_model->set(Gateway::listFromPat(fromPat, m_settings.modemKey()));
+	/* Start with the band the radio is on, if it has any. */
+	const int here = m_here.isEmpty() ? -1 : m_band->findData(m_here);
+	m_here.clear();
+	if (here > 0) {
+		m_band->setCurrentIndex(here);
+		if (m_filter->rowCount() == 0)
+			m_band->setCurrentIndex(0);
+	}
+	m_table->selectRow(0);         /* The best chance, unless sorted otherwise. */
+	updateMap();
+	selectionChanged();
 }
 
 EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent) : QDialog(parent)

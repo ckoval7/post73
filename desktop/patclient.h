@@ -52,30 +52,30 @@ public:
 	 * session, in its words. Empty if it gave none. */
 	static void followReason(const QString &line, QString *reason);
 
-	void list(const QString &box, std::function<void(bool, QList<MailMessage>)> done);
-	void fetch(const QString &box, const QString &mid, std::function<void(bool, MailMessage)> done);
-	void fetchAttachment(const QString &box, const QString &mid, const QString &name, Reply done);
-	void remove(const QString &box, const QString &mid, Reply done);
-	void move(const QString &from, const QString &mid, const QString &to, Reply done);
-	void setRead(const QString &box, const QString &mid, bool read, Reply done);
-	void post(const MailMessage &m, Reply done);
-	void gateways(const QString &modem, bool download, Reply done);
-	void reload(Reply done);
+	void list(const QString &box, const std::function<void(bool, QList<MailMessage>)> &done);
+	void fetch(const QString &box, const QString &mid, const std::function<void(bool, MailMessage)> &done);
+	void fetchAttachment(const QString &box, const QString &mid, const QString &name, const Reply &done);
+	void remove(const QString &box, const QString &mid, const Reply &done);
+	void move(const QString &from, const QString &mid, const QString &to, const Reply &done);
+	void setRead(const QString &box, const QString &mid, bool read, const Reply &done);
+	void post(const MailMessage &m, const Reply &done);
+	void gateways(const QString &modem, bool download, const Reply &done);
+	void reload(const Reply &done);
 
 	/* Winlink forms. The browser shows them, as Pat serves them, and Pat keeps
 	 * what was filled in under a key chosen here. */
-	void forms(Reply done);                          /**< The tree of installed forms. */
-	void updateForms(Reply done);                    /**< Downloads the standard ones. */
-	void filledForm(const QString &key, Reply done); /**< Fails until it is submitted. */
+	void forms(const Reply &done);                          /**< The tree of installed forms. */
+	void updateForms(const Reply &done);                    /**< Downloads the standard ones. */
+	void filledForm(const QString &key, const Reply &done); /**< Fails until it is submitted. */
 	QUrl formUrl(const QString &form, const QString &key) const;
 	QUrl formReplyUrl(const QString &box, const QString &mid, const QString &file, const QString &key) const;
 	QUrl formViewUrl(const QString &box, const QString &mid, const QString &file) const;
-	void check(const QUrl &url, Reply done);         /**< Whether Pat can show it. */
+	void check(const QUrl &url, const Reply &done);         /**< Whether Pat can show it. */
 
 	/** @p when is the time on the report. */
-	void sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, Reply done);
+	void sendPosition(const QDateTime &when, double lat, double lon, const QString &comment, const Reply &done);
 
-	void connectTo(const QString &url, Reply done);  /**< Answers when the session is over. */
+	void connectTo(const QString &url, const Reply &done);  /**< Answers when the session is over. */
 	void disconnectNow(bool hard);
 	void answerPrompt(const QString &id, const QString &value);
 

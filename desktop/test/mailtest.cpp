@@ -29,17 +29,15 @@ static void write(const QString &path, const QByteArray &data)
 		f.write(data);
 }
 
-int main(int argc, char **argv)
-{
-	QCoreApplication app(argc, argv);
-	QTemporaryDir tmp;
-	Files::setDataDir(tmp.path());
+/* Headers as Pat and Winlink Express write them. */
+static const QByteArray kHeader =
+	"Mid: ABC123DEF456\r\nBody: 5\r\nCc: W1AW\r\nDate: 2026/12/27 04:05\r\n"
+	"File: 120 RMS_Express_Form_X.xml\r\nFrom: SMTP:a.b@example.com\r\nSubject: =?utf-8?q?caf=C3=A9_net?= =?UTF-8?B?w7g=?=\r\n"
+	"To: N0CALL\r\nTo: SMTP:x@example.com\r\nX-Unread: true\r\n\r\n";
 
-	/* Headers as Pat and Winlink Express write them. */
-	const QByteArray head = "Mid: ABC123DEF456\r\nBody: 5\r\nCc: W1AW\r\nDate: 2026/12/27 04:05\r\n"
-		"File: 120 RMS_Express_Form_X.xml\r\nFrom: SMTP:a.b@example.com\r\nSubject: =?utf-8?q?caf=C3=A9_net?= =?UTF-8?B?w7g=?=\r\n"
-		"To: N0CALL\r\nTo: SMTP:x@example.com\r\nX-Unread: true\r\n\r\n";
-	MailMessage m = MailFolders::parseHeader(head);
+static void testHeaders()
+{
+	MailMessage m = MailFolders::parseHeader(kHeader);
 	CHECK(m.mid == "ABC123DEF456");
 	CHECK(m.from == "a.b@example.com");
 	CHECK(m.to == QStringList({"N0CALL", "x@example.com"}));
@@ -49,11 +47,14 @@ int main(int argc, char **argv)
 	CHECK(m.unread && !m.peerToPeer);
 	CHECK(m.files.size() == 1 && m.files[0].size == 120 && m.files[0].name == "RMS_Express_Form_X.xml");
 	CHECK(MailFolders::parseHeader("nonsense\r\n").mid.isEmpty());
+}
 
-	const QString box = tmp.path() + "/mail";
+static void testFolders(const QString &dir)
+{
+	const QString box = dir + "/mail";
 	for (const char *d : {"in", "out", "sent", "archive", "deleted", "Net traffic", ".git"})
 		QDir().mkpath(box + '/' + d);
-	write(box + "/Net traffic/ABC123DEF456.b2f", head + "hello\r\n");
+	write(box + "/Net traffic/ABC123DEF456.b2f", kHeader + "hello\r\n");
 	write(box + "/Net traffic/junk.b2f", "junk");
 	CHECK(MailFolders::own(box) == QStringList({"Net traffic"}));
 	CHECK(MailFolders::read(box + "/Net traffic").size() == 1);
@@ -63,7 +64,10 @@ int main(int argc, char **argv)
 	QFile::remove(box + "/Net traffic/junk.b2f");
 	CHECK(MailFolders::dissolve(box + "/Net traffic", box + "/deleted"));
 	CHECK(MailFolders::own(box).isEmpty() && MailFolders::read(box + "/deleted").size() == 1);
+}
 
+static void testAddressBook()
+{
 	Files::write(Files::path("contacts.json"), QJsonDocument(QJsonArray {
 		QJsonObject {{"name", "Net"}, {"address", "K1AAA, K2BBB"}},
 		QJsonObject {{"name", "Ann"}, {"address", "ann@example.com"}}}));
@@ -73,7 +77,10 @@ int main(int argc, char **argv)
 	CHECK(to("W1AW, Net <K1AAA, K2BBB>, ann") == "W1AW K1AAA K2BBB ann@example.com");
 	CHECK(to("k1aaa, net") == "k1aaa K2BBB");
 	CHECK(to(" , ") == "");
+}
 
+static void testPlaces()
+{
 	double lat, lon;
 	CHECK(parsePlace("CN87uo", &lat, &lon) && qAbs(lat - 47.604) < 0.001 && qAbs(lon + 122.292) < 0.001);
 	CHECK(parsePlace("47.61, -122.33", &lat, &lon) && lat == 47.61 && lon == -122.33);
@@ -82,7 +89,10 @@ int main(int argc, char **argv)
 	CHECK(parsePlace("47.61 -122.33", &lat, &lon) && lat == 47.61 && lon == -122.33);
 	CHECK(parsePlace("47 36.6 N, 122 19.8 W", &lat, &lon) && qAbs(lat - 47.61) < 1e-9 && qAbs(lon + 122.33) < 1e-9);
 	CHECK(!parsePlace("CN87uo1", &lat, &lon) && !parsePlace("1,2,3", &lat, &lon));
+}
 
+static void testCoordinates()
+{
 	double v;
 	for (const char *same : {"47.61", "+47.61", "N47.61", "47-36.6N", "47 36.6", "47\u00b0 36' 36\" N", "47:36:36n"})
 		CHECK(parseCoordinate(QString::fromUtf8(same), true, &v) && qAbs(v - 47.61) < 1e-9);
@@ -94,71 +104,83 @@ int main(int argc, char **argv)
 	CHECK(coordinateText(-47.61, true) == QString::fromUtf8("47\u00b0 36.6000' S"));
 	CHECK(coordinateText(46.99999999, false) == QString::fromUtf8("47\u00b0 0.0000' E"));
 	CHECK(reportable(46.99999999) == 47);
+}
 
-	/* Position reports, as Pat 1.1.0 stores them. */
-	{
-		auto report = [](const char *mid, const char *date, const char *comment) {
-			const QByteArray body = QByteArray("DATE: ") + date + "\r\nLATITUDE: 47-36.6000N\r\n"
-				"LONGITUDE: 122-19.8000W\r\n" + (*comment ? QByteArray("COMMENT: ") + comment + "\r\n" : QByteArray());
-			return QByteArray("Mid: ") + mid + "\r\nBody: " + QByteArray::number(body.size())
-				+ "\r\nDate: 2026/12/28 15:00\r\nFrom: N0CALL\r\nMbo: N0CALL\r\n"
-				  "Subject: POSITION REPORT\r\nTo: QTH\r\nType: Position Report\r\n\r\n" + body + "\r\n";
-		};
-		PositionReport p;
-		CHECK(PositionReport::parse(report("AAA", "2026/12/28 14:05", "At home: all well"), &p));
-		CHECK(p.when.toString(Qt::ISODate) == "2026-12-28T14:05:00Z" && p.comment == "At home: all well");
-		CHECK(qAbs(p.lat - 47.61) < 1e-9 && qAbs(p.lon + 122.33) < 1e-9 && !p.deletes());
-		CHECK(!PositionReport::parse(head + "hello\r\n", &p));
-		CHECK(!PositionReport::parse(report("AAA", "yesterday", ""), &p));
+/* Position reports, as Pat 1.1.0 stores them. */
+static void testPositionReports(const QString &dir)
+{
+	auto report = [](const char *mid, const char *date, const char *comment) {
+		const QByteArray body = QByteArray("DATE: ") + date + "\r\nLATITUDE: 47-36.6000N\r\n"
+			"LONGITUDE: 122-19.8000W\r\n" + (*comment ? QByteArray("COMMENT: ") + comment + "\r\n" : QByteArray());
+		return QByteArray("Mid: ") + mid + "\r\nBody: " + QByteArray::number(body.size())
+			+ "\r\nDate: 2026/12/28 15:00\r\nFrom: N0CALL\r\nMbo: N0CALL\r\n"
+			  "Subject: POSITION REPORT\r\nTo: QTH\r\nType: Position Report\r\n\r\n" + body + "\r\n";
+	};
+	PositionReport p;
+	CHECK(PositionReport::parse(report("AAA", "2026/12/28 14:05", "At home: all well"), &p));
+	CHECK(p.when.toString(Qt::ISODate) == "2026-12-28T14:05:00Z" && p.comment == "At home: all well");
+	CHECK(qAbs(p.lat - 47.61) < 1e-9 && qAbs(p.lon + 122.33) < 1e-9 && !p.deletes());
+	CHECK(!PositionReport::parse(kHeader + "hello\r\n", &p));
+	CHECK(!PositionReport::parse(report("AAA", "yesterday", ""), &p));
 
-		const QString d = tmp.path() + "/positions/";
-		write(d + "sent/AAA.b2f", report("AAA", "2026/12/28 14:05", "one"));
-		write(d + "sent/BBB.b2f", report("BBB", "2026/12/28 14:06", ""));
-		write(d + "deleted/CCC.b2f", report("CCC", "2026/12/27 10:00", ""));
-		write(d + "sent/CCD.b2f", report("CCD", "2026/12/27 10:00", "DELETE"));
-		write(d + "out/BBD.b2f", report("BBD", "2026/12/28 14:06", "DELETE"));
-		write(d + "out/EEE.b2f", report("EEE", "2026/12/28 15:00", "two"));
-		QStringList got;
-		for (const PositionReport &r : PositionReport::find(d + "out", {d + "sent", d + "deleted"}))
-			got << r.mid + QString::number(r.state);
-		CHECK(got == QStringList({"EEE0", "BBB2", "AAA1", "CCC3"}));
-	}
+	const QString d = dir + "/positions/";
+	write(d + "sent/AAA.b2f", report("AAA", "2026/12/28 14:05", "one"));
+	write(d + "sent/BBB.b2f", report("BBB", "2026/12/28 14:06", ""));
+	write(d + "deleted/CCC.b2f", report("CCC", "2026/12/27 10:00", ""));
+	write(d + "sent/CCD.b2f", report("CCD", "2026/12/27 10:00", "DELETE"));
+	write(d + "out/BBD.b2f", report("BBD", "2026/12/28 14:06", "DELETE"));
+	write(d + "out/EEE.b2f", report("EEE", "2026/12/28 15:00", "two"));
+	QStringList got;
+	for (const PositionReport &r : PositionReport::find(d + "out", {d + "sent", d + "deleted"}))
+		got << r.mid + QString::number(r.state);
+	CHECK(got == QStringList({"EEE0", "BBB2", "AAA1", "CCC3"}));
+}
+
+static void testGribRequests()
+{
 	CHECK(RequestDialog::gribRequest(47.6, -122.3, 5, "1", 2, {"WIND", "PRMSL"})
 	      == "send gfs:53N,43N,129W,115W|1,1|0,6..48|WIND,PRMSL");
 	CHECK(RequestDialog::gribRequest(-1, 179, 3, "0.5", 1, {"WIND"}) == "send gfs:2N,4S,176E,178W|0.5,0.5|0,6..24|WIND");
+}
 
-	/* Passwords, and what is sent in their place, stay out of the logs. */
-	{
-		const QStringList secret {"S3cret/pw"};
-		CHECK(redacted("login S3cret/pw now", secret) == "login ******** now");
-		CHECK(redacted("telnet://X:s3cret%2fPW@host", secret) == "telnet://X:********@host");
-		CHECK(redacted(";PQ: 12345678", secret) == ";PQ: 12345678");
-		CHECK(redacted(">;PR: 72768415", {}) == ">;PR: ********");
-		CHECK(redacted(";FW: N0AAA N0BBB|72768415", {}) == ";FW: N0AAA N0BBB|********");
-		CHECK(redacted("[Pat-1.1.0-B2FHMG$]", {""}) == "[Pat-1.1.0-B2FHMG$]");
-	}
-	/* How well each side hears the other. */
-	{
-		SignalReport s;
-		const QDateTime now = QDateTime::currentDateTime();
-		CHECK(s.received().isEmpty() && s.reported().isEmpty() && s.old(now));
-		s.add(FrameRecord {0x50, FrameRecord::Received, 12, 85}, now);
-		CHECK(s.received() == "12 dB, 85%");
-		s.add(FrameRecord {0x24, FrameRecord::Sent, 0, -1}, now);
-		s.add(FrameRecord {0xFF, FrameRecord::Received, 9, 100}, now);
-		CHECK(s.received() == "9 dB, 85%" && s.reported().isEmpty());   /* Not about data. */
-		s.add(FrameRecord {0x51, FrameRecord::Sent, 0, -1}, now);
-		s.add(FrameRecord {0xF4, FrameRecord::Received, 9, 100}, now);
-		CHECK(s.reported() == "78%");
-		s.add(FrameRecord {0x00, FrameRecord::Received, 9, 100}, now);
-		CHECK(s.reported() == "38% or less");
-		s.add(FrameRecord {0x50, FrameRecord::Unreadable, -3, -1}, now);
-		CHECK(s.received() == "-3 dB, not readable");
-		CHECK(!s.old(now.addSecs(59)) && s.old(now.addSecs(61)));
-		s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
-		CHECK(s.received() == "4 dB" && s.reported().isEmpty());
-	}
-	/* Who is on the frequency: a call, its session, the hang-up, the ID. */
+/* Passwords, and what is sent in their place, stay out of the logs. */
+static void testRedaction()
+{
+	const QStringList secret {"S3cret/pw"};
+	CHECK(redacted("login S3cret/pw now", secret) == "login ******** now");
+	CHECK(redacted("telnet://X:s3cret%2fPW@host", secret) == "telnet://X:********@host");
+	CHECK(redacted(";PQ: 12345678", secret) == ";PQ: 12345678");
+	CHECK(redacted(">;PR: 72768415", {}) == ">;PR: ********");
+	CHECK(redacted(";FW: N0AAA N0BBB|72768415", {}) == ";FW: N0AAA N0BBB|********");
+	CHECK(redacted("[Pat-1.1.0-B2FHMG$]", {""}) == "[Pat-1.1.0-B2FHMG$]");
+}
+
+/* How well each side hears the other. */
+static void testSignalReport()
+{
+	SignalReport s;
+	const QDateTime now = QDateTime::currentDateTime();
+	CHECK(s.received().isEmpty() && s.reported().isEmpty() && s.old(now));
+	s.add(FrameRecord {0x50, FrameRecord::Received, 12, 85}, now);
+	CHECK(s.received() == "12 dB, 85%");
+	s.add(FrameRecord {0x24, FrameRecord::Sent, 0, -1}, now);
+	s.add(FrameRecord {0xFF, FrameRecord::Received, 9, 100}, now);
+	CHECK(s.received() == "9 dB, 85%" && s.reported().isEmpty());   /* Not about data. */
+	s.add(FrameRecord {0x51, FrameRecord::Sent, 0, -1}, now);
+	s.add(FrameRecord {0xF4, FrameRecord::Received, 9, 100}, now);
+	CHECK(s.reported() == "78%");
+	s.add(FrameRecord {0x00, FrameRecord::Received, 9, 100}, now);
+	CHECK(s.reported() == "38% or less");
+	s.add(FrameRecord {0x50, FrameRecord::Unreadable, -3, -1}, now);
+	CHECK(s.received() == "-3 dB, not readable");
+	CHECK(!s.old(now.addSecs(59)) && s.old(now.addSecs(61)));
+	s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
+	CHECK(s.received() == "4 dB" && s.reported().isEmpty());
+}
+
+/* Who is on the frequency: a call, its session, the hang-up, the ID. */
+static void testHeard()
+{
 	const QDateTime t0(QDate(2026, 12, 27), QTime(14, 30));
 	Heard h;
 	auto hear = [&h, &t0](int s, int type, int session, const char *from = "", const char *to = "") {
@@ -194,8 +216,11 @@ int main(int argc, char **argv)
 	h.clear();
 	hear(0, 0x30, 0xff, "N0CCC");
 	CHECK(says(0) == "Heard at 14:30: N0CCC");
+}
 
-	/* Why the far end ended a session. The first is a real one that faded out. */
+/* Why the far end ended a session. The first is a real one that faded out. */
+static void testReasons()
+{
 	const auto reason = [](const QStringList &log) {
 		QString r;
 		for (const QString &l : log)
@@ -209,12 +234,19 @@ int main(int argc, char **argv)
 	CHECK(reason({"*** N0CALL Connected to CMS", "** [1] Unknown callsign - Disconnecting (1.2.3.4)", ">FQ",
 		      "2026/12/28 12:11:58 Exchange failed: Got error from CMS: "}) == "Unknown callsign - Disconnecting");
 	CHECK(reason({"*** The gateway is slow today", "CMS via N0AAA >"}).isEmpty());
+}
 
-	/* Grid squares, and distance and direction on the map. */
+static void testGridSquares()
+{
 	const Propagation::Place hartford = Propagation::fromLocator("FN31pr");
 	CHECK(std::abs(hartford.lat - 41.729) < 0.001 && std::abs(hartford.lon + 72.708) < 0.001);
 	CHECK(Propagation::fromLocator("FN31").lat == 41.5 && Propagation::fromLocator("FN31").lon == -73);
 	CHECK(!Propagation::fromLocator("ZZ99").valid);
+}
+
+/* Distance and direction on the map. */
+static void testMap()
+{
 	const auto near = [](const QPointF &a, const QPointF &b) { return std::hypot(a.x() - b.x(), a.y() - b.y()) < 1; };
 	const Projection map({40, -75, true});
 	const double degree = Projection::kFarthest / 180;
@@ -226,6 +258,27 @@ int main(int argc, char **argv)
 	/* London, worked out by hand. */
 	CHECK(near(map(51.5, 0), Projection::at(50.485, 5694.2)));
 	CHECK(near(Projection({0, 0, true})(0, 30), Projection::at(90, 30 * degree)));
+}
+
+int main(int argc, char **argv)
+{
+	QCoreApplication app(argc, argv);
+	QTemporaryDir tmp;
+	Files::setDataDir(tmp.path());
+
+	testHeaders();
+	testFolders(tmp.path());
+	testAddressBook();
+	testPlaces();
+	testCoordinates();
+	testPositionReports(tmp.path());
+	testGribRequests();
+	testRedaction();
+	testSignalReport();
+	testHeard();
+	testReasons();
+	testGridSquares();
+	testMap();
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

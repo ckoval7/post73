@@ -158,7 +158,8 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	addressLabel->setBuddy(m_host);
 
 	/* One form for everything, so that the fields line up. */
-	auto *form = m_form = new FormLayout;
+	auto *form = new FormLayout;
+	m_form = form;
 	form->setHorizontalSpacing(16);
 	form->setVerticalSpacing(8);
 	form->addRow(heading(tr("You")));
@@ -192,8 +193,12 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
-	for (int i = 0; i < form->rows(); i++)
-		(i < radioRow ? m_youRows : i < otherRow ? m_radioRows : m_otherRows) << i;
+	for (int i = 0; i < radioRow; i++)
+		m_youRows << i;
+	for (int i = radioRow; i < otherRow; i++)
+		m_radioRows << i;
+	for (int i = otherRow; i < form->rows(); i++)
+		m_otherRows << i;
 
 	m_checkPage = new QWidget;
 	auto *checks = new FormLayout(m_checkPage);
@@ -269,8 +274,11 @@ void SettingsDialog::radioChanged()
 	m_host->setText(radio() == Settings::Radio::Flrig ? m_base.flrigHost : m_base.tciHost);
 	m_port->setValue(radio() == Settings::Radio::Flrig ? m_base.flrigPort : m_base.tciPort);
 	if (radio() != m_base.radio) {       /* The usual speed for each make. */
-		const int usual = radio() == Settings::Radio::Icom ? 115200
-				: radio() == Settings::Radio::Yaesu ? 38400 : 9600;
+		int usual = 9600;
+		if (radio() == Settings::Radio::Icom)
+			usual = 115200;
+		else if (radio() == Settings::Radio::Yaesu)
+			usual = 38400;
 		m_baud->setCurrentIndex(m_baud->findData(usual));
 	} else {
 		m_baud->setCurrentIndex(qMax(0, m_baud->findData(m_base.baud)));
@@ -368,7 +376,10 @@ void SettingsDialog::showStep(Step step)
 	showRows(step);
 	m_back->setVisible(step == Radio || step == Check);
 	m_cancel->setVisible(step != Check);
-	m_ok->setText(step == Everything ? tr("Save") : step == Check ? tr("Finish") : tr("Next"));
+	if (step == Everything)
+		m_ok->setText(tr("Save"));
+	else
+		m_ok->setText(step == Check ? tr("Finish") : tr("Next"));
 	if (step != Everything)
 		setWindowTitle(tr("Set up your station, step %1 of 3").arg(int(step)));
 	if (step == Everything || step == Radio)
@@ -437,15 +448,17 @@ void SettingsDialog::next()
 void SettingsDialog::showModem(bool up, const QString &problem)
 {
 	m_up = up;
-	m_stateText->setText(up ? tr("Connected") : problem.isEmpty() ? tr("Connecting\u2026") : problem);
-	if (!up) {
-		showFrequency(0);
-		showLevel(QString());
+	if (up) {
+		m_stateText->setText(tr("Connected"));
+		m_checkHint->setText(
+			tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
+			   "your radio or computer until the level is good. Post73 won't transmit."));
+		return;
 	}
-	m_checkHint->setText(
-		up ? tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
-			"your radio or computer until the level is good. Post73 won't transmit.")
-		: problem.isEmpty() ? QString()
+	m_stateText->setText(problem.isEmpty() ? tr("Connecting\u2026") : problem);
+	showFrequency(0);
+	showLevel(QString());
+	m_checkHint->setText(problem.isEmpty() ? QString()
 		: tr("Post73 will keep trying. Go back to change your radio "
 		     "settings or finish and use File > Settings later."));
 }
@@ -453,8 +466,10 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
 void SettingsDialog::showLevel(const QString &words)
 {
-	m_levelText->setText(modem() != Settings::Modem::Ardop ? tr("Not shown with %1").arg(settings().modemName())
-			     : words.isEmpty() ? tr("Nothing heard yet") : words);
+	if (modem() != Settings::Modem::Ardop)
+		m_levelText->setText(tr("Not shown with %1").arg(settings().modemName()));
+	else
+		m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words);
 }
 
 void SettingsDialog::showModemChoice()

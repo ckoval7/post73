@@ -193,9 +193,11 @@ QString MapWindow::summary() const
 	case Result::Failed: return tr("Couldn't start the call to %1 at %2").arg(last.gateway.call, time);
 	default: break;
 	}
-	return m_calls.size() > 1 ? tr("None of the %1 gateways answered, as of %2").arg(m_calls.size()).arg(time)
-	       : last.result == Result::Busy ? tr("Skipped %1 at %2 because the channel stayed busy").arg(last.gateway.call, time)
-					     : tr("%1 didn't answer at %2").arg(last.gateway.call, time);
+	if (m_calls.size() > 1)
+		return tr("None of the %1 gateways answered, as of %2").arg(m_calls.size()).arg(time);
+	if (last.result == Result::Busy)
+		return tr("Skipped %1 at %2 because the channel stayed busy").arg(last.gateway.call, time);
+	return tr("%1 didn't answer at %2").arg(last.gateway.call, time);
 }
 
 void MapWindow::showCalls()
@@ -225,14 +227,17 @@ void MapWindow::showCalls()
 	}
 	bool placed = true;
 	if (m_phase != Phase::Idle && !m_with.call.isEmpty()) {
-		const MapCall::State state = m_phase == Phase::Calling ? MapCall::Calling
-			: m_phase == Phase::Connected ? MapCall::Connected : MapCall::Next;
+		MapCall::State state = MapCall::Next;
+		if (m_phase == Phase::Calling)
+			state = MapCall::Calling;
+		else if (m_phase == Phase::Connected)
+			state = MapCall::Connected;
 		placed = add(m_with, state, m_text);
 	}
 	m_map->setCalls(marks);
 
 	const bool idle = m_phase == Phase::Idle;
-	m_status->setText(idle ? m_text.isEmpty() ? summary() : m_text : m_text);
+	m_status->setText(idle && m_text.isEmpty() ? summary() : m_text);
 	QStringList detail;
 	if (!idle && m_with.dialKhz > 0)
 		detail << m_with.frequency();
