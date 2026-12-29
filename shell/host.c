@@ -3,7 +3,6 @@
 #include "shell/host.h"
 
 #include <ctype.h>
-#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,14 +117,8 @@ struct request {
 	size_t cap;
 };
 
-/* printf into the reply buffer. */
-static void replyf(const struct request *q, const char *fmt, ...)
-{
-	va_list ap;
-	va_start(ap, fmt);
-	(void)vsnprintf(q->reply, q->cap, fmt, ap);
-	va_end(ap);
-}
+/* printf into the reply buffer. A macro so that the compiler checks the format. */
+#define replyf(q, ...) ((void)snprintf((q)->reply, (q)->cap, __VA_ARGS__))
 
 static void reply_syntax_err(const struct request *q)
 {

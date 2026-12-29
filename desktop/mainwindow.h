@@ -86,8 +86,8 @@ private:
 	void composeWith(const MailMessage &m);
 	void removeSelected();
 	/** One after another, then shows what is left. */
-	void forEach(const QList<MailMessage> &l, const QString &problem,
-		     const std::function<void(const MailMessage &, PatClient::Reply)> &what);
+	template <typename What>
+	void forEach(const QList<MailMessage> &l, const QString &problem, What what);
 	void moveSelected(const QString &to);
 	void fillMoveMenu();
 	void markUnread();

@@ -1166,8 +1166,8 @@ void MainWindow::composeWith(const MailMessage &m)
 			});
 }
 
-void MainWindow::forEach(const QList<MailMessage> &l, const QString &problem,
-			 const std::function<void(const MailMessage &, PatClient::Reply)> &what)
+template <typename What>
+void MainWindow::forEach(const QList<MailMessage> &l, const QString &problem, What what)
 {
 	m_keep.clear();
 	auto left = std::make_shared<int>(int(l.size()));

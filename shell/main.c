@@ -488,7 +488,7 @@ static enum opt_result value_option(struct options *o, struct args *a,
 		o->tci.tail_ms = (unsigned)ms;
 	} else if (t[i].text) {
 		*t[i].text = value;
-	} else {
+	} else if (t[i].port) {
 		*t[i].port = (uint16_t)strtoul(value, NULL, 10);
 	}
 	return OPT_OK;
