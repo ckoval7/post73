@@ -22,6 +22,7 @@
 #include "mapwindow.h"
 #include "sessionwords.h"
 #include "settingsdialog.h"
+#include "updates.h"
 #include "weatherwindow.h"
 
 extern "C" {
@@ -49,6 +50,8 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_forms = new MailForms(m_settings, m_pat, m_mail, this);
 	m_mailActions = new MailActions(m_settings, m_pat, m_mail, m_forms, this);
 	m_status = new StationStatus(statusBar());
+	m_updates = new Updates(m_settings, QStringLiteral(APP_VERSION), this);
+	connect(m_updates, &Updates::logged, m_station, &Station::note);
 
 	m_map = std::make_unique<MapWindow>(m_pat, &m_log);
 	m_map->useSettings(m_settings);
@@ -99,6 +102,8 @@ void MainWindow::buildMenus()
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
+	add(help, tr("&Check for updates\u2026"), [this] { m_updates->checkNow(); });
+	help->addSeparator();
 	add(help, tr("&About Post73"), [this] { showAbout(this); });
 }
 
@@ -337,12 +342,12 @@ void MainWindow::begin()
 		if (!m_settings.complete()) {
 			setModem(false, tr("Not set up"));
 			m_mail->reader()->explain(tr("To get started, enter your callsign in File > Settings."));
-			return;
 		}
 	} else {
 		applySettings();
 		m_map->restore();
 	}
+	m_updates->checkQuietly();   /* Last, so that it doesn't come up under the guided setup. */
 }
 
 void MainWindow::editSettings(bool guided)

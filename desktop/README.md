@@ -165,6 +165,26 @@ through Pat over telnet. You don't need a radio or modem. To use a different
 server, change `cms` in `settings.json`. As on the air, the connection isn't
 encrypted. Pat uses your account password only to answer a challenge.
 
+## Checking for updates
+
+When Post73 starts, it asks <https://post73.fieldday.tools/api/v1/update> for the newest
+version. If there is one, you can open its download page, wait until later or ignore that
+version. Post73 doesn't mention an ignored version again at startup, but it does tell you about
+the next one. If the check fails, you won't see a message, only a line in Tools > Live log.
+Help > Check for updates always tells you how the check went, and shows a version you ignored.
+
+Post73 sends its own version number with the request and nothing about you or your station.
+It doesn't download or install updates by itself.
+
+The server answers with JSON. `summary` is optional plain text, and Post73 ignores fields it
+doesn't know. `version` has only numbers and dots, and `url` has to start with `https`.
+
+    {"version": "0.6.0",
+     "url": "https://github.com/ckoval7/post73/releases/tag/v0.6.0",
+     "summary": "One or two sentences about what's new."}
+
+To test with another server, change `update_url` in `settings.json`.
+
 ## Station ID
 
 Post73 sends your station ID when a session ends, and every 9 to 10 minutes
@@ -302,6 +322,7 @@ replace with their own build.
 | `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `patprompts.*`, `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
+| `updates.*` | Checking for a newer version |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
 | `test/` | Checks that run without a screen: `-DBUILD_TESTING=ON`, then `QT_QPA_PLATFORM=offscreen ctest` |
 | `style.qss` | Colors and sizes |
