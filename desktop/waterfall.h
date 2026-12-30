@@ -26,9 +26,10 @@ private:
 	QString m_message;
 	int m_bins = 0, m_firstBin = 0;
 	float m_binHz = 1;
-	/* Levels in dB: the quieter part of a row, its loudest wide stretch, and
-	 * the floor the colours start from. */
-	float m_quiet = 0, m_band = 0, m_floor = 0;
+	/* Levels in dB. */
+	float m_quiet = 0;     /* The quieter part of a row. */
+	float m_band = 0;      /* Its loudest wide stretch. */
+	float m_floor = 0;     /* Where the colours start. */
 	bool m_haveFloor = false;
 	int m_rows = 0;
 };

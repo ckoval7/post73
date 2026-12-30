@@ -4,7 +4,6 @@
 #include <QApplication>
 #include <cmath>
 #include <cstdio>
-#include <random>
 
 #include "waterfall.h"
 
@@ -12,7 +11,19 @@ namespace {
 constexpr int kBins = 206;
 constexpr int kSignal = 100;     /* The middle of the signal, 8 bins wide. */
 
-struct Shades { int outside, noise, signal; };
+struct Shades {
+	int outside;
+	int noise;
+	int signal;
+};
+
+/* Power of one bin of noise: exponential, as in a real spectrum, from evenly
+ * spread steps so that every run draws the same picture. */
+double scatter(int n)
+{
+	const double u = std::fmod(n * 0.6180339887, 1.0);
+	return -std::log(1.0 - u);
+}
 
 /* Mean brightness beside the filter, of the noise in it and of a signal 20 dB
  * above that noise, with the filter `width` bins wide and `beside` dB outside. */
@@ -21,8 +32,6 @@ Shades shades(int width, double beside)
 	Waterfall w;
 	w.resize(kBins, 138);
 	w.setGeometryOf(kBins, 0, 3000.0f / kBins);     /* One pixel to a bin. */
-	std::mt19937 rng(1);
-	std::exponential_distribution<double> scatter(1.0);
 	const int lo = kSignal - width / 2;
 	const int hi = kSignal + width / 2;
 	for (int row = 0; row < 400; row++) {
@@ -31,7 +40,7 @@ Shades shades(int width, double beside)
 			double db = i >= lo && i < hi ? 93 : beside;
 			if (row >= 340 && std::abs(i - kSignal) < 4)
 				db += 20;
-			r.mag.append(float(std::pow(10, db / 10) * scatter(rng)));
+			r.mag.append(float(std::pow(10, db / 10) * scatter(row * kBins + i)));
 		}
 		w.addRow(r);
 	}
@@ -60,7 +69,8 @@ int main(int argc, char **argv)
 			const bool ok = s.signal > s.noise + 50 && s.noise < 130 && s.outside < s.noise;
 			std::printf("%s: filter %d bins, %.0f dB beside: outside %d, noise %d, signal %d\n",
 				    ok ? "ok" : "FAILED", width, beside, s.outside, s.noise, s.signal);
-			failed += !ok;
+			if (!ok)
+				failed++;
 		}
 	}
 	return failed != 0;
