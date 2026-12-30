@@ -510,6 +510,7 @@ void MainWindow::onFrequency(quint64 hz)
 	m_hz = hz;
 	m_session->setFrequency(hz);
 	m_panel->setFrequency(hz);
+	m_map->setFrequency(hz);
 }
 
 void MainWindow::onPatReady(bool ready)
