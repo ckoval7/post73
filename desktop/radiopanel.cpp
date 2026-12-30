@@ -222,6 +222,10 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	m_connect->setMinimumWidth(116);
 	m_find = new QPushButton(tr("Find a gateway"));
 	m_find->setProperty("big", true);
+	m_skip = new QPushButton(tr("Skip this gateway"));
+	m_skip->setProperty("big", true);
+	m_skip->setToolTip(tr("Go on to the next gateway"));
+	m_skip->hide();
 	m_note = new QLabel;
 	m_note->setProperty("role", "caption");
 	m_note->setWordWrap(true);
@@ -229,6 +233,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	buttons->setSpacing(12);
 	buttons->addWidget(m_connect);
 	buttons->addWidget(m_find);
+	buttons->addWidget(m_skip);
 	buttons->addWidget(m_note, 1);
 
 	auto *right = new QVBoxLayout;
@@ -251,6 +256,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 			emit stopPressed();
 	});
 	connect(m_find, &QPushButton::clicked, this, &RadioPanel::findPressed);
+	connect(m_skip, &QPushButton::clicked, this, &RadioPanel::skipPressed);
 	connect(m_gateway, &QComboBox::activated, this, [this](int i) {
 		if (i == m_gateways.size()) {
 			m_gateway->setCurrentIndex(m_gateways.isEmpty() ? -1 : 0);
@@ -349,6 +355,14 @@ void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 	m_gateway->setEnabled(idle);
 	m_what->setEnabled(idle);
 	m_find->setEnabled(idle);
+}
+
+/* In the place of Find a gateway, which can't be used during a call. */
+void RadioPanel::setSkip(bool shown, bool on)
+{
+	m_find->setVisible(!shown);
+	m_skip->setVisible(shown);
+	m_skip->setEnabled(on);
 }
 
 void RadioPanel::setSignals(const QString &received, const QString &reported, bool talking)

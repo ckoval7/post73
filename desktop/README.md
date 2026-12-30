@@ -108,6 +108,11 @@ minutes and most data frames failed (`POORTIMEOUT` in
 outbox for the next gateway. If you called a gateway by typing in its callsign,
 Post73 hangs up but doesn't call anyone else.
 
+While Post73 is calling gateways in turn, press Skip this gateway (Ctrl+K) to go
+straight to the next one. It works while Post73 is calling, while it waits for a
+clear channel, and after a gateway answers. Skipping doesn't count against the
+gateway the next time Post73 picks who to call.
+
 In `gateways.cpp`, `gatewaysToTry()` sorts the remaining gateways in this order.
 
 1. Favorites come first.

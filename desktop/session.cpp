@@ -32,6 +32,14 @@ Session::Session(const Settings &s, GatewayLog *log, Station *station, PatClient
 		else
 			sessionOver(false, {});
 	});
+	/* Pat takes no notice while it tunes the radio, and then calls after all. */
+	m_hangUp.setInterval(1000);
+	connect(&m_hangUp, &QTimer::timeout, this, [this] {
+		if (m_s.phase == RadioPanel::Session::Ending && !m_s.answered && !m_s.waiting)
+			m_pat->disconnectNow(true);
+		else
+			m_hangUp.stop();
+	});
 	connect(m_pat, &PatClient::status, this, &Session::onStatus);
 	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
 	connect(m_pat, &PatClient::progress, this, [this](const QJsonObject &p) {
@@ -45,6 +53,10 @@ Session::Session(const Settings &s, GatewayLog *log, Station *station, PatClient
 	connect(m_station, &Station::poorLink, this, [this] { m_poorLink = m_s.answered && !m_s.internet; });
 	m_prompts = new PatPrompts(m_pat, window);
 	connect(m_pat, &PatClient::prompt, this, [this](const QJsonObject &p) {
+		if (m_s.phase == RadioPanel::Session::Ending && !m_s.answered) {
+			m_pat->answerPrompt(p["id"].toString(), "abort");
+			return;
+		}
 		m_prompts->ask(p, m_settings.callsign, m_s.incoming ? m_s.gateway.call : QString(), m_s.trying);
 	});
 	connect(m_prompts, &PatPrompts::waiting, this, [this](bool on) { m_s.waiting = on; });
@@ -138,7 +150,7 @@ void Session::dial(const PatClient::Reply &done)
 	m_station->tune(quint64(std::llround(m_s.gateway.dialKhz * 1000)), [this, run, url, done](bool ok) {
 		if (run != m_run)
 			return;
-		if (m_s.stopped)
+		if (m_s.stopped || m_s.skipping)
 			done(false, {});
 		else if (!ok)
 			done(false, tr("The radio didn't tune to %1.").arg(m_s.gateway.frequency()).toUtf8());
@@ -168,12 +180,13 @@ void Session::prepareToTry()
 	});
 }
 
-/* After a call nobody answered, or a session whose link failed. False when there is nobody left to call. */
+/* After a call nobody answered, or a session whose link failed, or one that was skipped.
+ * False when there is nobody left to call. */
 bool Session::tryNext(bool noAnswer, bool linkFailed)
 {
 	if (m_busySkip)
 		m_busy++;
-	else if (!noAnswer && !linkFailed)
+	else if (!noAnswer && !linkFailed && !m_s.skipping)
 		return false;              /* Something is wrong here, not there. */
 	/* The list can be long enough for one to have closed since. */
 	while (!m_s.queue.isEmpty() && !m_s.queue.first().openAt(QDateTime::currentDateTime())) {
@@ -185,12 +198,15 @@ bool Session::tryNext(bool noAnswer, bool linkFailed)
 		return false;
 	using Outcome = SessionState::Outcome;
 	Outcome outcome = Outcome::NoAnswer;
-	if (linkFailed)
+	if (m_s.skipping)
+		outcome = Outcome::Skipped;
+	else if (linkFailed)
 		outcome = Outcome::LinkFailed;
 	else if (m_busySkip)
 		outcome = Outcome::Busy;
 	m_s.tried << SessionState::Tried {m_s.gateway, outcome};
 	m_s.gateway = m_s.queue.takeFirst();
+	m_s.skipping = false;
 	m_s.answered = false;
 	m_s.phase = RadioPanel::Session::Calling;
 	tuneAndCall();
@@ -219,24 +235,55 @@ void Session::endTrying()
 	if (m_s.trying && m_homeHz)
 		m_station->tune(m_homeHz);
 	m_s.trying = false;
+	m_s.skipping = false;
 }
 
 void Session::stop()
 {
 	if (m_s.idle())
 		return;
+	/* Stop after Skip is the first time, unless the skipped session won't end. */
 	const bool again = m_s.phase == RadioPanel::Session::Ending;
 	m_s.stopped = true;
+	m_s.skipping = false;
 	if (m_s.settling) {         /* Between two calls, so nothing to stop. */
 		sessionOver(false, {});
 		return;
 	}
+	hangUp(again);
+}
+
+void Session::hangUp(bool hard)
+{
 	if (m_s.waiting)
 		m_prompts->abort();
 	else
-		m_pat->disconnectNow(!m_s.internet && (again || !m_s.answered));   /* Nobody to say goodbye to before an answer. */
+		m_pat->disconnectNow(!m_s.internet && (hard || !m_s.answered));   /* Nobody to say goodbye to before an answer. */
 	m_s.phase = RadioPanel::Session::Ending;
+	if (!m_s.answered && !m_s.waiting && !m_s.internet)
+		m_hangUp.start();
 	emit changed();
+}
+
+bool Session::canSkip() const
+{
+	return m_s.trying && !m_s.queue.isEmpty()
+	       && (m_s.phase == RadioPanel::Session::Calling || m_s.phase == RadioPanel::Session::Connected);
+}
+
+void Session::skip()
+{
+	if (!canSkip())
+		return;
+	m_s.skipping = true;
+	if (m_s.settling) {         /* Between two calls, so nothing to end first. */
+		m_station->note(tr("Skipping %1").arg(m_s.gateway.call));
+		settle(false);
+		if (!tryNext(false, false))
+			sessionOver(false, {});
+		return;
+	}
+	hangUp(false);
 }
 
 /* --- what Pat says ---------------------------------------------------------- */
@@ -280,6 +327,8 @@ void Session::onStatus(bool connected, const QString &remote, bool listening)
 	}
 	if (m_s.phase == RadioPanel::Session::Calling)
 		m_s.phase = RadioPanel::Session::Connected;
+	else if (m_s.phase == RadioPanel::Session::Ending && !m_s.internet)
+		m_pat->disconnectNow(false);       /* It answered just as the call was being stopped. */
 	emit changed();
 }
 
@@ -361,7 +410,7 @@ static MapWindow::Result howItWent(const SessionState &s, bool busySkip, bool no
 	using R = MapWindow::Result;
 	if (s.answered)
 		return R::Connected;
-	if (s.stopped)
+	if (s.stopped || s.skipping)
 		return R::Stopped;
 	if (busySkip)
 		return R::Busy;
@@ -372,21 +421,22 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 {
 	const bool stopped = m_s.stopped, answered = m_s.answered;
 	const bool noAnswer = !answered && m_report.noAnswer();
-	if (noAnswer && !stopped && !m_busySkip && !m_s.internet)
+	const bool skipped = m_s.skipping;
+	if (noAnswer && !stopped && !skipped && !m_busySkip && !m_s.internet)
 		m_log->record(m_s.gateway, false);
 	if (!m_s.internet)
 		emit called(m_s.gateway, howItWent(m_s, m_busySkip, noAnswer));
-	const bool poorLink = !ok && !stopped && m_poorLink;
+	const bool poorLink = !ok && !stopped && !skipped && m_poorLink;
 	if (poorLink)
 		m_station->note(tr("Hardly any data was getting through from %1, so Post73 ended the session.").arg(m_s.gateway.call));
-	const bool linkFailed = answered && !ok && (poorLink || m_report.linkLost());
-	if (m_s.trying && !stopped && (!answered || linkFailed)) {
+	const bool linkFailed = answered && !ok && !skipped && (poorLink || m_report.linkLost());
+	if (m_s.trying && !stopped && (!answered || linkFailed || (skipped && !ok))) {
 		if (linkFailed && !poorLink)
 			m_station->note(tr("The radio link with %1 was lost.").arg(m_s.gateway.call));
 		if (tryNext(noAnswer, linkFailed))
 			return;
 	}
-	const bool triedAll = m_s.trying && !answered && (noAnswer || m_busySkip) && canConnect();
+	const bool triedAll = m_s.trying && canConnect() && ((!answered && (noAnswer || m_busySkip)) || skipped);
 	if (answered && !m_s.internet)
 		m_station->sessionEnded();       /* Before it is tuned back. */
 	const QString with = m_s.internet ? tr("Internet mail") : m_s.gateway.call;
@@ -416,19 +466,24 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 
 static void sayNoneAnswered(QMessageBox *b, const SessionState &s, int skippedBusy, int skippedClosed)
 {
-	QStringList about, poor;
-	for (const SessionState::Tried &t : s.tried)
+	QStringList about, poor, skipped;
+	for (const SessionState::Tried &t : s.tried) {
 		if (t.outcome == SessionState::Outcome::LinkFailed)
 			poor << t.gateway.call;
+		else if (t.outcome == SessionState::Outcome::Skipped)
+			skipped << t.gateway.call;
+	}
 	if (!poor.isEmpty())
 		about << Session::tr("The link didn't hold up with %1.").arg(poor.join(", "));
+	if (!skipped.isEmpty())
+		about << Session::tr("You skipped %1.").arg(skipped.join(", "));
 	if (skippedBusy)
 		about << Session::tr("Skipped because the channel stayed busy: %1.").arg(skippedBusy);
 	if (skippedClosed)
 		about << Session::tr("Skipped because the gateways are off the air at this hour: %1.").arg(skippedClosed);
 	about << Session::tr("You can change which gateways Post73 tries in File > Settings.");
-	if (!poor.isEmpty())
-		b->setText(Session::tr("Post73 called %1 gateways but couldn't finish a session with any of them.").arg(s.called));
+	if (!poor.isEmpty() || !skipped.isEmpty())
+		b->setText(Session::tr("Post73 couldn't finish a session with any of the gateways."));
 	else if (s.called == 1)
 		b->setText(Session::tr("%1 didn't answer. There are no other gateways to try.").arg(s.gateway.call));
 	else
