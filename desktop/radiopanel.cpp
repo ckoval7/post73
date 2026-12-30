@@ -285,6 +285,8 @@ void RadioPanel::clearLevel()
 	m_shown = -90;
 	static_cast<LevelBar *>(m_bar)->set(0, Qt::transparent);
 	m_levelText->clear();
+	m_levelText->setToolTip({});
+	m_bar->setToolTip({});
 	m_lastText = 0;
 }
 
@@ -297,7 +299,7 @@ void RadioPanel::setLevel(float, float peak)
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	if (now - m_lastText >= 700) {
 		m_lastText = now;
-		QString words = tr("Level is good");
+		QString words = tr("Level is good"), tip;
 		const char *bar = "#2f8a57";
 		const char *text = "#1f6b41";
 		if (m_shown < kQuietDb) {
@@ -305,12 +307,16 @@ void RadioPanel::setLevel(float, float peak)
 			bar = "#8a6100";
 			text = "#7a5600";
 		} else if (m_shown > kLoudDb) {
-			words = tr("Too loud");
+			words = tr("Too loud. Turn down radio audio.");
+			tip = tr("Turn down the audio output level on your radio first. If it's still "
+				 "too loud, turn down the input level on your computer.");
 			bar = "#b3261e";
 			text = "#b3261e";
 		}
 		m_barColour = QColor(bar);
 		m_levelText->setText(words);
+		m_levelText->setToolTip(tip);
+		m_bar->setToolTip(tip);
 		m_levelText->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600; color: %1").arg(text));
 	}
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
