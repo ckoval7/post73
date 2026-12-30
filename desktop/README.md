@@ -148,6 +148,12 @@ a green line while you're connected, and then a check mark or a cross for how it
 The marks stay until the next time you connect. If a station that calls you isn't on the
 gateway list, the window says so, because Post73 doesn't know where it is.
 
+The window shows the gateways on your radio's band, and it changes bands when your radio
+does. If you pick a band yourself, or "All bands", it stays on your pick until you choose
+"Radio's band" again. If Post73 loses the radio, the map stays on the last band. Until
+Post73 knows the frequency, or when it's outside the ham bands, "Radio's band" shows every
+band.
+
 `map/world.bin` is made by `tools/build-map-data.py` from
 [Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
 public domain.
