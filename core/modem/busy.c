@@ -178,6 +178,52 @@ bool ardop_busy_detect(ardop_busy_detector *b, const float *mag, int start,
 /* Centre bin of the tuning-line range (bin 128 = 1500 Hz, offset by 25). */
 #define BUSY_CENTRE_BIN 103
 
+/** Mean power below which bins hold nothing but the rounding of the samples to
+ * 16 bits. That rounding averages 22 per bin (1/12 times the sum of the squared
+ * window, 264); this leaves room for the scatter of a short average. */
+#define BUSY_DEAD_POWER 100.0f
+/** Bins averaged when looking for the edge of the receive filter (~94 Hz). */
+#define BUSY_EDGE_BINS 8
+/** Fewest bins worth comparing with each other (~280 Hz). */
+#define BUSY_MIN_BINS 24
+
+static bool is_dead(const float *mag, int first)
+{
+	float sum = 0;
+	for (int i = first; i < first + BUSY_EDGE_BINS; i++)
+		sum += mag[i];
+	return sum < BUSY_DEAD_POWER * BUSY_EDGE_BINS;
+}
+
+/*
+ * Pull [low, high] in past edges the radio's receive filter has silenced. The
+ * detector takes its weakest bins for the channel's noise, so silent edges make
+ * plain noise inside the filter look like a strong signal. Only true digital
+ * silence counts. Anything louder may be the noise beside somebody's signal,
+ * and leaving that out would hide the signal. If too little is left to compare,
+ * the range stays as it was.
+ */
+static void skip_filtered_edges(const float *mag, int *low, int *high)
+{
+	int lo = *low, hi = *high;
+
+	while (hi - lo + 1 > BUSY_MIN_BINS && is_dead(mag, lo))
+		lo++;
+	while (hi - lo + 1 > BUSY_MIN_BINS
+	       && is_dead(mag, hi - BUSY_EDGE_BINS + 1))
+		hi--;
+	/* The last average that was dead can end right at the filter's edge, so
+	 * its silent bins have to go too. */
+	if (lo > *low)
+		lo += BUSY_EDGE_BINS;
+	if (hi < *high)
+		hi -= BUSY_EDGE_BINS;
+	if (hi - lo + 1 > BUSY_MIN_BINS) {
+		*low = lo;
+		*high = hi;
+	}
+}
+
 void ardop_busy_window(float *w)
 {
 	/* Ported from generateBH. The window is symmetric; store the first half.
@@ -226,6 +272,18 @@ bool ardop_busy_detect_spectrum(ardop_busy_detector *b, const float *mag,
 		low = 3;
 	if (high > 203)
 		high = 203;
+
+	/* The edges move by a bin or so from call to call. Only a change of the
+	 * whole range may restart the average, as it always has. */
+	bool same_range = b->last_low == low && b->last_high == high
+			  && b->last_start != 0;
+	b->last_low = low;
+	b->last_high = high;
+	skip_filtered_edges(mag, &low, &high);
+	if (same_range) {
+		b->last_start = low;
+		b->last_stop = high;
+	}
 
 	return ardop_busy_detect(b, mag, low, high, bw, busy_det, now_ms);
 }
