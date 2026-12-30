@@ -451,8 +451,9 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 	if (up) {
 		m_stateText->setText(tr("Connected"));
 		m_checkHint->setText(
-			tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
-			   "your radio or computer until the level is good. Post73 won't transmit."));
+			tr("Turn the dial and check that the frequency here follows. Adjust the receive level "
+			   "until it's good. If it's too loud, turn down your radio's audio output first, "
+			   "then your computer's input. Post73 won't transmit."));
 		return;
 	}
 	m_stateText->setText(problem.isEmpty() ? tr("Connecting\u2026") : problem);
