@@ -60,8 +60,8 @@ Maintainer: Post73 <https://github.com/ckoval7/post73>
 Section: hamradio
 Priority: optional
 Installed-Size: $(du -sk "$PKG/usr" | cut -f1)
-Depends: $DEPENDS, qt6-qpa-plugins, libqt6svg6
-Recommends: libasound2t64 | libasound2
+Depends: $DEPENDS, qt6-qpa-plugins, libqt6svg6, libssl3t64 | libssl3
+Recommends: libasound2t64 | libasound2, ca-certificates
 Homepage: https://github.com/ckoval7/post73
 Description: $TAGLINE
  A mail program for Winlink that works over a radio. It includes the ARDOP

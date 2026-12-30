@@ -222,6 +222,10 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	m_connect->setMinimumWidth(116);
 	m_find = new QPushButton(tr("Find a gateway"));
 	m_find->setProperty("big", true);
+	m_skip = new QPushButton(tr("Skip this gateway"));
+	m_skip->setProperty("big", true);
+	m_skip->setToolTip(tr("Go on to the next gateway"));
+	m_skip->hide();
 	m_note = new QLabel;
 	m_note->setProperty("role", "caption");
 	m_note->setWordWrap(true);
@@ -229,6 +233,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	buttons->setSpacing(12);
 	buttons->addWidget(m_connect);
 	buttons->addWidget(m_find);
+	buttons->addWidget(m_skip);
 	buttons->addWidget(m_note, 1);
 
 	auto *right = new QVBoxLayout;
@@ -251,6 +256,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 			emit stopPressed();
 	});
 	connect(m_find, &QPushButton::clicked, this, &RadioPanel::findPressed);
+	connect(m_skip, &QPushButton::clicked, this, &RadioPanel::skipPressed);
 	connect(m_gateway, &QComboBox::activated, this, [this](int i) {
 		if (i == m_gateways.size()) {
 			m_gateway->setCurrentIndex(m_gateways.isEmpty() ? -1 : 0);
@@ -279,6 +285,8 @@ void RadioPanel::clearLevel()
 	m_shown = -90;
 	static_cast<LevelBar *>(m_bar)->set(0, Qt::transparent);
 	m_levelText->clear();
+	m_levelText->setToolTip({});
+	m_bar->setToolTip({});
 	m_lastText = 0;
 }
 
@@ -291,7 +299,7 @@ void RadioPanel::setLevel(float, float peak)
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	if (now - m_lastText >= 700) {
 		m_lastText = now;
-		QString words = tr("Level is good");
+		QString words = tr("Level is good"), tip;
 		const char *bar = "#2f8a57";
 		const char *text = "#1f6b41";
 		if (m_shown < kQuietDb) {
@@ -299,12 +307,16 @@ void RadioPanel::setLevel(float, float peak)
 			bar = "#8a6100";
 			text = "#7a5600";
 		} else if (m_shown > kLoudDb) {
-			words = tr("Too loud");
+			words = tr("Too loud. Turn down radio audio.");
+			tip = tr("Turn down the audio output level on your radio first. If it's still "
+				 "too loud, turn down the input level on your computer.");
 			bar = "#b3261e";
 			text = "#b3261e";
 		}
 		m_barColour = QColor(bar);
 		m_levelText->setText(words);
+		m_levelText->setToolTip(tip);
+		m_bar->setToolTip(tip);
 		m_levelText->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600; color: %1").arg(text));
 	}
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
@@ -349,6 +361,14 @@ void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 	m_gateway->setEnabled(idle);
 	m_what->setEnabled(idle);
 	m_find->setEnabled(idle);
+}
+
+/* In the place of Find a gateway, which can't be used during a call. */
+void RadioPanel::setSkip(bool shown, bool on)
+{
+	m_find->setVisible(!shown);
+	m_skip->setVisible(shown);
+	m_skip->setEnabled(on);
 }
 
 void RadioPanel::setSignals(const QString &received, const QString &reported, bool talking)

@@ -516,6 +516,8 @@ void Station::readModem()
 		else if (line.startsWith("fault:"))
 			m_problem = tr("Post73 lost contact with the radio. Check the connection");
 
+		if (line.contains("[host] STATUS POOR LINK"))
+			emit poorLink();
 		if (line.startsWith("host: listening") || line.startsWith("radio: ready"))
 			rigIsUp();
 	}

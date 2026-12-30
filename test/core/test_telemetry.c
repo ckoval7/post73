@@ -27,9 +27,9 @@ static void test_tlm_hello(void **state)
 	uint16_t bins = 0, first = 0;
 	float hz = 0.0f;
 	assert_true(ardop_tlm_parse_hello(buf, sizeof(buf), &bins, &first, &hz));
-	assert_int_equal(bins, ARDOP_BUSY_MAG_BINS);
-	assert_int_equal(first, ARDOP_BUSY_FIRST_BIN);
-	assert_true(hz > 11.7f && hz < 11.8f);
+	assert_int_equal(bins, ARDOP_SPECTRUM_BINS);
+	assert_int_equal(first, ARDOP_SPECTRUM_FIRST_BIN);
+	assert_true(hz == ARDOP_SPECTRUM_BIN_HZ);
 
 	/* A short buffer is "not yet", not a misparse. */
 	assert_false(ardop_tlm_parse_hello(buf, 4, &bins, &first, &hz));
@@ -45,21 +45,21 @@ static void test_tlm_spectrum_roundtrip(void **state)
 {
 	(void)state;
 
-	float mag[ARDOP_BUSY_MAG_BINS];
-	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+	float mag[ARDOP_SPECTRUM_BINS];
+	for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 		mag[i] = (float)i * 1.5f;
 
 	uint8_t buf[ARDOP_TLM_MAX_RECORD];
 	ardop_telemetry in = {.kind = ARDOP_TLM_SPECTRUM, .mag = mag};
 	size_t n = ardop_tlm_encode(&in, buf, sizeof(buf));
-	assert_int_equal(n, ARDOP_TLM_HEADER_LEN + ARDOP_BUSY_MAG_BINS * 4);
+	assert_int_equal(n, ARDOP_TLM_HEADER_LEN + ARDOP_SPECTRUM_BINS * 4);
 
 	static ardop_tlm_decoded out;
 	size_t consumed = 0;
 	assert_true(ardop_tlm_parse(buf, n, &out, &consumed));
 	assert_int_equal(consumed, n);
 	assert_int_equal(out.rec.kind, ARDOP_TLM_SPECTRUM);
-	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+	for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 		assert_true(out.rec.mag[i] == mag[i]);
 
 	/* One byte short of the whole record is incomplete, not corrupt. */
@@ -258,7 +258,7 @@ static void test_tlm_encode_refuses_short_buffer(void **state)
 {
 	(void)state;
 
-	float mag[ARDOP_BUSY_MAG_BINS] = {0};
+	float mag[ARDOP_SPECTRUM_BINS] = {0};
 	uint8_t small[16];
 	ardop_telemetry in = {.kind = ARDOP_TLM_SPECTRUM, .mag = mag};
 	assert_int_equal(ardop_tlm_encode(&in, small, sizeof(small)), 0);

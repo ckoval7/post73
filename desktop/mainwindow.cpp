@@ -22,6 +22,8 @@
 #include "mapwindow.h"
 #include "sessionwords.h"
 #include "settingsdialog.h"
+#include "updates.h"
+#include "weatherwindow.h"
 
 extern "C" {
 #include "codec/frame.h"
@@ -48,6 +50,8 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_forms = new MailForms(m_settings, m_pat, m_mail, this);
 	m_mailActions = new MailActions(m_settings, m_pat, m_mail, m_forms, this);
 	m_status = new StationStatus(statusBar());
+	m_updates = new Updates(m_settings, QStringLiteral(APP_VERSION), this);
+	connect(m_updates, &Updates::logged, m_station, &Station::note);
 
 	m_map = std::make_unique<MapWindow>(m_pat, &m_log);
 	m_map->useSettings(m_settings);
@@ -88,6 +92,7 @@ void MainWindow::buildMenus()
 	m_book->setIcon(icon("contacts"));
 	tools->addSeparator();
 	add(tools, tr("&Request weather and bulletins\u2026"), [this] { m_forms->request(); });
+	add(tools, tr("Open a &weather file\u2026"), [this] { WeatherWindow::openFile(m_settings, this); });
 	add(tools, tr("Send &position report\u2026"), [this] { m_forms->sendPosition(); });
 	add(tools, tr("&Delete a position report\u2026"), [this] { m_forms->deletePosition(); });
 	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { m_mailActions->messageLog(); });
@@ -97,6 +102,8 @@ void MainWindow::buildMenus()
 	    [] { QDesktopServices::openUrl(QUrl::fromLocalFile(Files::path(QString()))); });
 
 	QMenu *help = menuBar()->addMenu(tr("&Help"));
+	add(help, tr("&Check for updates\u2026"), [this] { m_updates->checkNow(); });
+	help->addSeparator();
 	add(help, tr("&About Post73"), [this] { showAbout(this); });
 }
 
@@ -158,6 +165,7 @@ void MainWindow::buildRadioMenu()
 	QMenu *radio = menuBar()->addMenu(tr("&Radio"));
 	m_connectAct = add(radio, tr("&Connect"), [this] { connectNow(); }, QKeySequence("F9"));
 	m_stopAct = add(radio, tr("&Stop"), [this] { m_session->stop(); }, QKeySequence("Ctrl+."));
+	m_skipAct = add(radio, tr("S&kip this gateway"), [this] { m_session->skip(); }, QKeySequence("Ctrl+K"));
 	radio->addSeparator();
 	m_findAct = add(radio, tr("&Find a gateway\u2026"), [this] { findGateway(); }, QKeySequence("Ctrl+G"));
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
@@ -246,6 +254,7 @@ void MainWindow::connectSession()
 {
 	connect(m_panel, &RadioPanel::connectPressed, this, &MainWindow::connectNow);
 	connect(m_panel, &RadioPanel::stopPressed, m_session, &Session::stop);
+	connect(m_panel, &RadioPanel::skipPressed, m_session, &Session::skip);
 	connect(m_panel, &RadioPanel::findPressed, this, &MainWindow::findGateway);
 	connect(m_panel, &RadioPanel::headersFirstChanged, this, [this](bool on) {
 		m_settings.headersFirst = on;
@@ -333,12 +342,12 @@ void MainWindow::begin()
 		if (!m_settings.complete()) {
 			setModem(false, tr("Not set up"));
 			m_mail->reader()->explain(tr("To get started, enter your callsign in File > Settings."));
-			return;
 		}
 	} else {
 		applySettings();
 		m_map->restore();
 	}
+	m_updates->checkQuietly();   /* Last, so that it doesn't come up under the guided setup. */
 }
 
 void MainWindow::editSettings(bool guided)
@@ -508,6 +517,7 @@ void MainWindow::onFrequency(quint64 hz)
 	m_hz = hz;
 	m_session->setFrequency(hz);
 	m_panel->setFrequency(hz);
+	m_map->setFrequency(hz);
 }
 
 void MainWindow::onPatReady(bool ready)
@@ -600,6 +610,7 @@ void MainWindow::updateSession()
 {
 	const SessionState &s = m_session->state();
 	m_panel->setSession(s.phase, m_session->canConnect(), s.internet);
+	m_panel->setSkip(m_session->canSkip() || s.skipping, m_session->canSkip());
 	enableActions();
 
 	const SessionWords words = SessionWords::of(s, m_waiting, m_settings.callsign);
@@ -638,6 +649,7 @@ void MainWindow::enableActions()
 		m_finder->setRadio(m_session->canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
 	m_connectAct->setEnabled(idle && m_session->canConnect());
 	m_stopAct->setEnabled(!idle);
+	m_skipAct->setEnabled(m_session->canSkip());
 	m_internetAct->setEnabled(idle && m_pat->ready());
 	m_findAct->setEnabled(idle && m_pat->ready());
 	m_enterAct->setEnabled(idle);

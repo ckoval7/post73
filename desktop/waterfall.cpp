@@ -13,6 +13,9 @@ constexpr int kAxis = 18;           /* Height of the frequency labels. */
 constexpr float kSpanHz = 3000.0f;
 constexpr float kRangeDb = 45.0f;
 constexpr int kHistory = 2160;      /* Enough for the height of a 4K screen. */
+constexpr float kSilentDb = 26.0f;  /* Rounding to 16 bits stays below this. */
+constexpr float kBelowBand = 12.0f;
+constexpr int kStretch = 40;        /* Bins, about 230 Hz: wider than a carrier. */
 const QColor kGround(0x0d, 0x24, 0x36);
 
 /* Navy to pale yellow. Brightness rises all the way, so stronger always reads
@@ -30,6 +33,13 @@ QRgb colour(float t)
 	auto mix = [&](int c) { return int(stops[i][c] + u * (stops[i + 1][c] - stops[i][c])); };
 	return qRgb(mix(1), mix(2), mix(3));
 }
+
+float lowerQuartile(QVector<float> v)
+{
+	const auto at = v.begin() + v.size() / 4;
+	std::nth_element(v.begin(), at, v.end());
+	return *at;
+}
 }
 
 Waterfall::Waterfall(QWidget *parent) : QWidget(parent)
@@ -46,6 +56,7 @@ void Waterfall::setGeometryOf(int bins, int firstBin, float binHz)
 	m_img.fill(kGround);
 	m_rows = 0;
 	m_haveFloor = false;
+	m_floor = kSilentDb;
 	update();
 }
 
@@ -54,9 +65,46 @@ void Waterfall::setMessage(const QString &text)
 	m_message = text;
 	m_rows = 0;
 	m_haveFloor = false;
+	m_floor = kSilentDb;
 	if (!m_img.isNull())
 		m_img.fill(kGround);
 	update();
+}
+
+/* Levels follow a slowly tracked noise floor, because what counts as loud
+ * depends on each radio's audio level. It rises slowly, so a long transmission
+ * does not fade into the background.
+ *
+ * A narrow receive filter leaves little or nothing outside it. Taken for the
+ * noise floor, that would paint the noise inside the filter as bright as any
+ * signal, so two things keep the floor up:
+ * - bins the filter has silenced completely are left out, and
+ * - where they still hold some noise of their own, as with a sound card, the
+ *   floor stays within kBelowBand of the loudest wide stretch. */
+void Waterfall::followLevels(const QVector<float> &db)
+{
+	QVector<float> live;
+	for (float v : db)
+		if (v > kSilentDb)
+			live.append(v);
+	if (live.size() < kStretch)
+		return;     /* Muted. The noise comes back at the level it had. */
+
+	const float quiet = lowerQuartile(live);
+	float band = quiet;
+	for (int i = 0; i + kStretch <= db.size(); i += kStretch / 4)
+		band = std::max(band, lowerQuartile(db.mid(i, kStretch)));
+
+	if (!m_haveFloor) {
+		m_quiet = quiet;
+		m_band = band;
+	} else {
+		m_quiet += (quiet > m_quiet ? 0.02f : 0.25f) * (quiet - m_quiet);
+		/* Slower still, because a strong signal is a loud stretch too. */
+		m_band += (band > m_band ? 0.003f : 0.25f) * (band - m_band);
+	}
+	m_haveFloor = true;
+	m_floor = std::max(m_quiet, m_band - kBelowBand);
 }
 
 void Waterfall::addRow(const SpectrumRow &row)
@@ -68,17 +116,7 @@ void Waterfall::addRow(const SpectrumRow &row)
 	for (int i = 0; i < n; i++)
 		db[i] = 10.0f * std::log10(row.mag[i] + 1.0f);
 
-	/* Levels follow a slowly tracked noise floor, because what counts as
-	 * loud depends on each radio's audio level. It rises slowly, so a long
-	 * transmission does not fade into the background. */
-	QVector<float> sorted = db;
-	std::nth_element(sorted.begin(), sorted.begin() + n / 4, sorted.end());
-	const float quiet = sorted[n / 4];
-	if (!m_haveFloor)
-		m_floor = quiet;
-	else
-		m_floor += (quiet > m_floor ? 0.02f : 0.25f) * (quiet - m_floor);
-	m_haveFloor = true;
+	followLevels(db);
 
 	uchar *bits = m_img.bits();
 	const qsizetype stride = m_img.bytesPerLine();

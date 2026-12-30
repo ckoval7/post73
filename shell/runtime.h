@@ -9,6 +9,7 @@
 #include "codec/rs.h"
 #include "link/link.h"
 #include "modem/busy.h"
+#include "modem/spectrum.h"
 #include "modem/demodulate.h"
 #include "modem/modulate.h"
 #include "shell/capture.h"
@@ -151,9 +152,10 @@ typedef struct {
 	 * no constellation is gathered, so a headless daemon pays nothing. */
 	ardop_telemetry_fn tlm_fn;
 	void *tlm_ctx;
-	int16_t tlm_accum[ARDOP_BUSY_WINDOW]; /* own accumulator: see feed_busy. */
+	float tlm_window[ARDOP_SPECTRUM_WINDOW];
+	int16_t tlm_accum[ARDOP_SPECTRUM_WINDOW]; /* own accumulator: see feed_busy. */
 	size_t tlm_accum_len;
-	float tlm_mag[ARDOP_BUSY_MAG_BINS];   /* scratch for one spectrum row. */
+	float tlm_mag[ARDOP_SPECTRUM_BINS];   /* scratch for one spectrum row. */
 	int16_t tlm_phase[ARDOP_TLM_MAX_POINTS];
 	int16_t tlm_pmag[ARDOP_TLM_MAX_POINTS];
 	int16_t last_sn;      /* last frame's S/N, for the status mirror. */

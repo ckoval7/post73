@@ -39,6 +39,8 @@ public:
 	bool currentGateway(Gateway *g) const;
 	void setHeadersFirst(bool on);
 	void setSession(Session s, bool canConnect, bool internet = false);
+	/** @p shown while there are gateways to go on to, and @p on while one can be skipped. */
+	void setSkip(bool shown, bool on);
 	/** Empty where not known. @p talking when they are about a station in contact with this one. */
 	void setSignals(const QString &received, const QString &reported, bool talking);
 	/** With no headline, the choice of gateway comes back. */
@@ -49,6 +51,7 @@ signals:
 	void connectPressed();
 	void stopPressed();
 	void findPressed();
+	void skipPressed();
 	void headersFirstChanged(bool on);
 
 protected:
@@ -66,7 +69,7 @@ private:
 	int m_leastHeight = 0;      /* Before anything has grown. */
 	double m_scale = 0;
 	QComboBox *m_gateway, *m_what;
-	QPushButton *m_connect, *m_find;
+	QPushButton *m_connect, *m_find, *m_skip;
 	QList<Gateway> m_gateways;
 	Session m_session = Session::None;
 	QColor m_barColour;

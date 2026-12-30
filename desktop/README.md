@@ -100,6 +100,19 @@ automatically tries other gateways. By default, it stays on the same band,
 searches within 1000 miles and makes up to 3 calls per gateway. You can
 change these settings in File > Settings > Calling.
 
+Post73 also moves on when a gateway answers but the link is lost before the
+session finishes. With ARDOP, it doesn't wait for a poor link to die. The modem
+hangs up when fewer than 128 bytes got through in the last 2
+minutes and most data frames failed (`POORTIMEOUT` in
+`docs/Host_Interface_Commands.md`). Mail that didn't get through stays in the
+outbox for the next gateway. If you called a gateway by typing in its callsign,
+Post73 hangs up but doesn't call anyone else.
+
+While Post73 is calling gateways in turn, press Skip this gateway (Ctrl+K) to go
+straight to the next one. It works while Post73 is calling, while it waits for a
+clear channel, and after a gateway answers. Skipping doesn't count against the
+gateway the next time Post73 picks who to call.
+
 In `gateways.cpp`, `gatewaysToTry()` sorts the remaining gateways in this order.
 
 1. Favorites come first.
@@ -122,7 +135,7 @@ If you use Radio > Enter a station, Post73 calls only the station you enter.
 ## The map
 
 In Find a gateway, the same filters apply to the map and the list.
-You can use the map offline because `gatewaymap.*` draws the outlines included
+You can use the map offline because `worldmap.*` draws the outlines included
 with Post73. The azimuthal equidistant projection preserves distances and
 bearings from your station. Each dot represents one gateway. Click it to
 select the most promising frequency for that gateway from the filtered list.
@@ -135,6 +148,12 @@ a green line while you're connected, and then a check mark or a cross for how it
 The marks stay until the next time you connect. If a station that calls you isn't on the
 gateway list, the window says so, because Post73 doesn't know where it is.
 
+The window shows the gateways on your radio's band, and it changes bands when your radio
+does. If you pick a band yourself, or "All bands", it stays on your pick until you choose
+"Radio's band" again. If Post73 loses the radio, the map stays on the last band. Until
+Post73 knows the frequency, or when it's outside the ham bands, "Radio's band" shows every
+band.
+
 `map/world.bin` is made by `tools/build-map-data.py` from
 [Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
 public domain.
@@ -145,6 +164,26 @@ Choose Radio > Get mail over the internet to connect to Winlink's servers
 through Pat over telnet. You don't need a radio or modem. To use a different
 server, change `cms` in `settings.json`. As on the air, the connection isn't
 encrypted. Pat uses your account password only to answer a challenge.
+
+## Checking for updates
+
+When Post73 starts, it asks <https://post73.fieldday.tools/api/v1/update> for the newest
+version. If there is one, you can open its download page, wait until later or ignore that
+version. Post73 doesn't mention an ignored version again at startup, but it does tell you about
+the next one. If the check fails, you won't see a message, only a line in Tools > Live log.
+Help > Check for updates always tells you how the check went, and shows a version you ignored.
+
+Post73 sends its own version number with the request and nothing about you or your station.
+It doesn't download or install updates by itself.
+
+The server answers with JSON. `summary` is optional plain text, and Post73 ignores fields it
+doesn't know. `version` has only numbers and dots, and `url` has to start with `https`.
+
+    {"version": "0.6.0",
+     "url": "https://github.com/ckoval7/post73/releases/tag/v0.6.0",
+     "summary": "One or two sentences about what's new."}
+
+To test with another server, change `update_url` in `settings.json`.
 
 ## Station ID
 
@@ -185,6 +224,18 @@ reply form, you can choose that when you click Reply.
 Tools > Request weather and bulletins writes a message to Saildocs (GRIB files) or
 to Winlink's `INQUIRY` address (the catalog). Only a few catalog names are built in.
 Asking for `LIST` gets the rest, and any name can be added. The answers come as mail.
+
+When a GRIB file arrives, "Show the weather map" in the message opens it in a window of
+its own (`weatherwindow.*`). You'll see a map with the wind, pressure and whatever else you
+asked for, and a table with the forecast for your station. Click the map to see the forecast
+for another place. You can still save the file and open it in another program. The map uses the
+outlines that come with Post73, so you don't need the internet.
+
+Tools > Open a weather file opens a GRIB file from your computer in the same window.
+
+`grib.*` reads the files Saildocs sends: GRIB 1, on a latitude and longitude grid,
+with simple packing. It doesn't read GRIB 2. It shows wind, pressure, rain, temperature,
+clouds and wave height, and leaves out anything else in the file.
 
 Tools > Send position report writes to `QTH`. You can give your grid square, or
 your latitude and longitude if you want to be more exact. Post73 shows you the
@@ -260,6 +311,9 @@ replace with their own build.
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
 | `gatewaymap.*`, `projection.h` | The map itself |
 | `mapwindow.*` | The map in its own window, with live calls |
+| `worldmap.*` | The coasts and borders under both maps, with zoom and drag |
+| `grib.*` | Reads weather files |
+| `weathermap.*`, `weatherwindow.*` | The weather map, and its window with the forecast |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders Pat doesn't list |
 | `mailforms.*`, `formsdialog.*` | Winlink forms, requests and position reports |
@@ -268,8 +322,9 @@ replace with their own build.
 | `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `patprompts.*`, `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
+| `updates.*` | Checking for a newer version |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
-| `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
+| `test/` | Checks that run without a screen: `-DBUILD_TESTING=ON`, then `QT_QPA_PLATFORM=offscreen ctest` |
 | `style.qss` | Colors and sizes |
 
 Levels, spectrum and channel state come from the modem's telemetry port, using

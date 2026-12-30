@@ -8,7 +8,7 @@
 
 /* Only the spectrum geometry is needed, so a display can link this format
  * without dragging in the protocol headers. */
-#include "modem/busy.h"
+#include "modem/spectrum.h"
 
 /**
  * @file telemetry.h
@@ -42,7 +42,7 @@
 #define ARDOP_TLM_MAGIC 0x4D4C5441u
 
 /** @brief Wire format version. Bumped on any incompatible layout change. */
-#define ARDOP_TLM_VERSION 1u
+#define ARDOP_TLM_VERSION 2u
 
 /** @brief Bytes in the stream hello. */
 #define ARDOP_TLM_HELLO_LEN 16
@@ -87,7 +87,7 @@ typedef struct {
 	ardop_tlm_kind kind;
 
 	/* SPECTRUM. */
-	const float *mag;       /**< ::ARDOP_BUSY_MAG_BINS power magnitudes. */
+	const float *mag;       /**< ::ARDOP_SPECTRUM_BINS power magnitudes. */
 
 	/*
 	 * CONSTELLATION.
@@ -173,7 +173,7 @@ typedef void (*ardop_telemetry_fn)(void *ctx, const ardop_telemetry *t);
  * @brief Write the stream hello a consumer reads first.
  *
  * Carries the magic, the version, and the spectrum geometry
- * (::ARDOP_BUSY_MAG_BINS, ::ARDOP_BUSY_FIRST_BIN, ::ARDOP_BUSY_BIN_HZ) so a
+ * (::ARDOP_SPECTRUM_BINS, ::ARDOP_SPECTRUM_FIRST_BIN, ::ARDOP_SPECTRUM_BIN_HZ) so a
  * display can label a frequency axis from the stream rather than from a
  * hardcoded copy of the modem's constants.
  *
@@ -202,7 +202,7 @@ size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap);
  */
 typedef struct {
 	ardop_telemetry rec;   /**< The record; its pointers address the below. */
-	float mag[ARDOP_BUSY_MAG_BINS];
+	float mag[ARDOP_SPECTRUM_BINS];
 	int16_t phase_mrad[ARDOP_TLM_MAX_POINTS];
 	int16_t point_mag[ARDOP_TLM_MAX_POINTS];
 	char from[ARDOP_TLM_CALL_LEN + 1];

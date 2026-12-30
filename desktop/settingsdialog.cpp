@@ -293,7 +293,7 @@ void SettingsDialog::radioChanged()
 QWidget *SettingsDialog::callingPage()
 {
 	const Settings &s = m_base;
-	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer, call the &next one"));
+	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer or the link fails, call the &next one"));
 	m_tryNext->setChecked(s.tryNext);
 	m_anyBand = new QComboBox;
 	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});
@@ -338,8 +338,8 @@ QWidget *SettingsDialog::callingPage()
 	f->addRow(tr("&Calls per gateway"), m_tryCalls);
 	auto *about = hint(tr("Post73 tries your favorites first, then ranks other gateways by "
 			      "distance, time of day and past replies. It skips gateways off the air "
-			      "at this hour and channels that stay busy. It stops when a gateway "
-			      "answers, it runs out of gateways or you choose Stop calling."));
+			      "at this hour and channels that stay busy. It stops when a session "
+			      "goes through, it runs out of gateways or you choose Stop calling."));
 	about->setMinimumHeight(76);
 	f->addRow(about);
 	auto *antenna = hint(tr("The radio retunes and transmits automatically on each band you "
@@ -455,8 +455,9 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 	if (up) {
 		m_stateText->setText(tr("Connected"));
 		m_checkHint->setText(
-			tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
-			   "your radio or computer until the level is good. Post73 won't transmit."));
+			tr("Turn the dial and check that the frequency here follows. Adjust the receive level "
+			   "until it's good. If it's too loud, turn down your radio's audio output first, "
+			   "then your computer's input. Post73 won't transmit."));
 		return;
 	}
 	m_stateText->setText(problem.isEmpty() ? tr("Connecting\u2026") : problem);

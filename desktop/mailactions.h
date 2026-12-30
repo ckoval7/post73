@@ -27,6 +27,7 @@ public:
 	void saveMessage();
 	void printMessage();
 	void saveAttachment(const QString &name);
+	void showWeather(const QString &name);
 	void addSender();
 
 	QString newFolder();

@@ -17,7 +17,7 @@
  */
 
 /*
- * Queue depth. A spectrum row is ~830 bytes at ~11.7/s and a constellation
+ * Queue depth. A spectrum row is ~1.7 kB at ~11.7/s and a constellation
  * snapshot up to ~8 kB per frame, so 256 kB is a few seconds of slack: enough
  * to ride out a display repainting or a scheduler hiccup, small enough that a
  * consumer which has genuinely stopped is noticed rather than buffered forever.

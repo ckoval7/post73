@@ -77,6 +77,8 @@ Settings Settings::load()
 	s.debugLog = o["debug_log"].toBool();
 	s.showMap = o["show_map"].toBool(s.showMap);
 	s.cms = o["cms"].toString(s.cms);
+	s.updateUrl = o["update_url"].toString(s.updateUrl);
+	s.ignoredVersion = o["ignored_version"].toString();
 	s.tryNext = o["try_next"].toBool(s.tryNext);
 	s.anyBand = o["any_band"].toBool();
 	if (o.contains("try_bands"))
@@ -88,7 +90,7 @@ Settings Settings::load()
 
 void Settings::save() const
 {
-	Files::write(Files::path("settings.json"), QJsonDocument(QJsonObject {
+	QJsonObject o {
 		{"callsign", callsign},
 		{"locator", locator},
 		{"radio", kRadioKeys[int(radio)]},
@@ -113,12 +115,17 @@ void Settings::save() const
 		{"debug_log", debugLog},
 		{"show_map", showMap},
 		{"cms", cms},
+		{"ignored_version", ignoredVersion},
 		{"try_next", tryNext},
 		{"any_band", anyBand},
 		{"try_bands", QJsonArray::fromStringList(tryBands)},
 		{"try_calls", tryCalls},
 		{"try_km", tryKm},
-	}));
+	};
+	/* Left out as a rule, so that a later version can use another address. */
+	if (updateUrl != Settings().updateUrl)
+		o["update_url"] = updateUrl;
+	Files::write(Files::path("settings.json"), QJsonDocument(o));
 }
 
 bool Settings::validCallsign(const QString &s)

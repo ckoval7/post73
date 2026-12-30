@@ -55,6 +55,8 @@ typedef enum {
 typedef struct {
 	int last_start;             /**< Bin range of the previous call (intLastStart). */
 	int last_stop;              /**< (intLastStop). */
+	int last_low;               /**< Search range before filtered edges are cut. */
+	int last_high;
 	int busy_on_count;          /**< Consecutive busy detections (intBusyOnCnt). */
 	int busy_off_count;         /**< Consecutive idle detections (intBusyOffCnt). */
 	bool last_busy;             /**< Last reported busy state (blnLastBusy). */
@@ -144,7 +146,8 @@ void ardop_busy_spectrum(const float *window, const int16_t *samples,
  * @brief Decide busy from an already-computed spectrum.
  *
  * The back end of ::ardop_busy_analyze: derives the tuning-line search range
- * from the bandwidth and tuning range, then calls ardop_busy_detect. Pair with
+ * from the bandwidth and tuning range, leaves out edges that the radio's receive
+ * filter has silenced, then calls ardop_busy_detect. Pair with
  * ardop_busy_spectrum() when the spectrum is wanted for another purpose too.
  *
  * @param b            Detector state, updated in place.

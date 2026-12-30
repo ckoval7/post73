@@ -27,6 +27,7 @@
 class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
+class Updates;
 class QSplitter;
 
 /**
@@ -85,6 +86,7 @@ private:
 	PatClient *m_pat;
 	TelemetryClient *m_telemetry;
 	Session *m_session;
+	Updates *m_updates;
 	MailView *m_mail;
 	MailForms *m_forms;
 	MailActions *m_mailActions;
@@ -101,7 +103,7 @@ private:
 	QAction *m_write, *m_form, *m_book;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
 		*m_printAct = nullptr, *m_addSender;
-	QAction *m_connectAct, *m_stopAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct,
+	QAction *m_connectAct, *m_stopAct, *m_skipAct, *m_findAct, *m_enterAct, *m_settingsAct, *m_guideAct, *m_internetAct,
 		*m_answerAct;
 
 	bool m_patUp = false, m_modemUp = false;
