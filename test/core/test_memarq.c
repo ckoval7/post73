@@ -325,6 +325,68 @@ static void test_stale_accumulator_is_discarded(void **state)
 	}
 }
 
+/* Add a steady tone, twice as strong as the signal, to part of a frame. */
+static void add_tone(int16_t *x, size_t from, size_t to, double hz)
+{
+	for (size_t i = from; i < to; i++) {
+		double v = x[i] * 0.3 + 9000 * sin(6.283185307 * hz * (double)i
+						   / 12000);
+		x[i] = (int16_t)lrint(v);
+	}
+}
+
+/* A clean copy is read even when the copies before it were spoiled. */
+static void test_clean_repeat_after_spoiled_ones(void **state)
+{
+	(void)state;
+	static const uint8_t types[] = {0x4D, 0x50, 0x52, 0x54};
+	static int16_t clean[ARDOP_MOD_MAX_SAMPLES];
+	static int16_t bad[ARDOP_MOD_MAX_SAMPLES];
+	static struct rig r;
+
+	for (size_t t = 0; t < sizeof(types); t++) {
+		size_t n = modulate(types[t], kPayload, 32, clean,
+				    ARDOP_MOD_MAX_SAMPLES);
+		uint64_t now = 1000000;
+
+		rig_init(&r);
+		memcpy(bad, clean, n * sizeof(*bad));
+		/* Leave the leader and the frame type alone. */
+		add_tone(bad, 6000, n, 1650);
+		add_tone(bad, 6000, n, 1350);
+		for (int i = 0; i < 6; i++)
+			assert_false(push_copy(&r, bad, n, &now));
+		assert_true(push_copy(&r, clean, n, &now));
+	}
+}
+
+/* A 600 baud frame has three parts. One read from an earlier copy stays as it
+ * was, even if the repeat is spoiled just there. */
+static void test_parts_from_different_copies(void **state)
+{
+	(void)state;
+	static int16_t clean[ARDOP_MOD_MAX_SAMPLES];
+	static int16_t bad[ARDOP_MOD_MAX_SAMPLES];
+	static uint8_t payload[600];
+	static struct rig r;
+	uint64_t now = 1000000;
+
+	for (size_t i = 0; i < sizeof(payload); i++)
+		payload[i] = (uint8_t)(i * 7);
+	size_t n = modulate(0x7A, payload, sizeof(payload), clean,
+			    ARDOP_MOD_MAX_SAMPLES);
+	size_t half = n / 2;
+
+	rig_init(&r);
+	memcpy(bad, clean, n * sizeof(*bad));
+	add_tone(bad, half, n, 1500);
+	assert_false(push_copy(&r, bad, n, &now));
+	memcpy(bad, clean, n * sizeof(*bad));
+	add_tone(bad, 6000, half / 2 + 3000, 1500);
+	assert_true(push_copy(&r, bad, n, &now));
+	assert_memory_equal(r.demod.payload, payload, sizeof(payload));
+}
+
 int main(void)
 {
 	ardop_test_setup();
@@ -333,6 +395,8 @@ int main(void)
 		cmocka_unit_test(test_fsk_averaging_beats_no_averaging),
 		cmocka_unit_test(test_clean_frame_decodes_immediately_and_resets),
 		cmocka_unit_test(test_stale_accumulator_is_discarded),
+		cmocka_unit_test(test_clean_repeat_after_spoiled_ones),
+		cmocka_unit_test(test_parts_from_different_copies),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

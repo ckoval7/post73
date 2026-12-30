@@ -1573,6 +1573,51 @@ static void soft_accumulate(ardop_demod *d, int c)
 			       d->soft_llr[c]);
 }
 
+/* Turn a PSK or QAM carrier's phases into bytes. 4FSK already has its bytes. */
+static void decode_symbols(ardop_demod *d, int c)
+{
+	if (d->frame_mod == ARDOP_MOD_4PSK || d->frame_mod == ARDOP_MOD_8PSK) {
+		ardop_decode_psk_char(d, c, d->frame_data[c], d->carrier_ok[c]);
+	} else if (d->frame_mod == ARDOP_MOD_16QAM) {
+		/* The original corrects only carrier 0's phases. */
+		if (c == 0)
+			correct_phase_for_tuning_offset(d->phases[0],
+							d->phases_len, 8);
+		ardop_decode_qam_char(d, c, d->frame_data[c],
+				      d->carrier_ok[c]);
+	}
+}
+
+/*
+ * Try a repeat by itself, before it's averaged with the copies that failed. If
+ * interference spoiled those, the average can stay unreadable long after a clean
+ * copy arrives. What this leaves unread is averaged as if it hadn't been tried.
+ */
+static void read_repeat_alone(ardop_demod *d)
+{
+	short phases[ARDOP_DEMOD_MAX_PSK_SYMBOLS];
+	uint8_t scratch[ARDOP_DEMOD_MAX_CARRIER_BYTES];
+
+	for (int c = 0; c < d->frame_num_car; c++) {
+		/* 4FSK counts its copies for the whole frame. */
+		int counter = d->frame_mod == ARDOP_MOD_4FSK ? 0 : c;
+		short threshold = d->car_mag_threshold[c];
+
+		if (d->carrier_ok[c] || d->marq_count[counter] == 0)
+			continue;
+		memcpy(phases, d->phases[c], sizeof(phases));
+		decode_symbols(d, c);
+		(void)ardop_decode_carrier_rs(d->rs, d->frame_data[c], scratch,
+					      d->frame_data_len, d->frame_rs_len,
+					      d->frame_type, false,
+					      &d->carrier_ok[c]);
+		if (!d->carrier_ok[c]) {
+			memcpy(d->phases[c], phases, sizeof(phases));
+			d->car_mag_threshold[c] = threshold;
+		}
+	}
+}
+
 static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 			  size_t max_events)
 {
@@ -1588,6 +1633,7 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 		return;
 	}
 
+	read_repeat_alone(d);
 	for (int c = 0; c < d->frame_num_car; c++)
 		if (!d->carrier_ok[c])
 			soft_accumulate(d, c);
@@ -1606,37 +1652,22 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 		 * seeded, and phases[]/mags[] are left exactly as demodulated,
 		 * so a single reception takes the identical path it always did.
 		 */
-		if (!d->carrier_ok[c]) {
-			if (d->frame_mod == ARDOP_MOD_16QAM)
-				memarq_accumulate_psk(d, c, true);
-			else if (d->frame_mod == ARDOP_MOD_4PSK
-				 || d->frame_mod == ARDOP_MOD_8PSK)
-				memarq_accumulate_psk(d, c, false);
-			else if (d->frame_mod == ARDOP_MOD_4FSK && c == 0) {
-				/* 4FSK holds one tone stream for the whole
-				 * frame, not one per carrier, so it is folded
-				 * in once and the bytes re-derived from the
-				 * mean before any part is RS-decoded. */
+		if (d->frame_mod == ARDOP_MOD_4FSK) {
+			/* 4FSK holds one tone stream for the whole frame, not
+			 * one per carrier, so it is folded in once, whichever
+			 * parts are missing, and the bytes re-derived from the
+			 * mean before any part is RS-decoded. */
+			if (c == 0) {
 				memarq_accumulate_fsk(d, 0);
 				if (d->marq_count[0] > 1)
 					memarq_redecode_fsk(d);
 			}
+		} else if (!d->carrier_ok[c]) {
+			memarq_accumulate_psk(d, c,
+					      d->frame_mod == ARDOP_MOD_16QAM);
 		}
 
-		if (d->frame_mod == ARDOP_MOD_4PSK
-		    || d->frame_mod == ARDOP_MOD_8PSK)
-			ardop_decode_psk_char(d, c, d->frame_data[c],
-					      d->carrier_ok[c]);
-		else if (d->frame_mod == ARDOP_MOD_16QAM) {
-			/* The original corrects only carrier 0's phases. */
-			if (c == 0)
-				correct_phase_for_tuning_offset(d->phases[0],
-								d->phases_len, 8);
-			ardop_decode_qam_char(d, c, d->frame_data[c],
-					      d->carrier_ok[c]);
-		}
-		/* 4FSK: frame_data[c] was filled while streaming. */
-
+		decode_symbols(d, c);
 		net = ardop_decode_carrier_rs(d->rs, d->frame_data[c],
 					      &d->payload[frame_len],
 					      d->frame_data_len, d->frame_rs_len,
@@ -1812,9 +1843,12 @@ static size_t stream_data(ardop_demod *d, ardop_event *events, size_t nev,
 				part = d->char_index / per_part;
 				off = d->char_index % per_part;
 			}
-			d->frame_data[part][off] = ardop_demod_4fsk_char(
+			uint8_t byte = ardop_demod_4fsk_char(
 				d, start, 1500, d->frame_baud,
 				d->frame_samp_per_sym, tm);
+			/* A part read from an earlier copy keeps its bytes. */
+			if (!d->carrier_ok[part])
+				d->frame_data[part][off] = byte;
 			/* Keep the tone mags for the frame's decode-quality score. */
 			if (d->tone_mags_len + ARDOP_4FSK_CHAR_TONE_MAGS
 			    <= (int)(sizeof d->frame_tone_mags
