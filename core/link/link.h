@@ -39,6 +39,9 @@
 /** Scratch big enough for any single encoded frame the link hands out. */
 #define ARDOP_LINK_OUT_FRAME_MAX 2048
 
+/** Parts the poor-link window is divided into; it is judged after each one. */
+#define ARDOP_LINK_POOR_PARTS 12
+
 /**
  * @brief The link protocol state.
  *
@@ -186,6 +189,13 @@ typedef struct {
 	                             *   opinion, opted into locally: found via a
 	                             *   real field session that needed a human to
 	                             *   notice and disconnect by hand. (IDLETIMEOUT.) */
+	int poor_timeout;           /**< Seconds of a link so poor that hardly any
+	                             *   data gets through before giving up; 0
+	                             *   disables. Not part of the ARDOP spec.
+	                             *   idle_timeout starts over with every good
+	                             *   data frame, so one 32-byte frame a minute
+	                             *   keeps a session going under it. This one
+	                             *   looks at how much got through. (POORTIMEOUT.) */
 	uint8_t fec_frame_type;     /**< Data frame type used for FEC broadcast. */
 	int fec_repeats;            /**< Extra sends of each FEC frame (0..5, FECRepeats). */
 
@@ -235,6 +245,15 @@ typedef struct {
 	uint64_t pending_deadline;  /**< tmrIRSPendingTimeout: auto-abort a stuck pending. */
 	uint64_t stall_deadline;    /**< dttTimeoutTrip + ARQTimeout: give up on silence. */
 	uint64_t idle_deadline;     /**< IdleTimeout: give up on going nowhere. */
+	uint64_t poor_deadline;     /**< End of the current part of the poor-link window. */
+	unsigned poor_parts;        /**< Parts finished since the session began. */
+	struct {
+		uint32_t bytes;     /**< New data delivered, or acknowledged. */
+		uint16_t good;      /**< Data frames that got through. */
+		uint16_t bad;       /**< Data frames that didn't. */
+	} poor[ARDOP_LINK_POOR_PARTS]; /**< The window, a ring indexed by poor_parts. */
+	bool poor_counted;          /**< The outstanding frame's failure is counted: a
+	                             *   NAK came, so the resend isn't another. */
 	uint64_t repeat_deadline;   /**< Next resend of the current repeated frame. */
 	uint16_t repeat_interval_ms;/**< Resend interval while repeating (0 = none). */
 	uint8_t repeat_frame_type;  /**< Frame type to resend on the repeat timer. */

@@ -289,7 +289,7 @@ void SettingsDialog::radioChanged()
 QWidget *SettingsDialog::callingPage()
 {
 	const Settings &s = m_base;
-	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer, call the &next one"));
+	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer or the link is poor, call the &next one"));
 	m_tryNext->setChecked(s.tryNext);
 	m_anyBand = new QComboBox;
 	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});
@@ -334,8 +334,8 @@ QWidget *SettingsDialog::callingPage()
 	f->addRow(tr("&Calls per gateway"), m_tryCalls);
 	auto *about = hint(tr("Post73 tries your favorites first, then ranks other gateways by "
 			      "distance, time of day and past replies. It skips gateways off the air "
-			      "at this hour and channels that stay busy. It stops when a gateway "
-			      "answers, it runs out of gateways or you choose Stop calling."));
+			      "at this hour and channels that stay busy. It stops when a session "
+			      "goes through, it runs out of gateways or you choose Stop calling."));
 	about->setMinimumHeight(76);
 	f->addRow(about);
 	auto *antenna = hint(tr("The radio retunes and transmits automatically on each band you "

@@ -42,6 +42,7 @@ Session::Session(const Settings &s, GatewayLog *log, Station *station, PatClient
 		if (!m_s.idle())
 			m_report.add(l);
 	});
+	connect(m_station, &Station::poorLink, this, [this] { m_poorLink = m_s.answered && !m_s.internet; });
 	m_prompts = new PatPrompts(m_pat, window);
 	connect(m_pat, &PatClient::prompt, this, [this](const QJsonObject &p) {
 		m_prompts->ask(p, m_settings.callsign, m_s.incoming ? m_s.gateway.call : QString(), m_s.trying);
@@ -167,12 +168,12 @@ void Session::prepareToTry()
 	});
 }
 
-/* After a call nobody answered. False when there is nobody left to call. */
+/* After a call nobody answered, or a session on a poor link. False when there is nobody left to call. */
 bool Session::tryNext(bool noAnswer)
 {
 	if (m_busySkip)
 		m_busy++;
-	else if (!noAnswer)
+	else if (!noAnswer && !m_poorLink)
 		return false;              /* Something is wrong here, not there. */
 	/* The list can be long enough for one to have closed since. */
 	while (!m_s.queue.isEmpty() && !m_s.queue.first().openAt(QDateTime::currentDateTime())) {
@@ -182,8 +183,16 @@ bool Session::tryNext(bool noAnswer)
 	}
 	if (m_s.queue.isEmpty() || !canConnect())
 		return false;
-	m_s.tried << SessionState::Tried {m_s.gateway, m_busySkip};
+	using Outcome = SessionState::Outcome;
+	Outcome outcome = Outcome::NoAnswer;
+	if (m_poorLink)
+		outcome = Outcome::PoorLink;
+	else if (m_busySkip)
+		outcome = Outcome::Busy;
+	m_s.tried << SessionState::Tried {m_s.gateway, outcome};
 	m_s.gateway = m_s.queue.takeFirst();
+	m_s.answered = false;
+	m_s.phase = RadioPanel::Session::Calling;
 	tuneAndCall();
 	return true;
 }
@@ -341,6 +350,7 @@ void Session::patGone()
 
 void Session::begin()
 {
+	m_poorLink = false;
 	m_s.progress.clear();
 	m_report.begin();
 	emit result({}, false);
@@ -366,7 +376,10 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 		m_log->record(m_s.gateway, false);
 	if (!m_s.internet)
 		emit called(m_s.gateway, howItWent(m_s, m_busySkip, noAnswer));
-	if (m_s.trying && !answered && !stopped && tryNext(noAnswer))
+	const bool poorLink = !ok && !stopped && m_poorLink;
+	if (poorLink)
+		m_station->note(tr("Hardly any data was getting through from %1, so Post73 ended the session.").arg(m_s.gateway.call));
+	if (m_s.trying && !stopped && (!answered || poorLink) && tryNext(noAnswer))
 		return;
 	const bool triedAll = m_s.trying && !answered && (noAnswer || m_busySkip) && canConnect();
 	if (answered && !m_s.internet)
@@ -390,19 +403,31 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 		m_station->note(report);
 	}
 	if (!ok && !stopped)
-		explainFailure(noAnswer, triedAll, m_report.reason(m_s, why));
+		explainFailure(noAnswer, triedAll,
+			       poorLink ? tr("The link was so poor that hardly any data got through, so Post73 "
+					     "hung up. You can call again or try another gateway.")
+					: m_report.reason(m_s, why));
 }
 
 static void sayNoneAnswered(QMessageBox *b, const SessionState &s, int skippedBusy, int skippedClosed)
 {
-	QStringList about;
+	QStringList about, poor;
+	for (const SessionState::Tried &t : s.tried)
+		if (t.outcome == SessionState::Outcome::PoorLink)
+			poor << t.gateway.call;
+	if (!poor.isEmpty())
+		about << Session::tr("The link was too poor with %1.").arg(poor.join(", "));
 	if (skippedBusy)
 		about << Session::tr("Skipped because the channel stayed busy: %1.").arg(skippedBusy);
 	if (skippedClosed)
 		about << Session::tr("Skipped because the gateways are off the air at this hour: %1.").arg(skippedClosed);
 	about << Session::tr("You can change which gateways Post73 tries in File > Settings.");
-	b->setText(s.called == 1 ? Session::tr("%1 didn't answer. There are no other gateways to try.").arg(s.gateway.call)
-				 : Session::tr("None of the %1 gateways answered.").arg(s.called));
+	if (!poor.isEmpty())
+		b->setText(Session::tr("Post73 called %1 gateways but couldn't finish a session with any of them.").arg(s.called));
+	else if (s.called == 1)
+		b->setText(Session::tr("%1 didn't answer. There are no other gateways to try.").arg(s.gateway.call));
+	else
+		b->setText(Session::tr("None of the %1 gateways answered.").arg(s.called));
 	b->setInformativeText(about.join(' '));
 }
 

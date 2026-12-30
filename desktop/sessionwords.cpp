@@ -100,19 +100,30 @@ RadioPanel::Activity SessionWords::activity(const SessionState &s, const QString
 	}
 	a.headline = tr("Trying gateway %1 of %2").arg(s.tried.size() + 1).arg(s.total);
 	a.detail = detail;
-	QStringList silent, busy, all;
+	QStringList silent, busy, poor, all;
 	for (const SessionState::Tried &t : s.tried) {
+		using Outcome = SessionState::Outcome;
 		a.steps << A::Tried;
-		QStringList &l = t.busy ? busy : silent;
-		l.removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
-		l.prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
-		all << (t.busy ? tr("%1: the channel stayed busy") : tr("%1: no answer")).arg(t.gateway.label());
+		QStringList *l = &silent;
+		QString how = tr("%1: no answer");
+		if (t.outcome == Outcome::Busy) {
+			l = &busy;
+			how = tr("%1: the channel stayed busy");
+		} else if (t.outcome == Outcome::PoorLink) {
+			l = &poor;
+			how = tr("%1: the link was too poor");
+		}
+		l->removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
+		l->prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
+		all << how.arg(t.gateway.label());
 	}
 	a.steps << A::Now;
 	a.steps.append(QList<A::Step>(s.queue.size(), A::Ahead));
 	QStringList about;
 	if (!s.answered && !s.stopped && !s.queue.isEmpty())
 		about << tr("Next is %1.").arg(s.queue.first().call);
+	if (!poor.isEmpty())
+		about << tr("The link was too poor with %1.").arg(poor.join(", "));
 	if (!silent.isEmpty())
 		about << tr("No answer from %1.").arg(silent.join(", "));
 	if (!busy.isEmpty())

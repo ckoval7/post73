@@ -23,7 +23,8 @@ struct SessionState {
 	QString progress;            /**< Of the message going through now. */
 
 	/* Trying one gateway after another. */
-	struct Tried { Gateway gateway; bool busy; };
+	enum class Outcome { NoAnswer, Busy, PoorLink };
+	struct Tried { Gateway gateway; Outcome outcome; };
 	bool trying = false;
 	QList<Gateway> queue;
 	QList<Tried> tried;          /**< Before the one being called now. */
@@ -104,6 +105,7 @@ private:
 	int m_received = 0;          /* From a station that called here. */
 	QString m_calledAt;
 
+	bool m_poorLink = false;     /* The modem gave up on this session. */
 	bool m_busySkip = false;
 	int m_busy = 0, m_closed = 0;   /* How many were skipped, and why. */
 	quint64 m_homeHz = 0;        /* Where the dial was before. */

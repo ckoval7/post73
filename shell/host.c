@@ -516,6 +516,17 @@ static void cmd_idletimeout(const struct request *q)
 	(void)do_number(q, &q->l->idle_timeout, 0, 600);
 }
 
+/*
+ * POORTIMEOUT: seconds of a link so poor that hardly any data gets through
+ * before giving up (link.h's ardop_link::poor_timeout). Like IDLETIMEOUT, not
+ * an ARDOP host command but a local choice, and 0 disables it. Turning it on
+ * takes effect with the next session.
+ */
+static void cmd_poortimeout(const struct request *q)
+{
+	(void)do_number(q, &q->l->poor_timeout, 0, 600);
+}
+
 static const char *cwid_name(const ardop_runtime *rt)
 {
 	if (!rt->want_cwid)
@@ -627,6 +638,7 @@ static const struct {
 	{"LISTEN", cmd_listen},
 	{"MYAUX", cmd_myaux},
 	{"MYCALL", cmd_mycall},
+	{"POORTIMEOUT", cmd_poortimeout},
 	{"PROTOCOLMODE", cmd_protocolmode},
 	{"PURGEBUFFER", cmd_purgebuffer},
 	{"RDY", cmd_rdy},

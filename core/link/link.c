@@ -158,6 +158,7 @@ static void reset_to_disc(ardop_link *l)
 	l->pending_deadline = 0;
 	l->stall_deadline = 0;
 	l->idle_deadline = 0;
+	l->poor_deadline = 0;
 	l->disc_pending = false;
 	l->disc_deadline = 0;
 	l->disc_repeat_count = 0;
@@ -202,6 +203,72 @@ static void arm_idle(ardop_link *l, uint64_t now)
 	if (l->idle_timeout <= 0)
 		return;
 	l->idle_deadline = now + ARDOP_MS_TO_SAMPLES((uint64_t)l->idle_timeout * 1000u);
+}
+
+/* --- giving up on a poor link (poor_timeout, link.h) ---------------------- */
+
+/* The link is poor when fewer than POOR_BYTES of new data got through in the
+ * window, at least POOR_FRAMES data frames failed, and more failed than didn't.
+ * The failures matter: a gateway waiting for its server, or a session with
+ * little to say, also moves few bytes, but over a link that works. The slowest
+ * data modes move several times POOR_BYTES in two minutes when they get through. */
+#define POOR_BYTES 128
+#define POOR_FRAMES 6
+
+/* Length of one part of the window, in samples. */
+static uint64_t poor_part(const ardop_link *l)
+{
+	return ARDOP_MS_TO_SAMPLES((uint64_t)l->poor_timeout * 1000u)
+	       / ARDOP_LINK_POOR_PARTS;
+}
+
+/* Start watching, once a connection completes. */
+static void arm_poor(ardop_link *l, uint64_t now)
+{
+	memset(l->poor, 0, sizeof(l->poor));
+	l->poor_parts = 0;
+	l->poor_deadline = l->poor_timeout > 0 ? now + poor_part(l) : 0;
+}
+
+/* A data frame got through, with @p bytes of new data. */
+static void poor_good(ardop_link *l, int bytes)
+{
+	l->poor[l->poor_parts % ARDOP_LINK_POOR_PARTS].good++;
+	l->poor[l->poor_parts % ARDOP_LINK_POOR_PARTS].bytes += (uint32_t)bytes;
+}
+
+/* A data frame didn't get through. */
+static void poor_bad(ardop_link *l)
+{
+	l->poor[l->poor_parts % ARDOP_LINK_POOR_PARTS].bad++;
+}
+
+/* Finish the parts of the window that are over. True if the link has been poor
+ * for all of it. */
+static bool poor_too_long(ardop_link *l, uint64_t now)
+{
+	if (l->poor_timeout <= 0)
+		return false;            /* Turned off, maybe since it was armed. */
+	while (l->poor_deadline && now >= l->poor_deadline) {
+		uint32_t bytes = 0;
+		unsigned good = 0;
+		unsigned bad = 0;
+		for (size_t i = 0; i < ARDOP_LINK_POOR_PARTS; i++) {
+			bytes += l->poor[i].bytes;
+			good += l->poor[i].good;
+			bad += l->poor[i].bad;
+		}
+		l->poor_parts++;
+		if (l->poor_parts >= ARDOP_LINK_POOR_PARTS && bytes < POOR_BYTES
+		    && bad >= POOR_FRAMES && bad > good) {
+			l->poor_deadline = 0;
+			return true;
+		}
+		memset(&l->poor[l->poor_parts % ARDOP_LINK_POOR_PARTS], 0,
+		       sizeof(l->poor[0]));
+		l->poor_deadline += poor_part(l);
+	}
+	return false;
 }
 
 /*
@@ -679,6 +746,7 @@ static void iss_send_next(ardop_link *l, uint64_t now, ardop_action *actions,
 	if (len <= 0)
 		return;
 	l->outstanding_len = take;
+	l->poor_counted = false;
 	l->state = ARDOP_LINK_ISS;
 
 	ardop_action a = {0};
@@ -740,6 +808,13 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 		return step_host_disconnect(l, now, actions, max);
 	}
 
+	/* poor_timeout: the same way out, for a link that hardly moves any data.
+	 * The host is told why, as it may want to call someone else. */
+	if (poor_too_long(l, now) && !l->disc_pending && l->disc_repeat_count == 0) {
+		notify_host(l, actions, &n, max, "STATUS POOR LINK, ENDING SESSION");
+		return n + step_host_disconnect(l, now, actions + n, max - n);
+	}
+
 	/* A disconnect waiting for our turn. The repeat timer running out is a
 	 * turn: we sent something and no answer came. While receiving there is
 	 * no repeat timer, so a sender that has gone quiet is caught by the
@@ -787,6 +862,10 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 			}
 			l->connect_tries++;
 		}
+		/* Nothing came back for the last copy. */
+		if (l->state == ARDOP_LINK_ISS && !l->poor_counted)
+			poor_bad(l);
+		l->poor_counted = false;
 		ardop_action a = {0};
 		a.kind = ARDOP_ACT_SEND_FRAME;
 		a.frame_type = l->repeat_frame_type;
@@ -900,6 +979,7 @@ static size_t step_iss_conack_rx(ardop_link *l, const ardop_event *ev,
 		iss_begin_sending(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
+		arm_poor(l, now);
 
 		char msg[64];
 		snprintf(msg, sizeof(msg), "CONNECTED %s %d", l->remote.str,
@@ -950,6 +1030,7 @@ static size_t step_iss_data_rx(ardop_link *l, const ardop_event *ev,
 	if (ev->frame_type >= ARDOP_FRAME_DATA_ACK_MIN) {
 		l->ack_ctr++;
 		l->last_data_acked = l->last_data_sent;
+		poor_good(l, l->outstanding_len);
 		tx_dequeue(l, l->outstanding_len);
 		l->outstanding_len = 0;
 		arm_idle(l, now);
@@ -965,6 +1046,8 @@ static size_t step_iss_data_rx(ardop_link *l, const ardop_event *ev,
 	/* DataNAK: gear-shift; resend now only if the mode changed. */
 	if (ev->frame_type <= ARDOP_FRAME_DATA_NAK_MAX) {
 		l->nak_ctr++;
+		poor_bad(l);
+		l->poor_counted = true;
 		l->avg_quality = ardop_quality_avg(
 			l->avg_quality, ardop_quality_from_type(ev->frame_type));
 		gearshift(l);
@@ -1055,6 +1138,7 @@ static size_t step_irs_conack_rx(ardop_link *l, const ardop_event *ev,
 		forget_received(l);
 		arm_stall(l, now);
 		arm_idle(l, now);
+		arm_poor(l, now);
 		l->avg_quality = 0;
 		l->state = ARDOP_LINK_IRS_DATA;
 
@@ -1193,6 +1277,7 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 			return n;
 		}
 		if (!already_delivered(l, ev->frame_type)) {
+			poor_good(l, ev->data_len);
 			deliver_data(l, actions, &n, max, ev->data,
 				     ev->data_len);
 			l->last_data_to_host = ev->frame_type;
@@ -1219,6 +1304,7 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 	    && ardop_frame_is_data(ev->frame_type)) {
 		if (l->state == ARDOP_LINK_IRS_FROM_ISS)
 			l->state = ARDOP_LINK_IRS_DATA;
+		poor_bad(l);
 		send_control(l, actions, &n, max,
 			     ardop_quality_to_nak_type(ev->quality));
 		return n;
@@ -1519,6 +1605,8 @@ void ardop_link_init(ardop_link *l)
 				    * human required to notice and disconnect
 				    * by hand, before this existed. Zero
 				    * disables it entirely (host IDLETIMEOUT). */
+	l->poor_timeout = 120;     /* not inherited -- see poor_timeout's doc
+				    * comment (link.h). */
 	l->last_session_id = 0xFF;   /* none yet; no session uses 0xFF. */
 	l->last_data_to_host = -1;
 	l->last_acked_type = -1;
