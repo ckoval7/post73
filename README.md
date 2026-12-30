@@ -23,7 +23,8 @@ You don't need to install .NET.
 - **Organize your mail** in folders, keep contacts and address groups, and send attachments and smaller copies of photos.
 - **Find a gateway** you're likely to reach. If it doesn't answer, Post73 can try the next one.
 - **Fill out Winlink forms** such as ICS-213, request bulletins, send position reports and keep an ICS-309 log.
-- **Request a weather forecast** by radio and see it on a map, with the wind, rain and pressure expected at your station. You can also open GRIB 1 files from your computer.
+- **Request a weather forecast** by radio and see the wind, rain and pressure forecast for your station on a map.
+- **Open your own weather files.** Post73 reads GRIB 1 files from your computer, but not GRIB 2.
 - **Check the gateway map** for accurate distances and bearings from your station, even when you're offline. You can keep it open in its own window and watch your calls live.
 - **Send and receive mail over the internet** without a radio.
 - **Answer calls** from other stations automatically if you turn this on.
@@ -32,6 +33,10 @@ You don't need to install .NET.
 ![The gateway map during a real session: AF8I doesn't answer, so Post73 calls KB2PCN-8 and connects](docs/gateway-map.gif)
 
 *The gateway map on the air on 20 meters. AF8I doesn't answer, so Post73 calls KB2PCN-8 and connects. We cut most of the waiting.*
+
+![The map shows wind arrows, pressure lines and light rain around the station. A table lists the forecast for each time.](docs/weather-map.png)
+
+*This forecast came in over HF as a 5 KB file. Choose a time in the table to see it on the map, or click the map for the forecast at another place.*
 
 Post73 doesn't yet support tactical addresses, multiple callsigns, message receipts,
 packet, PACTOR, radio-only mail, scheduled connections or spell checking.
@@ -86,6 +91,7 @@ As of December 2026:
 | Mercury | Simulated radios only, on Linux |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
+| Weather map | Wind, pressure and rain worked with a forecast we received over the air. We've tried temperature, clouds and waves only with made-up files. |
 | Linux downloads | They install and start on Debian, Ubuntu and Fedora. We haven't tried them on a real Raspberry Pi. |
 
 Please report problems in [issues](../../issues) and attach `modem.log` from
