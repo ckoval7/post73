@@ -276,9 +276,9 @@ station still hears us as well as it did before.
 
 A receiver that tries harder can also hear things that aren't there, and in a session
 that costs data. So a frame type counts only if it's well ahead of every other type it
-could be and no other session id explains it clearly better, and decoded data has to be close to what was heard as well as pass its CRC.
-`test/core/test_weak.c` checks both. The gains have been measured on simulated paths
-only.
+could be, and if no other session's id fits clearly better. Decoded data has to be close
+to what was heard as well as pass its CRC. `test/core/test_weak.c` checks all of this.
+The gains have been measured on simulated paths only.
 
 To see which receiver found and read each frame, start the modem with `--trace`, or turn
 on "Write a debug log for troubleshooting" in Post73's settings.
