@@ -119,14 +119,18 @@ static size_t noisy_frame(uint8_t type, uint8_t session, double snr_db)
 
 /* What the last frame listen() heard said about the weak receiver, and whether
  * it was one that couldn't be read but looked like a repeat. */
-static bool g_weak_found, g_weak_read, g_bad, g_repeat;
+static bool g_weak_found;
+static bool g_weak_read;
+static bool g_bad;
+static bool g_repeat;
 
 /* Feed n samples; returns how many frames came out, and the last one's type. */
 static int listen(ardop_demod *d, size_t n, uint64_t *now, int *type)
 {
 	int frames = 0;
 
-	g_weak_found = g_weak_read = false;
+	g_weak_found = false;
+	g_weak_read = false;
 	for (size_t off = 0; off < n; off += 1200) {
 		size_t chunk = n - off < 1200 ? n - off : 1200;
 		ardop_event ev[8];
@@ -198,7 +202,8 @@ static void test_weak_receiver_is_credited(void **state)
 	(void)state;
 
 	for (int weak = 0; weak < 2; weak++) {
-		int found = 0, read = 0;
+		int found = 0;
+		int read = 0;
 
 		for (int i = 0; i < 20; i++) {
 			uint64_t now = 1000000;
@@ -208,13 +213,13 @@ static void test_weak_receiver_is_credited(void **state)
 			ardop_demod *d = receiver();
 			size_t n = noisy_frame(0xF4, SESSION, weak ? -11 : 20);
 			listen(d, n, &now, &got);
-			found += g_weak_found;
+			found += g_weak_found ? 1 : 0;
 			assert_false(g_weak_read);   /* An ACK has no data. */
 
 			d = receiver();
 			n = noisy_frame(0x42, SESSION, weak ? -3 : 20);
 			listen(d, n, &now, &got);
-			read += g_weak_read;
+			read += g_weak_read ? 1 : 0;
 		}
 		assert_in_range(found, weak ? 12 : 0, weak ? 20 : 0);
 		assert_in_range(read, weak ? 8 : 0, weak ? 20 : 0);
@@ -290,7 +295,9 @@ static void test_rs_erasures(void **state)
 {
 	(void)state;
 	static ardop_rs rs;
-	uint8_t sent[99], got[99], erased[32];
+	uint8_t sent[99];
+	uint8_t got[99];
+	uint8_t erased[32];
 
 	assert_true(ardop_rs_init(&rs, kRSLens, NUM_RSLENS));
 	for (int i = 0; i < 67; i++)
@@ -345,7 +352,8 @@ static void test_unlikely_corrections_are_refused(void **state)
 {
 	(void)state;
 	enum { DATA = 16, PARITY = 4, TOTAL = DATA + PARITY + 3 };
-	uint8_t block[TOTAL], raw[256];
+	uint8_t block[TOTAL];
+	uint8_t raw[256];
 	float llr[TOTAL * 4 * 4];
 
 	assert_true(ardop_rs_init(&g_rs, kRSLens, NUM_RSLENS));
@@ -384,11 +392,13 @@ static void test_unreadable_repeats_are_known(void **state)
 	static const uint8_t types[] = {0x48, 0x42};
 	static const uint8_t first[16] = "weak signal";
 	enum { DATA_START = LEAD_IN + 22 * 240 };
-	int bad[2] = {0}, repeats[2] = {0};
+	int bad[2] = {0};
+	int repeats[2] = {0};
 
 	for (int i = 0; i < 40; i++) {
 		uint64_t now = 1000000;
-		int got = -1, fresh = i & 1;
+		int got = -1;
+		int fresh = i & 1;
 		uint8_t type = types[i / 2 % 2];
 
 		g_rng = 3000u + (uint64_t)i;
@@ -405,7 +415,7 @@ static void test_unreadable_repeats_are_known(void **state)
 		if (listen(d, n, &now, &got) == 0 || !g_bad)
 			continue;
 		bad[fresh]++;
-		repeats[fresh] += g_repeat;
+		repeats[fresh] += g_repeat ? 1 : 0;
 	}
 	memcpy(g_payload, first, sizeof(first));
 	assert_in_range(bad[0], 5, 20);
@@ -414,36 +424,35 @@ static void test_unreadable_repeats_are_known(void **state)
 	assert_int_equal(repeats[1], 0);
 }
 
-/* Which frames can come depends on whose turn it is. */
+/* How many of ten weak frames are heard while it's our turn, or theirs. */
+static int heard_in_turn(uint8_t type, bool sending)
+{
+	int heard = 0;
+
+	for (int i = 0; i < 10; i++) {
+		uint64_t now = 1000000;
+		int got = -1;
+
+		g_rng = 500u + (uint64_t)i;
+		ardop_demod *d = receiver();
+		d->ft_ctx.sending = sending;
+		d->ft_ctx.receiving = !sending;
+		size_t n = noisy_frame(type, SESSION, -11);
+		heard += listen(d, n, &now, &got);
+	}
+	return heard;
+}
+
+/* Which frames can come depends on whose turn it is: an ACK for the sender, an
+ * IDLE for the receiver. */
 static void test_whose_turn_it_is(void **state)
 {
 	(void)state;
 
-	for (int sending = 0; sending < 2; sending++) {
-		int answers = 0, data = 0;
-
-		for (int i = 0; i < 10; i++) {
-			for (int ack = 0; ack < 2; ack++) {
-				uint64_t now = 1000000;
-				int got = -1;
-
-				g_rng = 500u + (uint64_t)i;
-				ardop_demod *d = receiver();
-				d->ft_ctx.sending = sending;
-				d->ft_ctx.receiving = !sending;
-				size_t n = noisy_frame(ack ? 0xF4 : 0x24,
-						       SESSION, -11);
-				int heard = listen(d, n, &now, &got);
-				if (ack)
-					answers += heard;
-				else
-					data += heard;
-			}
-		}
-		/* An ACK for the sender, an IDLE for the receiver. */
-		assert_in_range(sending ? answers : data, 7, 10);
-		assert_in_range(sending ? data : answers, 0, 1);
-	}
+	assert_in_range(heard_in_turn(0xF4, true), 7, 10);
+	assert_in_range(heard_in_turn(0x24, true), 0, 1);
+	assert_in_range(heard_in_turn(0x24, false), 7, 10);
+	assert_in_range(heard_in_turn(0xF4, false), 0, 1);
 }
 
 /*
@@ -468,7 +477,8 @@ static void test_faded_naks_are_not_acks(void **state)
 		for (size_t k = 0; k < n; k++)
 			noise += (double)g_audio[k] * g_audio[k];
 		noise = sqrt(noise / (double)n * 6000 / 2500 / pow(10, -0.6));
-		double from = gauss(), to = gauss();
+		double from = gauss();
+		double to = gauss();
 		for (size_t k = 0; k < n; k++) {
 			double at = (double)(k % 1200) / 1200;
 

@@ -350,7 +350,7 @@ static void test_clean_repeat_after_spoiled_ones(void **state)
 		uint64_t now = 1000000;
 
 		rig_init(&r);
-		memcpy(bad, clean, n * sizeof(*bad));
+		memcpy(&bad[0], &clean[0], n * sizeof(bad[0]));
 		/* Leave the leader and the frame type alone. */
 		add_tone(bad, 6000, n, 1650);
 		add_tone(bad, 6000, n, 1350);
@@ -378,10 +378,10 @@ static void test_parts_from_different_copies(void **state)
 	size_t half = n / 2;
 
 	rig_init(&r);
-	memcpy(bad, clean, n * sizeof(*bad));
+	memcpy(&bad[0], &clean[0], n * sizeof(bad[0]));
 	add_tone(bad, half, n, 1500);
 	assert_false(push_copy(&r, bad, n, &now));
-	memcpy(bad, clean, n * sizeof(*bad));
+	memcpy(&bad[0], &clean[0], n * sizeof(bad[0]));
 	add_tone(bad, 6000, half / 2 + 3000, 1500);
 	assert_true(push_copy(&r, bad, n, &now));
 	assert_memory_equal(r.demod.payload, payload, sizeof(payload));

@@ -65,7 +65,9 @@ static void spectrum(const ardop_acquire *a, uint64_t start, ardop_cplx *out)
 {
 	for (int b = 0; b < ARDOP_ACQ_BINS; b++) {
 		float w = TWO_PI * (FIRST_BIN_HZ + BIN_HZ * (float)b) / 12000;
-		float coeff = 2 * cosf(w), z1 = 0, z2 = 0;
+		float coeff = 2 * cosf(w);
+		float z1 = 0;
+		float z2 = 0;
 
 		for (int i = 0; i < ARDOP_ACQ_SYMBOL; i++) {
 			float z = (float)a->history[(start + (uint64_t)i)
@@ -75,9 +77,11 @@ static void spectrum(const ardop_acquire *a, uint64_t start, ardop_cplx *out)
 			z1 = z;
 		}
 		/* sum x[i] e^(-jwi), from the recursion's last two values */
-		float re = z1 - z2 * cosf(w), im = z2 * sinf(w);
+		float re = z1 - z2 * cosf(w);
+		float im = z2 * sinf(w);
 		float turn = -w * (float)(ARDOP_ACQ_SYMBOL - 1);
-		float c = cosf(turn), s = sinf(turn);
+		float c = cosf(turn);
+		float s = sinf(turn);
 
 		out[b] = (ardop_cplx){re * c - im * s, re * s + im * c};
 	}
@@ -115,7 +119,8 @@ static void type_tones(uint8_t type, uint8_t session, uint8_t *tones)
 		tones[k] = (uint8_t)((type >> (6 - 2 * k)) & 3);
 		tones[5 + k] = (uint8_t)((second >> (6 - 2 * k)) & 3);
 	}
-	tones[4] = tones[9] = ardop_frame_type_parity(type);
+	tones[4] = ardop_frame_type_parity(type);
+	tones[9] = tones[4];
 }
 
 /*
@@ -138,7 +143,8 @@ struct view {
 
 static ardop_cplx turned(ardop_cplx v, float ang, float sign)
 {
-	float c = sign * cosf(ang), s = sign * sinf(ang);
+	float c = sign * cosf(ang);
+	float s = sign * sinf(ang);
 
 	return (ardop_cplx){v.re * c - v.im * s, v.re * s + v.im * c};
 }
@@ -175,6 +181,131 @@ static float block_score(const ardop_cplx *v, float noise)
 	return power(sum) / (noise * BLOCK);
 }
 
+/* What a view holds at one tuning, against its noise. */
+struct tuned {
+	const struct view *v;
+	float hz;
+	float lead;                       /* how well the leader fits */
+	float total;                      /* all the energy in the tones */
+	float carrier;                    /* what a steady carrier would explain */
+	float strongest[TYPE_SYMBOLS];    /* the strongest tone of each symbol */
+	ardop_cplx tone[TYPE_SYMBOLS][4];
+};
+
+/* All the energy in bins that a tone of the signal could be in. */
+static float tone_energy(const struct view *v, int shift)
+{
+	float total = 0;
+
+	for (int i = 0; i < SYMBOLS; i++)
+		for (int b = (TONE0_BIN + shift) % TONE_BINS; b < ARDOP_ACQ_BINS;
+		     b += TONE_BINS)
+			total += power(v->row[i][b]);
+	return total / v->noise;
+}
+
+/* A steady carrier keeps all its energy in one bin. */
+static float carrier_energy(const struct view *v)
+{
+	float carrier = 0;
+
+	for (int b = 0; b < ARDOP_ACQ_BINS; b++) {
+		float e = 0;
+
+		for (int i = 0; i < SYMBOLS; i++)
+			e += power(v->row[i][b]);
+		carrier = e > carrier ? e : carrier;
+	}
+	return carrier / v->noise - SYMBOLS;
+}
+
+/* The strongest of the four tones in each frame type symbol. */
+static void strongest_tones(const struct view *v, int shift, float *strongest)
+{
+	for (int i = 0; i < TYPE_SYMBOLS; i++) {
+		const ardop_cplx *r = &v->row[LEAD_SYMBOLS + i][TONE0_BIN + shift];
+		float top = 0;
+
+		for (int t = 0; t < 4; t++) {
+			float e = power(r[t * TONE_BINS]);
+
+			top = e > top ? e : top;
+		}
+		strongest[i] = top;
+	}
+}
+
+/* How well the leader fits, with `step` radians of tuning error a symbol. */
+static float lead_score(const struct view *v, int shift, float step)
+{
+	ardop_cplx s[LEAD_SYMBOLS];
+
+	for (int i = 0; i < LEAD_SYMBOLS; i++)
+		s[i] = turned(lead_symbol(v->row[i], shift), step * (float)i,
+			      symbol_sign(i));
+	return block_score(&s[0], v->noise) + block_score(&s[BLOCK], v->noise);
+}
+
+/* The four tones of each frame type symbol, with the tuning error undone. */
+static void type_phasors(const struct view *v, int shift, float step,
+			 ardop_cplx tone[][4])
+{
+	for (int i = 0; i < TYPE_SYMBOLS; i++)
+		for (int k = 0; k < 4; k++)
+			tone[i][k] = turned(v->row[LEAD_SYMBOLS + i]
+						  [TONE0_BIN + shift
+						   + k * TONE_BINS],
+					    step * (float)i,
+					    symbol_sign(LEAD_SYMBOLS + i));
+}
+
+/* See whether one frame type fits better than the best so far. */
+static void try_type(const struct tuned *u, uint8_t frame_type, uint8_t session,
+		     ardop_acq_match *best, float *every)
+{
+	const float noise = u->v->noise;
+	uint8_t tones[TYPE_SYMBOLS];
+	ardop_cplx c[TYPE_SYMBOLS];
+	float used = 0;
+	float conflict = 0;
+	float worst = 0;
+
+	type_tones(frame_type, session, tones);
+	for (int i = 0; i < TYPE_SYMBOLS; i++) {
+		c[i] = u->tone[i][tones[i]];
+		float e = power(c[i]);
+		float lost = u->strongest[i] - e;
+
+		used += e;
+		conflict += lost;
+		worst = lost > worst ? lost : worst;
+	}
+	float t1 = block_score(&c[0], noise);
+	float t2 = block_score(&c[BLOCK], noise);
+	float type = t1 + t2;
+	float score = type + u->lead;
+
+	if (every != NULL) {
+		float *e = &every[meaning(frame_type)];
+
+		*e = score > *e ? score : *e;
+	}
+	if (score <= best->score || type < ACQ_TYPE_THRESHOLD
+	    || t1 < ACQ_BLOCK_MIN || t2 < ACQ_BLOCK_MIN
+	    || u->lead < ACQ_LEAD_MIN || u->lead < ACQ_LEAD_SHARE * type
+	    || u->total - score > MISFIT_BASE + MISFIT_SHARE * score
+	    || score < u->carrier || worst > ACQ_SYMBOL_CONFLICT * noise
+	    || conflict > ACQ_MAX_CONFLICT * noise)
+		return;
+
+	float per = used / TYPE_SYMBOLS / noise - 1;
+
+	best->score = score;
+	best->type = frame_type;
+	best->offset_hz = u->hz;
+	best->sn_db = 10 * log10f(per > 0.05f ? per : 0.05f) - 17;
+}
+
 /*
  * Best match at one starting point, or a score of 0. If `every` is given, the
  * best score of each meaning is kept there too, including matches that some
@@ -184,113 +315,29 @@ static ardop_acq_match match_at(const struct view *v, const ardop_acq_query *q,
 				float *every)
 {
 	ardop_acq_match best = {0};
+	struct tuned u = {.v = v, .carrier = carrier_energy(v)};
 	int lo = (int)ceilf((q->offset_hz - q->range_hz) / BIN_HZ - 0.5f);
 	int hi = (int)floorf((q->offset_hz + q->range_hz) / BIN_HZ + 0.5f);
 
 	lo = lo < -8 ? -8 : lo;
 	hi = hi > 8 ? 8 : hi;
 	for (int shift = lo; shift <= hi; shift++) {
-		float strongest[TYPE_SYMBOLS], total = 0, carrier = 0;
-
-		for (int i = 0; i < SYMBOLS; i++)
-			for (int b = (TONE0_BIN + shift) % TONE_BINS;
-			     b < ARDOP_ACQ_BINS; b += TONE_BINS)
-				total += power(v->row[i][b]);
-		total /= v->noise;
-
-		/* A steady carrier keeps all its energy in one bin. */
-		for (int b = 0; b < ARDOP_ACQ_BINS; b++) {
-			float e = 0;
-
-			for (int i = 0; i < SYMBOLS; i++)
-				e += power(v->row[i][b]);
-			carrier = e > carrier ? e : carrier;
-		}
-		carrier = carrier / v->noise - SYMBOLS;
-
-		for (int i = 0; i < TYPE_SYMBOLS; i++) {
-			const ardop_cplx *r = &v->row[LEAD_SYMBOLS + i]
-						     [TONE0_BIN + shift];
-			float top = 0;
-
-			for (int t = 0; t < 4; t++) {
-				float e = power(r[t * TONE_BINS]);
-
-				top = e > top ? e : top;
-			}
-			strongest[i] = top;
-		}
+		u.total = tone_energy(v, shift);
+		strongest_tones(v, shift, u.strongest);
 
 		for (int turn = 0; turn < TURNS; turn++) {
-			float hz = BIN_HZ * (float)shift
-				   + TURN_HZ * (float)(turn - TURNS / 2);
-			float step = -TWO_PI * hz * 0.02f;
-			ardop_cplx s[LEAD_SYMBOLS];
-			ardop_cplx t[TYPE_SYMBOLS][4];
+			u.hz = BIN_HZ * (float)shift
+			       + TURN_HZ * (float)(turn - TURNS / 2);
+			float step = -TWO_PI * u.hz * 0.02f;
 
-			for (int i = 0; i < LEAD_SYMBOLS; i++)
-				s[i] = turned(lead_symbol(v->row[i], shift),
-					      step * (float)i, symbol_sign(i));
-			float lead = block_score(&s[0], v->noise)
-				     + block_score(&s[BLOCK], v->noise);
-			if (lead < ACQ_LEAD_MIN && every == NULL)
+			u.lead = lead_score(v, shift, step);
+			if (u.lead < ACQ_LEAD_MIN && every == NULL)
 				continue;   /* nearly always, in noise */
 
-			for (int i = 0; i < TYPE_SYMBOLS; i++)
-				for (int k = 0; k < 4; k++)
-					t[i][k] = turned(
-						v->row[LEAD_SYMBOLS + i]
-						      [TONE0_BIN + shift
-						       + k * TONE_BINS],
-						step * (float)i,
-						symbol_sign(LEAD_SYMBOLS + i));
-
-			for (int n = 0; n < q->n_types; n++) {
-				uint8_t tones[TYPE_SYMBOLS];
-				ardop_cplx c[TYPE_SYMBOLS];
-				float used = 0, conflict = 0, worst = 0;
-
-				type_tones(q->types[n], q->session_id, tones);
-				for (int i = 0; i < TYPE_SYMBOLS; i++) {
-					c[i] = t[i][tones[i]];
-					float e = power(c[i]);
-					float lost = strongest[i] - e;
-
-					used += e;
-					conflict += lost;
-					worst = lost > worst ? lost : worst;
-				}
-				float t1 = block_score(&c[0], v->noise);
-				float t2 = block_score(&c[BLOCK], v->noise);
-				float type = t1 + t2;
-				float score = type + lead;
-
-				if (every != NULL) {
-					float *e = &every[meaning(q->types[n])];
-
-					*e = score > *e ? score : *e;
-				}
-				if (score <= best.score
-				    || type < ACQ_TYPE_THRESHOLD
-				    || t1 < ACQ_BLOCK_MIN
-				    || t2 < ACQ_BLOCK_MIN
-				    || lead < ACQ_LEAD_MIN
-				    || lead < ACQ_LEAD_SHARE * type
-				    || total - score
-					       > MISFIT_BASE
-							 + MISFIT_SHARE * score
-				    || score < carrier
-				    || worst > ACQ_SYMBOL_CONFLICT * v->noise
-				    || conflict > ACQ_MAX_CONFLICT * v->noise)
-					continue;
-				best.score = score;
-				best.type = q->types[n];
-				best.offset_hz = hz;
-				float per = used / TYPE_SYMBOLS / v->noise - 1;
-				best.sn_db = 10 * log10f(per > 0.05f ? per
-								     : 0.05f)
-					     - 17;
-			}
+			type_phasors(v, shift, step, u.tone);
+			for (int n = 0; n < q->n_types; n++)
+				try_type(&u, q->types[n], q->session_id, &best,
+					 every);
 		}
 	}
 	return best;
@@ -335,7 +382,8 @@ static void refine(const ardop_acquire *a, const ardop_acq_query *q,
 	uint8_t tones[TYPE_SYMBOLS];
 	ardop_cplx s[SYMBOLS];
 	int shift = (int)lrintf(m->offset_hz / BIN_HZ);
-	float re = 0, im = 0;
+	float re = 0;
+	float im = 0;
 
 	type_tones(m->type, q->session_id, tones);
 	for (int i = 0; i < SYMBOLS; i++) {
@@ -367,7 +415,9 @@ static float other_session_lead(const ardop_acquire *a, const ardop_acq_query *q
 {
 	ardop_cplx t[TYPE_SYMBOLS][4];
 	int shift = (int)lrintf(m->offset_hz / BIN_HZ);
-	float noise = 0, ours = 0, other = 0;
+	float noise = 0;
+	float ours = 0;
+	float other = 0;
 
 	for (int i = 0; i < TYPE_SYMBOLS; i++) {
 		ardop_cplx row[ARDOP_ACQ_BINS];
@@ -422,7 +472,8 @@ static struct view view_of_rows(const ardop_acquire *a, uint64_t first)
 static float margin_of(const ardop_acquire *a, const ardop_acq_query *q,
 		       const ardop_acq_match *m)
 {
-	float every[256] = {0}, margin = m->score;
+	float every[256] = {0};
+	float margin = m->score;
 	uint64_t at = m->start / ARDOP_ACQ_HOP - EARLIER_SYMBOLS * HOPS;
 	uint64_t end = a->rows_done - (TYPE_SYMBOLS - 1) * HOPS;
 

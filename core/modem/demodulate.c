@@ -1634,7 +1634,8 @@ static void remember_frame(ardop_demod *d)
  */
 static bool looks_like_repeat(const ardop_demod *d)
 {
-	int same = 0, all = 0;
+	int same = 0;
+	int all = 0;
 
 	if (d->last_read_type != d->frame_type)
 		return false;
@@ -1850,175 +1851,261 @@ static void start_data(ardop_demod *d, const ardop_frame_spec *spec,
 	d->state = ARDOP_RX_ACQUIRE_FRAME;
 }
 
+/* Give up on a frame, or finish with it, and look for the next one. */
+static void back_to_search(ardop_demod *d)
+{
+	d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
+	clear_mixed(d);
+}
+
+/* Keep one 4FSK byte's tone mags for the frame's decode-quality score. */
+static void keep_tone_mags(ardop_demod *d, const int32_t *tm)
+{
+	const int room = (int)(sizeof d->frame_tone_mags
+			       / sizeof d->frame_tone_mags[0]);
+
+	if (d->tone_mags_len + ARDOP_4FSK_CHAR_TONE_MAGS > room)
+		return;
+	for (int t = 0; t < ARDOP_4FSK_CHAR_TONE_MAGS; t++)
+		d->frame_tone_mags[d->tone_mags_len + t] = tm[t];
+	d->tone_mags_len += ARDOP_4FSK_CHAR_TONE_MAGS;
+}
+
+/*
+ * take_fsk(), take_psk() and take_qam() each read the characters at *start, one
+ * for every carrier, and move *start past them. They return false, and read
+ * nothing, if too few samples have arrived.
+ */
+
+/* The 4FSK.2000.600 frame is also a single 4FSK carrier here, streamed
+ * sequentially; only its bytes route into three sub-blocks (frame_600). */
+static bool take_fsk(ardop_demod *d, int *start)
+{
+	int32_t tm[ARDOP_4FSK_CHAR_TONE_MAGS];
+	int used = d->frame_samp_per_sym * 4;
+	int part = 0;
+	int off = d->char_index;
+
+	if (d->filtered_mixed_len < d->frame_samp_per_sym * 4.5)
+		return false;
+
+	if (d->frame_600) {
+		int per_part = d->frame_data_len + d->frame_rs_len + 3;
+
+		part = d->char_index / per_part;
+		off = d->char_index % per_part;
+	}
+	uint8_t byte = ardop_demod_4fsk_char(d, *start, 1500, d->frame_baud,
+					     d->frame_samp_per_sym, tm);
+	/* A part read from an earlier copy keeps its bytes. */
+	if (!d->carrier_ok[part])
+		d->frame_data[part][off] = byte;
+	keep_tone_mags(d, tm);
+	d->char_index++;
+	d->symbols_left--;
+	*start += used;
+	d->filtered_mixed_len -= used;
+	return true;
+}
+
+/* Set the phase reference from the training symbol, and skip it. */
+static void take_training(ardop_demod *d, int psk_mode, int *start)
+{
+	ardop_demod_psk_init(d, d->frame_num_car, psk_mode);
+	d->filtered_mixed_len -= d->frame_samp_per_sym;
+	*start += d->frame_samp_per_sym;
+	d->psk_init_done = true;
+}
+
+static bool take_psk(ardop_demod *d, int *start)
+{
+	int psk_mode = (d->frame_mod == ARDOP_MOD_8PSK) ? 8 : 4;
+	int samp = d->frame_samp_per_sym;
+
+	/* Need ~1.5 chars (one char is psk_mode symbols), and a bit more
+	 * before the first. */
+	if (d->filtered_mixed_len < 1.5 * psk_mode * samp)
+		return false;
+	if (!d->psk_init_done) {
+		if (d->filtered_mixed_len < 2.5 * psk_mode * samp)
+			return false;
+		take_training(d, psk_mode, start);
+	}
+
+	/* Demodulate one char for each carrier. Carriers past the first rewind
+	 * phases_len so all write the same slots (the decoder reads
+	 * [0, phases_len) per carrier). */
+	int used = ardop_demod_psk_char(d, *start, 0, d->carrier_ok[0]);
+	for (int c = 1; c < d->frame_num_car; c++) {
+		d->phases_len -= psk_mode;
+		ardop_demod_psk_char(d, *start, c, d->carrier_ok[c]);
+	}
+
+	/* One 4PSK char is a byte; one 8PSK char is three. */
+	d->symbols_left -= psk_mode == 4 ? 1 : 3;
+	*start += used;
+	d->filtered_mixed_len -= used;
+	return true;
+}
+
+static bool take_qam(ardop_demod *d, int *start)
+{
+	int samp = d->frame_samp_per_sym;
+
+	/* One QAM char is two symbols; keep ~8 buffered. */
+	if (d->filtered_mixed_len < 8 * samp + 10)
+		return false;
+	if (!d->psk_init_done) {
+		if (d->filtered_mixed_len < 9 * samp + 10)
+			return false;
+		take_training(d, 8, start);
+	}
+
+	int used = ardop_demod_qam_char(d, *start, 0, d->carrier_ok[0]);
+	for (int c = 1; c < d->frame_num_car; c++) {
+		d->phases_len -= 2;
+		ardop_demod_qam_char(d, *start, c, d->carrier_ok[c]);
+	}
+
+	d->symbols_left -= 1;   /* one byte per char */
+	*start += used;
+	d->filtered_mixed_len -= used;
+	return true;
+}
+
 /* Take as much of the frame's data as has arrived; deliver it when complete. */
 static size_t stream_data(ardop_demod *d, ardop_event *events, size_t nev,
 			  size_t max_events)
 {
-	/* --- Acquire frame: stream the data (single-carrier 4FSK) ---
-	 * The 4FSK.2000.600 frame is also a single 4FSK carrier here, streamed
-	 * sequentially; only its bytes route into three sub-blocks (frame_600). */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME
-	    && d->frame_mod == ARDOP_MOD_4FSK
-	    && (d->frame_num_car == 1 || d->frame_600)) {
-		int start = 0;
-		int per_part = d->frame_data_len + d->frame_rs_len + 3;
+	bool (*take)(ardop_demod *, int *) = NULL;
+	int start = 0;
 
-		while (d->state == ARDOP_RX_ACQUIRE_FRAME) {
-			int32_t tm[ARDOP_4FSK_CHAR_TONE_MAGS];
-			int used = d->frame_samp_per_sym * 4;
-			int part = 0, off = d->char_index;
+	if (d->frame_mod == ARDOP_MOD_4PSK || d->frame_mod == ARDOP_MOD_8PSK)
+		take = take_psk;
+	else if (d->frame_mod == ARDOP_MOD_16QAM)
+		take = take_qam;
+	else if (d->frame_mod == ARDOP_MOD_4FSK
+		 && (d->frame_num_car == 1 || d->frame_600))
+		take = take_fsk;
+	if (take == NULL)
+		return nev;
 
-			if (d->filtered_mixed_len < d->frame_samp_per_sym * 4.5) {
-				/* Not enough for another byte; keep the tail. */
-				if (d->filtered_mixed_len > 0)
-					memmove(d->filtered_mixed,
-						&d->filtered_mixed[start],
-						(size_t)d->filtered_mixed_len
-						* sizeof(int16_t));
-				return nev;
-			}
-
-			if (d->frame_600) {
-				part = d->char_index / per_part;
-				off = d->char_index % per_part;
-			}
-			uint8_t byte = ardop_demod_4fsk_char(
-				d, start, 1500, d->frame_baud,
-				d->frame_samp_per_sym, tm);
-			/* A part read from an earlier copy keeps its bytes. */
-			if (!d->carrier_ok[part])
-				d->frame_data[part][off] = byte;
-			/* Keep the tone mags for the frame's decode-quality score. */
-			if (d->tone_mags_len + ARDOP_4FSK_CHAR_TONE_MAGS
-			    <= (int)(sizeof d->frame_tone_mags
-				     / sizeof d->frame_tone_mags[0])) {
-				for (int t = 0; t < ARDOP_4FSK_CHAR_TONE_MAGS; t++)
-					d->frame_tone_mags[d->tone_mags_len + t]
-						= tm[t];
-				d->tone_mags_len += ARDOP_4FSK_CHAR_TONE_MAGS;
-			}
-			d->char_index++;
-			d->symbols_left--;
-			start += used;
-			d->filtered_mixed_len -= used;
-
-			if (d->symbols_left == 0) {
-				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-				clear_mixed(d);
-				deliver_frame(d, events, &nev, max_events);
-			}
+	while (d->state == ARDOP_RX_ACQUIRE_FRAME) {
+		if (!take(d, &start)) {
+			/* Not enough for another character; keep the tail. */
+			if (d->filtered_mixed_len > 0 && start > 0)
+				memmove(d->filtered_mixed,
+					&d->filtered_mixed[start],
+					(size_t)d->filtered_mixed_len
+					* sizeof(int16_t));
+			break;
+		}
+		if (d->symbols_left <= 0) {
+			back_to_search(d);
+			deliver_frame(d, events, &nev, max_events);
 		}
 	}
-
-	/* --- Acquire frame: stream the data (PSK) --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME
-	    && (d->frame_mod == ARDOP_MOD_4PSK
-		|| d->frame_mod == ARDOP_MOD_8PSK)) {
-		int psk_mode = (d->frame_mod == ARDOP_MOD_8PSK) ? 8 : 4;
-		int samp = d->frame_samp_per_sym;
-		int start = 0;
-
-		while (d->state == ARDOP_RX_ACQUIRE_FRAME) {
-			int used;
-
-			/* Need ~1.5 chars (one char is psk_mode symbols). */
-			if (d->filtered_mixed_len < 1.5 * psk_mode * samp) {
-				if (d->filtered_mixed_len > 0 && start > 0)
-					memmove(d->filtered_mixed,
-						&d->filtered_mixed[start],
-						(size_t)d->filtered_mixed_len
-						* sizeof(int16_t));
-				return nev;
-			}
-
-			if (!d->psk_init_done) {
-				/* Need a bit more before the first char. */
-				if (d->filtered_mixed_len < 2.5 * psk_mode * samp)
-					return nev;
-				ardop_demod_psk_init(d, d->frame_num_car,
-						     psk_mode);
-				d->filtered_mixed_len -= samp;  /* skip training */
-				start += samp;
-				d->psk_init_done = true;
-			}
-
-			/* Demodulate one char for each carrier. Carriers past
-			 * the first rewind phases_len so all write the same
-			 * slots (the decoder reads [0, phases_len) per carrier). */
-			used = ardop_demod_psk_char(d, start, 0,
-						    d->carrier_ok[0]);
-			for (int c = 1; c < d->frame_num_car; c++) {
-				d->phases_len -= psk_mode;
-				ardop_demod_psk_char(d, start, c,
-						     d->carrier_ok[c]);
-			}
-
-			/* One 4PSK char is a byte; one 8PSK char is three. */
-			if (psk_mode == 4)
-				d->symbols_left -= 1;
-			else
-				d->symbols_left -= 3;
-
-			start += used;
-			d->filtered_mixed_len -= used;
-
-			if (d->symbols_left <= 0) {
-				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-				clear_mixed(d);
-				deliver_frame(d, events, &nev, max_events);
-			}
-		}
-	}
-
-	/* --- Acquire frame: stream the data (16QAM) --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME
-	    && d->frame_mod == ARDOP_MOD_16QAM) {
-		int samp = d->frame_samp_per_sym;
-		int start = 0;
-
-		while (d->state == ARDOP_RX_ACQUIRE_FRAME) {
-			int used;
-
-			/* One QAM char is two symbols; keep ~8 buffered. */
-			if (d->filtered_mixed_len < 8 * samp + 10) {
-				if (d->filtered_mixed_len > 0)
-					memmove(d->filtered_mixed,
-						&d->filtered_mixed[start],
-						(size_t)d->filtered_mixed_len
-						* sizeof(int16_t));
-				return nev;
-			}
-
-			if (!d->psk_init_done) {
-				if (d->filtered_mixed_len < 9 * samp + 10)
-					return nev;
-				ardop_demod_psk_init(d, d->frame_num_car, 8);
-				d->filtered_mixed_len -= samp;  /* skip training */
-				start += samp;
-				d->psk_init_done = true;
-			}
-
-			used = ardop_demod_qam_char(d, start, 0,
-						    d->carrier_ok[0]);
-			for (int c = 1; c < d->frame_num_car; c++) {
-				d->phases_len -= 2;
-				ardop_demod_qam_char(d, start, c,
-						     d->carrier_ok[c]);
-			}
-
-			d->symbols_left -= 1;   /* one byte per char */
-			start += used;
-			d->filtered_mixed_len -= used;
-
-			if (d->symbols_left <= 0) {
-				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-				clear_mixed(d);
-				deliver_frame(d, events, &nev, max_events);
-			}
-		}
-	}
-
 	return nev;
+}
+
+/* Hold samples back until more have arrived. */
+static void hold_samples(ardop_demod *d, const int16_t *smp, int nsmp)
+{
+	memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
+	d->raw_len = nsmp;
+}
+
+/*
+ * Look for a leader in raw, unmixed samples, moving past the ones that are done
+ * with. Returns false, with the rest held back, if there is none yet.
+ */
+static bool find_leader(ardop_demod *d, const int16_t **smp, int *nsmp,
+			uint64_t now_samples, ardop_event *events, size_t *nev,
+			size_t max_events)
+{
+	while (d->state == ARDOP_RX_SEARCHING_FOR_LEADER && *nsmp >= 1200) {
+		int sn = 0;
+
+		if (!ardop_demod_leader_search(d, *smp, *nsmp, now_samples,
+					       &sn)) {
+			*nsmp -= 240;  /* SlowCPU's 480 hop is dropped */
+			*smp += 240;
+			continue;
+		}
+
+		ardop_event ev = {0};
+
+		d->last_leader_detect = now_samples;
+		*nsmp -= 480;
+		*smp += 480;
+		/* InitializeMixedSamples: filter delay offset. */
+		d->filtered_mixed_len = 0;
+		d->mfs_read_ptr = 30;
+		d->state = ARDOP_RX_ACQUIRE_SYMBOL_SYNC;
+
+		ev.kind = ARDOP_EV_LEADER_DETECTED;
+		ev.offset_hz = d->offset_hz;
+		ev.sn = sn;
+		emit(events, nev, max_events, &ev);
+	}
+	if (d->state != ARDOP_RX_SEARCHING_FOR_LEADER)
+		return true;
+	hold_samples(d, *smp, *nsmp);
+	return false;
+}
+
+static void sync_to_frame(ardop_demod *d, uint64_t now_samples)
+{
+	if (ardop_demod_frame_sync(d))
+		d->state = ARDOP_RX_ACQUIRE_FRAME_TYPE;
+	compact_mixed(d);
+	/* 1000 ms (12000 samples) without frame sync: give up. */
+	if ((now_samples - d->last_leader_detect) > 12000)
+		back_to_search(d);
+}
+
+/* Read the frame type, and get ready for the data if there is any. */
+static void take_frame_type(ardop_demod *d, uint64_t now_samples,
+			    ardop_event *events, size_t *nev, size_t max_events)
+{
+	ardop_event ev = {0};
+	int ft = acquire_frame_type(d, now_samples);
+
+	if (ft == -2)
+		return;  /* insufficient samples */
+	if (d->overheard_type >= 0) {
+		ev.kind = ARDOP_EV_OVERHEARD;
+		ev.frame_type = (uint8_t)d->overheard_type;
+		ev.session_id = d->overheard_session;
+		emit(events, nev, max_events, &ev);
+	}
+	if (ft == -1) {
+		back_to_search(d);
+		return;
+	}
+
+	compact_mixed(d);
+	const ardop_frame_spec *spec = ardop_frame_spec_for((uint8_t)ft);
+	if (spec == NULL) {
+		back_to_search(d);
+		return;
+	}
+
+	d->frame_type = (uint8_t)ft;
+
+	if (is_short_control_frame(d->frame_type)) {
+		/* No data follows; the frame is complete. */
+		back_to_search(d);
+		ev = (ardop_event){0};
+		ev.kind = ARDOP_EV_FRAME_DECODED;
+		ev.frame_type = d->frame_type;
+		emit(events, nev, max_events, &ev);
+		return;
+	}
+
+	d->type_unsure = false;
+	d->weak_found = false;
+	start_data(d, spec, now_samples);
 }
 
 /* The inherited receiver, one block of samples at a time. */
@@ -2027,135 +2114,43 @@ static size_t plain_receiver(ardop_demod *d, const int16_t *samples, size_t n,
 			     size_t max_events)
 {
 	size_t nev = 0;
-	const int16_t *smp;
-	int nsmp;
+	const int16_t *smp = samples;
+	int nsmp = (int)n;
 
 	/* Append to anything held back from last time. */
 	if (d->raw_len) {
 		memcpy(&d->raw[d->raw_len], samples, n * sizeof(int16_t));
-		d->raw_len += (int)n;
-		nsmp = d->raw_len;
+		nsmp += d->raw_len;
 		smp = d->raw;
-	} else {
-		nsmp = (int)n;
-		smp = samples;
 	}
 	d->raw_len = 0;
 
 	if (nsmp < 1024) {
-		/* Not enough to work on yet; hold it. */
-		memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
-		d->raw_len = nsmp;
+		/* Not enough to work on yet. */
+		hold_samples(d, smp, nsmp);
 		return nev;
 	}
 
-	/* --- Searching for leader (on raw, unmixed samples) --- */
-	if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
-		while (d->state == ARDOP_RX_SEARCHING_FOR_LEADER && nsmp >= 1200) {
-			int sn = 0;
-			bool found = ardop_demod_leader_search(d, smp, nsmp,
-							       now_samples, &sn);
-			if (found) {
-				ardop_event ev = {0};
-
-				d->last_leader_detect = now_samples;
-				nsmp -= 480;
-				smp += 480;
-				/* InitializeMixedSamples: filter delay offset. */
-				d->filtered_mixed_len = 0;
-				d->mfs_read_ptr = 30;
-				d->state = ARDOP_RX_ACQUIRE_SYMBOL_SYNC;
-
-				ev.kind = ARDOP_EV_LEADER_DETECTED;
-				ev.offset_hz = d->offset_hz;
-				ev.sn = sn;
-				emit(events, &nev, max_events, &ev);
-			} else {
-				nsmp -= 240;  /* SlowCPU's 480 hop is dropped */
-				smp += 240;
-			}
-		}
-		if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER) {
-			memmove(d->raw, smp, (size_t)nsmp * sizeof(int16_t));
-			d->raw_len = nsmp;
-			return nev;
-		}
-	}
+	if (d->state == ARDOP_RX_SEARCHING_FOR_LEADER
+	    && !find_leader(d, &smp, &nsmp, now_samples, events, &nev,
+			    max_events))
+		return nev;
 
 	/* Mix and filter all remaining samples to baseband. */
 	ardop_demod_mix_filter(d, smp, nsmp, d->offset_hz);
 
-	/* --- Acquire symbol sync --- */
-	if (d->state == ARDOP_RX_ACQUIRE_SYMBOL_SYNC) {
-		if ((d->filtered_mixed_len - d->mfs_read_ptr) > 860) {
-			if (!ardop_demod_symbol_framing(d)) {
-				d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-				clear_mixed(d);
-				return nev;
-			}
-			/* symbol_framing advanced to ACQUIRE_FRAME_SYNC. */
-		}
+	/* symbol_framing moves on to ACQUIRE_FRAME_SYNC when it succeeds. */
+	if (d->state == ARDOP_RX_ACQUIRE_SYMBOL_SYNC
+	    && (d->filtered_mixed_len - d->mfs_read_ptr) > 860
+	    && !ardop_demod_symbol_framing(d)) {
+		back_to_search(d);
+		return nev;
 	}
 
-	/* --- Acquire frame sync --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME_SYNC) {
-		if (ardop_demod_frame_sync(d))
-			d->state = ARDOP_RX_ACQUIRE_FRAME_TYPE;
-		compact_mixed(d);
-		/* 1000 ms (12000 samples) without frame sync: give up. */
-		if ((now_samples - d->last_leader_detect) > 12000) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-		}
-	}
-
-	/* --- Acquire frame type --- */
-	if (d->state == ARDOP_RX_ACQUIRE_FRAME_TYPE) {
-		int ft = acquire_frame_type(d, now_samples);
-		const ardop_frame_spec *spec;
-
-		if (ft == -2)
-			return nev;  /* insufficient samples */
-		if (d->overheard_type >= 0) {
-			ardop_event ev = {0};
-			ev.kind = ARDOP_EV_OVERHEARD;
-			ev.frame_type = (uint8_t)d->overheard_type;
-			ev.session_id = d->overheard_session;
-			emit(events, &nev, max_events, &ev);
-		}
-		if (ft == -1) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			return nev;
-		}
-
-		compact_mixed(d);
-		spec = ardop_frame_spec_for((uint8_t)ft);
-		if (spec == NULL) {
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			return nev;
-		}
-
-		d->frame_type = (uint8_t)ft;
-
-		if (is_short_control_frame(d->frame_type)) {
-			/* No data follows; the frame is complete. */
-			ardop_event ev = {0};
-
-			d->state = ARDOP_RX_SEARCHING_FOR_LEADER;
-			clear_mixed(d);
-			ev.kind = ARDOP_EV_FRAME_DECODED;
-			ev.frame_type = d->frame_type;
-			emit(events, &nev, max_events, &ev);
-			return nev;
-		}
-
-		d->type_unsure = false;
-		d->weak_found = false;
-		start_data(d, spec, now_samples);
-	}
-
+	if (d->state == ARDOP_RX_ACQUIRE_FRAME_SYNC)
+		sync_to_frame(d, now_samples);
+	if (d->state == ARDOP_RX_ACQUIRE_FRAME_TYPE)
+		take_frame_type(d, now_samples, events, &nev, max_events);
 	return stream_data(d, events, nev, max_events);
 }
 

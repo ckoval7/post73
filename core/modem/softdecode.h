@@ -26,7 +26,8 @@
 
 /** A complex symbol. */
 typedef struct {
-	float re, im;
+	float re;
+	float im;
 } ardop_cplx;
 
 /**
