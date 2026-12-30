@@ -22,6 +22,7 @@
 #include "mapwindow.h"
 #include "sessionwords.h"
 #include "settingsdialog.h"
+#include "weatherwindow.h"
 
 extern "C" {
 #include "codec/frame.h"
@@ -88,6 +89,7 @@ void MainWindow::buildMenus()
 	m_book->setIcon(icon("contacts"));
 	tools->addSeparator();
 	add(tools, tr("&Request weather and bulletins\u2026"), [this] { m_forms->request(); });
+	add(tools, tr("Open a &weather file\u2026"), [this] { WeatherWindow::openFile(m_settings, this); });
 	add(tools, tr("Send &position report\u2026"), [this] { m_forms->sendPosition(); });
 	add(tools, tr("&Delete a position report\u2026"), [this] { m_forms->deletePosition(); });
 	add(tools, tr("&Message log (ICS-309)\u2026"), [this] { m_mailActions->messageLog(); });

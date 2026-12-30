@@ -192,6 +192,8 @@ asked for, and a table with the forecast for your station. Click the map to see 
 for another place. You can still save the file and open it in another program. The map uses the
 outlines that come with Post73, so you don't need the internet.
 
+Tools > Open a weather file opens a GRIB file from your computer in the same window.
+
 `grib.*` reads the files Saildocs sends: GRIB 1, on a latitude and longitude grid,
 with simple packing. It doesn't read GRIB 2. It shows wind, pressure, rain, temperature,
 clouds and wave height, and leaves out anything else in the file.

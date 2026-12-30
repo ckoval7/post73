@@ -2,13 +2,22 @@
  * SPDX-License-Identifier: MIT */
 #include "weatherwindow.h"
 
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
 
+#include "problem.h"
+
 namespace {
+constexpr qint64 kLargest = 50 * 1024 * 1024;     /* Bytes in a file to open. */
+
 QString shortTime(const QDateTime &t) { return t.toLocalTime().toString("ddd HH:mm"); }
 
 QString compass(double degrees)
@@ -94,6 +103,48 @@ WeatherWindow::WeatherWindow(const Grib::Forecast &f, const Settings &s, QWidget
 	/* All of the columns fit in, unless there are many. */
 	m_table->resizeColumnsToContents();
 	m_table->setMinimumWidth(std::clamp(m_table->horizontalHeader()->length() + 24, 340, 560));
+}
+
+void WeatherWindow::open(const QByteArray &data, const QString &name, const Settings &s, QWidget *parent)
+{
+	Grib::Forecast f;
+	switch (Grib::read(data, &f)) {
+	case Grib::Result::Ok: {
+		auto *w = new WeatherWindow(f, s, parent);
+		w->setWindowTitle(tr("Weather map: %1").arg(name));
+		w->show();
+		break;
+	}
+	case Grib::Result::Edition2:
+		showProblem(parent, tr("%1 is in the GRIB 2 format, which Post73 can't read. Try opening it in XyGrib.").arg(name), {});
+		break;
+	case Grib::Result::Unreadable:
+		showProblem(parent, tr("Couldn't find a forecast in %1. If it's a weather file, try opening it in XyGrib.").arg(name), {});
+		break;
+	}
+}
+
+void WeatherWindow::openFile(const Settings &s, QWidget *parent)
+{
+	QSettings saved(Files::path("window.ini"), QSettings::IniFormat);
+	const QString folder = saved.value("weatherFolder",
+		QStandardPaths::writableLocation(QStandardPaths::DownloadLocation)).toString();
+	const QString path = QFileDialog::getOpenFileName(parent, tr("Open a weather file"), folder,
+		tr("Weather files (*.grb *.grib *.grb1 *.grib1)") + ";;" + tr("All files (*)"));
+	if (path.isEmpty())
+		return;
+	const QString name = QFileInfo(path).fileName();
+	QFile f(path);
+	if (!f.open(QIODevice::ReadOnly)) {
+		showProblem(parent, tr("Couldn't open %1.").arg(name), f.errorString().toUtf8());
+		return;
+	}
+	saved.setValue("weatherFolder", QFileInfo(path).absolutePath());
+	if (f.size() > kLargest) {
+		showProblem(parent, tr("%1 is too big for Post73 to open. Try a file with a smaller area or fewer days.").arg(name), {});
+		return;
+	}
+	open(f.readAll(), name, s, parent);
 }
 
 void WeatherWindow::addLayers()

@@ -18,6 +18,10 @@ class WeatherWindow : public QWidget {
 	Q_OBJECT
 public:
 	WeatherWindow(const Grib::Forecast &f, const Settings &s, QWidget *parent);
+	/** Shows the forecast in @p data, or says why it can't. @p name is the file's. */
+	static void open(const QByteArray &data, const QString &name, const Settings &s, QWidget *parent);
+	/** Asks for a file first. */
+	static void openFile(const Settings &s, QWidget *parent);
 
 private:
 	struct Column {

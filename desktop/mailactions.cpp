@@ -22,7 +22,6 @@
 #include "addressbook.h"
 #include "composewindow.h"
 #include "formsdialog.h"
-#include "grib.h"
 #include "logdialog.h"
 #include "mailfolders.h"
 #include "problem.h"
@@ -411,24 +410,12 @@ void MailActions::saveAttachment(const QString &name)
 
 void MailActions::showWeather(const QString &name)
 {
-	m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, name, [this](bool ok, const QByteArray &data) {
+	m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, name, [this, name](bool ok, const QByteArray &data) {
 		if (!ok) {
 			failed(tr("Couldn't open the weather file. Try again."), data);
 			return;
 		}
-		Grib::Forecast f;
-		switch (Grib::read(data, &f)) {
-		case Grib::Result::Ok:
-			(new WeatherWindow(f, m_settings, m_window))->show();
-			break;
-		case Grib::Result::Edition2:
-			failed(tr("This weather file is in the GRIB 2 format, which Post73 can't read. "
-				  "Save it and open it in XyGrib."));
-			break;
-		case Grib::Result::Unreadable:
-			failed(tr("Couldn't find a forecast in this weather file. Save it and try opening it in XyGrib."));
-			break;
-		}
+		WeatherWindow::open(data, name, m_settings, m_window);
 	});
 }
 

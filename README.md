@@ -23,7 +23,7 @@ You don't need to install .NET.
 - **Organize your mail** in folders, keep contacts and address groups, and send attachments and smaller copies of photos.
 - **Find a gateway** you're likely to reach. If it doesn't answer, Post73 can try the next one.
 - **Fill out Winlink forms** such as ICS-213, request bulletins, send position reports and keep an ICS-309 log.
-- **Request a weather forecast** by radio and see it on a map, with the wind, rain and pressure expected at your station.
+- **Request a weather forecast** by radio and see it on a map, with the wind, rain and pressure expected at your station. You can also open GRIB 1 files from your computer.
 - **Check the gateway map** for accurate distances and bearings from your station, even when you're offline. You can keep it open in its own window and watch your calls live.
 - **Send and receive mail over the internet** without a radio.
 - **Answer calls** from other stations automatically if you turn this on.
