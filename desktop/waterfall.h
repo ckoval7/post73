@@ -20,10 +20,15 @@ protected:
 	void paintEvent(QPaintEvent *) override;
 
 private:
+	void followLevels(const QVector<float> &db);
+
 	QImage m_img;       /* One pixel per bin across, one per device pixel down. */
 	QString m_message;
 	int m_bins = 0, m_firstBin = 0;
-	float m_binHz = 1, m_floor = 0;
+	float m_binHz = 1;
+	/* Levels in dB: the quieter part of a row, its loudest wide stretch, and
+	 * the floor the colours start from. */
+	float m_quiet = 0, m_band = 0, m_floor = 0;
 	bool m_haveFloor = false;
 	int m_rows = 0;
 };
