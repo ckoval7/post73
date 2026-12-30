@@ -2194,7 +2194,8 @@ static void take_weak_frame(ardop_demod *d, const ardop_acq_match *m)
 	memset(d->prior_mixed, 0, sizeof(d->prior_mixed));
 	memset(d->filt_zout_1, 0, sizeof(d->filt_zout_1));
 	memset(d->filt_zout_2, 0, sizeof(d->filt_zout_2));
-	d->filt_zin_1 = d->filt_zin_2 = 0;
+	d->filt_zin_1 = 0;
+	d->filt_zin_2 = 0;
 
 	/* The filter needs at least 120 samples a call, so the last chunk also
 	 * takes the remainder. */

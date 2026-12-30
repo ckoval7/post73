@@ -306,13 +306,14 @@ static void psk_first_guess(struct psk *s, const ardop_cplx *z)
  */
 static float psk_path(struct psk *s)
 {
+	const int count = s->count;
 	float wsum[PSK_MAX_SYMBOLS];
 	ardop_cplx near = {0, 0};
 	float near_wt = 0;
 	float resid = 0;
 	float resid_wt = 0;
 
-	for (int i = 0; i < s->count; i++) {
+	for (int i = 0; i < count; i++) {
 		s->h[i] = near;
 		wsum[i] = near_wt;
 		near.re = (near.re + s->u[i].re) * PSK_MEMORY;
@@ -321,7 +322,8 @@ static float psk_path(struct psk *s)
 	}
 	near = (ardop_cplx){0, 0};
 	near_wt = 0;
-	for (int i = s->count - 1; i >= 0; i--) {
+	for (int n = 0; n < count; n++) {
+		int i = count - 1 - n;
 		ardop_cplx *h = &s->h[i];
 		const ardop_cplx u = s->u[i];
 		float w = wsum[i] + near_wt + 1e-3f;
@@ -345,7 +347,7 @@ static void psk_judge(struct psk *s, int i, float noise)
 {
 	const ardop_cplx h = s->h[i];
 	const ardop_cplx y = s->y[i];
-	float full[16];
+	float full[16] = {0};
 	float prob[16];
 
 	for (int k = 0; k < s->order; k++) {
