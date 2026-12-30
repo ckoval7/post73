@@ -124,6 +124,8 @@ void MapWindow::nameRadioBand()
 
 void MapWindow::setFrequency(quint64 hz)
 {
+	if (!hz)
+		return;                      /* Out of touch with the radio. It's likely where it was. */
 	Gateway here;
 	here.dialKhz = double(hz) / 1000;
 	const QString band = here.band();

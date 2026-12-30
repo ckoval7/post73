@@ -33,7 +33,8 @@ public:
 
 	MapWindow(PatClient *pat, const GatewayLog *log);
 	void useSettings(const Settings &s);
-	/** Where the radio is, or 0 when that isn't known. The map follows its band. */
+	/** Where the radio is, or 0 when that isn't known. The map follows its band,
+	 *  and stays on the last one when the radio is lost. */
 	void setFrequency(quint64 hz);
 	/** @p with is who the session is with, and @p text says so. */
 	void setSession(Phase phase, const Gateway &with, const QString &text);
@@ -67,7 +68,7 @@ private:
 	Settings m_settings;
 	bool m_haveSettings = false;
 	QList<Gateway> m_list;
-	QString m_radioBand;       /* Empty when it isn't known, or not a ham band. */
+	QString m_radioBand;       /* Empty before it's known, and outside the ham bands. */
 	quint64 m_request = 0;
 
 	Phase m_phase = Phase::Idle;
