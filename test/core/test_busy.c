@@ -46,11 +46,11 @@ static void test_widest_search_covers_its_edge(void **state)
 #define FILTER_HIGH 146
 
 /* What a radio with a 1 kHz receive filter sends: @p noise in the filter, and
- * outside it only what rounding to 16 bits leaves. */
+ * outside it what rounding to 16 bits leaves, or 80 dB less than inside. */
 static void fill_filtered(float *mag, float noise)
 {
 	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
-		mag[i] = i >= FILTER_LOW && i <= FILTER_HIGH ? noise : 22.0f;
+		mag[i] = i >= FILTER_LOW && i <= FILTER_HIGH ? noise : 22.0f + noise * 1e-8f;
 }
 
 /* Noise is clear however narrow the filter and however loud the noise. */

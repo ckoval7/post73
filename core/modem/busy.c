@@ -182,36 +182,48 @@ bool ardop_busy_detect(ardop_busy_detector *b, const float *mag, int start,
  * 16 bits. That rounding averages 22 per bin (1/12 times the sum of the squared
  * window, 264); this leaves room for the scatter of a short average. */
 #define BUSY_DEAD_POWER 100.0f
+/** A receive filter leaves about 80 dB less outside it than inside, so when the
+ * audio is loud the silence is louder than rounding. This far below the average
+ * (65 dB) is still silence: a channel's own noise is rarely that far below a
+ * signal in it. */
+#define BUSY_DEAD_RATIO 3.16e-7f
 /** Bins averaged when looking for the edge of the receive filter (~94 Hz). */
 #define BUSY_EDGE_BINS 8
 /** Fewest bins worth comparing with each other (~280 Hz). */
 #define BUSY_MIN_BINS 24
 
-static bool is_dead(const float *mag, int first)
+static bool is_dead(const float *mag, int first, float limit)
 {
 	float sum = 0;
 	for (int i = first; i < first + BUSY_EDGE_BINS; i++)
 		sum += mag[i];
-	return sum < BUSY_DEAD_POWER * BUSY_EDGE_BINS;
+	return sum < limit * BUSY_EDGE_BINS;
 }
 
 /*
  * Pull [low, high] in past edges the radio's receive filter has silenced. The
  * detector takes its weakest bins for the channel's noise, so silent edges make
- * plain noise inside the filter look like a strong signal. Only true digital
- * silence counts. Anything louder may be the noise beside somebody's signal,
- * and leaving that out would hide the signal. If too little is left to compare,
- * the range stays as it was.
+ * plain noise inside the filter look like a strong signal. Only silence counts.
+ * Anything louder may be the noise beside somebody's signal, and leaving that
+ * out would hide the signal. If too little is left to compare, the range stays
+ * as it was.
  */
 static void skip_filtered_edges(const float *mag, int *low, int *high)
 {
 	int lo = *low;
 	int hi = *high;
+	float limit = 0;
 
-	while (hi - lo + 1 > BUSY_MIN_BINS && is_dead(mag, lo))
+	for (int i = lo; i <= hi; i++)
+		limit += mag[i];
+	limit *= BUSY_DEAD_RATIO / (float)(hi - lo + 1);
+	if (limit < BUSY_DEAD_POWER)
+		limit = BUSY_DEAD_POWER;
+
+	while (hi - lo + 1 > BUSY_MIN_BINS && is_dead(mag, lo, limit))
 		lo++;
 	while (hi - lo + 1 > BUSY_MIN_BINS
-	       && is_dead(mag, hi - BUSY_EDGE_BINS + 1))
+	       && is_dead(mag, hi - BUSY_EDGE_BINS + 1, limit))
 		hi--;
 	/* The last average that was dead can end right at the filter's edge, so
 	 * its silent bins have to go too. */
