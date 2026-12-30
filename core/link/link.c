@@ -307,13 +307,31 @@ static int conack_bandwidth(uint8_t frame_type)
 	}
 }
 
+/* The session is over, and data still queued is about to be dropped. The host
+ * hears that the queue is empty first, as from ardopcf: Pat waits up to 30 s for
+ * that before it lets go of a session. */
+static void notify_disconnected(ardop_link *l, ardop_action *actions, size_t *n,
+				size_t max)
+{
+	static const char empty[] = "BUFFER 0";
+	if (l->tx_len > 0) {
+		/* Not in out_host, which holds one message. */
+		ardop_action a = {0};
+		a.kind = ARDOP_ACT_NOTIFY_HOST;
+		a.data = (const uint8_t *)empty;
+		a.data_len = sizeof(empty) - 1;
+		emit(actions, n, max, &a);
+	}
+	notify_host(l, actions, n, max, "DISCONNECTED");
+}
+
 /* A DISC was received while connected: tell the host, answer END, hold the
  * closing ID, and return to DISC keeping the session id for a late DISC
  * (rule 1.5). Shared by the ISS, IRS and IDLE states. */
 static void send_end_and_disconnect(ardop_link *l, uint64_t now,
 				    ardop_action *actions, size_t *n, size_t max)
 {
-	notify_host(l, actions, n, max, "DISCONNECTED");
+	notify_disconnected(l, actions, n, max);
 	send_control(l, actions, n, max, ARDOP_FT_END);
 	l->final_id_deadline = now + ARDOP_MS_TO_SAMPLES(FINAL_ID_HOLD_MS);
 	set_timer(l, actions, n, max, l->final_id_deadline);
@@ -340,7 +358,7 @@ static void repeat_disconnect(ardop_link *l, uint64_t now,
 			      ardop_action *actions, size_t *n, size_t max)
 {
 	if (++l->disc_repeat_count > 5) {
-		notify_host(l, actions, n, max, "DISCONNECTED");
+		notify_disconnected(l, actions, n, max);
 		reset_to_disc(l);
 		l->final_id_deadline = now;
 		return;
@@ -368,7 +386,7 @@ static bool connected_teardown(ardop_link *l, const ardop_event *ev,
 		return true;
 	}
 	if (ev->frame_type == ARDOP_FT_END) {
-		notify_host(l, actions, n, max, "DISCONNECTED");
+		notify_disconnected(l, actions, n, max);
 		reset_to_disc(l);
 		(void)send_id(l, actions, n, max);
 		return true;
@@ -778,7 +796,7 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 
 	if (l->pending_deadline && now >= l->pending_deadline) {
 		l->pending_deadline = 0;
-		notify_host(l, actions, &n, max, "DISCONNECTED");
+		notify_disconnected(l, actions, &n, max);
 		reset_to_disc(l);
 		return n;
 	}
@@ -791,7 +809,7 @@ static size_t step_timer(ardop_link *l, uint64_t now, ardop_action *actions,
 	 * to tell. */
 	if (l->stall_deadline && now >= l->stall_deadline) {
 		l->stall_deadline = 0;
-		notify_host(l, actions, &n, max, "DISCONNECTED");
+		notify_disconnected(l, actions, &n, max);
 		reset_to_disc(l);
 		l->final_id_deadline = now;
 		return n;

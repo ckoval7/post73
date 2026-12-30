@@ -638,6 +638,16 @@ static void connected_as_irs(ardop_link *l)
 	assert_int_equal(l->state, ARDOP_LINK_IRS_DATA);
 }
 
+/* Whether the host was told @p text. */
+static bool told_host(const ardop_action *acts, size_t n, const char *text)
+{
+	for (size_t i = 0; i < n; i++)
+		if (acts[i].kind == ARDOP_ACT_NOTIFY_HOST
+		    && strcmp((const char *)acts[i].data, text) == 0)
+			return true;
+	return false;
+}
+
 static ardop_link_input data_frame(uint8_t ft, const uint8_t *payload,
 				   int len, int quality)
 {
@@ -1194,6 +1204,24 @@ static void test_poor_link(void **state)
 	assert_in_range(gave_up, 115, 125);
 }
 
+/* A session that ends with data queued says that the queue is empty before it says
+ * DISCONNECTED. Pat holds on to the session for 30 s without that. */
+static void test_disconnect_empties_buffer(void **state)
+{
+	(void)state;
+	ardop_action acts[8];
+	const ardop_link_input disc = rx_frame(ARDOP_FT_DISC);
+	ardop_link l;
+
+	iss_sending(&l, 80);
+	const size_t n = ardop_link_step(&l, &disc, 50000, acts, 8);
+	assert_in_range(n, 3, 8);
+	assert_int_equal(acts[0].kind, ARDOP_ACT_NOTIFY_HOST);
+	assert_string_equal((const char *)acts[0].data, "BUFFER 0");
+	assert_int_equal(acts[1].kind, ARDOP_ACT_NOTIFY_HOST);
+	assert_string_equal((const char *)acts[1].data, "DISCONNECTED");
+}
+
 /* Drive a connected ISS to IDLE (queue empty). */
 static void iss_idle(ardop_link *l)
 {
@@ -1720,9 +1748,7 @@ static void test_host_disconnect(void **state)
 	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
 	in.as.rx.frame_type = ARDOP_FT_END;
 	n = ardop_link_step(&l, &in, 2000, acts, 8);
-	notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "DISCONNECTED");
+	assert_true(told_host(acts, n, "DISCONNECTED"));
 	assert_int_equal(l.state, ARDOP_LINK_DISC);
 	assert_int_equal(l.tx_len, 0);
 }
@@ -1769,10 +1795,7 @@ static void test_host_disconnect_gives_up(void **state)
 	for (int i = 0; i < 6; i++) {
 		t += 24000 + 1;   /* past each 2 s repeat interval. */
 		size_t n = ardop_link_step(&l, &none, t, acts, 8);
-		const ardop_action *notify =
-			find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-		if (notify && strcmp((const char *)notify->data,
-				     "DISCONNECTED") == 0) {
+		if (told_host(acts, n, "DISCONNECTED")) {
 			forced = 1;
 			break;
 		}
@@ -1904,6 +1927,7 @@ int main(void)
 		cmocka_unit_test(test_timer_pending_timeout),
 		cmocka_unit_test(test_idle_timeout),
 		cmocka_unit_test(test_poor_link),
+		cmocka_unit_test(test_disconnect_empties_buffer),
 		cmocka_unit_test(test_idle_resumes_on_data),
 		cmocka_unit_test(test_peer_disconnects),
 		cmocka_unit_test(test_irs_reacks_repeated_conack),
