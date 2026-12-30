@@ -23,7 +23,7 @@ struct SessionState {
 	QString progress;            /**< Of the message going through now. */
 
 	/* Trying one gateway after another. */
-	enum class Outcome { NoAnswer, Busy, PoorLink };
+	enum class Outcome { NoAnswer, Busy, LinkFailed };
 	struct Tried { Gateway gateway; Outcome outcome; };
 	bool trying = false;
 	QList<Gateway> queue;
@@ -78,7 +78,7 @@ private:
 	void call();
 	void dial(const PatClient::Reply &done);
 	void prepareToTry();
-	bool tryNext(bool noAnswer);
+	bool tryNext(bool noAnswer, bool linkFailed);
 	void tuneAndCall();
 	void endTrying();
 	void settle(bool on);

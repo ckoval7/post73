@@ -168,12 +168,12 @@ void Session::prepareToTry()
 	});
 }
 
-/* After a call nobody answered, or a session on a poor link. False when there is nobody left to call. */
-bool Session::tryNext(bool noAnswer)
+/* After a call nobody answered, or a session whose link failed. False when there is nobody left to call. */
+bool Session::tryNext(bool noAnswer, bool linkFailed)
 {
 	if (m_busySkip)
 		m_busy++;
-	else if (!noAnswer && !m_poorLink)
+	else if (!noAnswer && !linkFailed)
 		return false;              /* Something is wrong here, not there. */
 	/* The list can be long enough for one to have closed since. */
 	while (!m_s.queue.isEmpty() && !m_s.queue.first().openAt(QDateTime::currentDateTime())) {
@@ -185,8 +185,8 @@ bool Session::tryNext(bool noAnswer)
 		return false;
 	using Outcome = SessionState::Outcome;
 	Outcome outcome = Outcome::NoAnswer;
-	if (m_poorLink)
-		outcome = Outcome::PoorLink;
+	if (linkFailed)
+		outcome = Outcome::LinkFailed;
 	else if (m_busySkip)
 		outcome = Outcome::Busy;
 	m_s.tried << SessionState::Tried {m_s.gateway, outcome};
@@ -379,8 +379,13 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 	const bool poorLink = !ok && !stopped && m_poorLink;
 	if (poorLink)
 		m_station->note(tr("Hardly any data was getting through from %1, so Post73 ended the session.").arg(m_s.gateway.call));
-	if (m_s.trying && !stopped && (!answered || poorLink) && tryNext(noAnswer))
-		return;
+	const bool linkFailed = answered && !ok && (poorLink || m_report.linkLost());
+	if (m_s.trying && !stopped && (!answered || linkFailed)) {
+		if (linkFailed && !poorLink)
+			m_station->note(tr("The radio link with %1 was lost.").arg(m_s.gateway.call));
+		if (tryNext(noAnswer, linkFailed))
+			return;
+	}
 	const bool triedAll = m_s.trying && !answered && (noAnswer || m_busySkip) && canConnect();
 	if (answered && !m_s.internet)
 		m_station->sessionEnded();       /* Before it is tuned back. */
@@ -413,10 +418,10 @@ static void sayNoneAnswered(QMessageBox *b, const SessionState &s, int skippedBu
 {
 	QStringList about, poor;
 	for (const SessionState::Tried &t : s.tried)
-		if (t.outcome == SessionState::Outcome::PoorLink)
+		if (t.outcome == SessionState::Outcome::LinkFailed)
 			poor << t.gateway.call;
 	if (!poor.isEmpty())
-		about << Session::tr("The link was too poor with %1.").arg(poor.join(", "));
+		about << Session::tr("The link didn't hold up with %1.").arg(poor.join(", "));
 	if (skippedBusy)
 		about << Session::tr("Skipped because the channel stayed busy: %1.").arg(skippedBusy);
 	if (skippedClosed)

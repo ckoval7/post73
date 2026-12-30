@@ -289,7 +289,7 @@ void SettingsDialog::radioChanged()
 QWidget *SettingsDialog::callingPage()
 {
 	const Settings &s = m_base;
-	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer or the link is poor, call the &next one"));
+	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer or the link fails, call the &next one"));
 	m_tryNext->setChecked(s.tryNext);
 	m_anyBand = new QComboBox;
 	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});

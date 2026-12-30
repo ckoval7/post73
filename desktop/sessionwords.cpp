@@ -109,9 +109,9 @@ RadioPanel::Activity SessionWords::activity(const SessionState &s, const QString
 		if (t.outcome == Outcome::Busy) {
 			l = &busy;
 			how = tr("%1: the channel stayed busy");
-		} else if (t.outcome == Outcome::PoorLink) {
+		} else if (t.outcome == Outcome::LinkFailed) {
 			l = &poor;
-			how = tr("%1: the link was too poor");
+			how = tr("%1: the link didn't hold up");
 		}
 		l->removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
 		l->prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
@@ -123,7 +123,7 @@ RadioPanel::Activity SessionWords::activity(const SessionState &s, const QString
 	if (!s.answered && !s.stopped && !s.queue.isEmpty())
 		about << tr("Next is %1.").arg(s.queue.first().call);
 	if (!poor.isEmpty())
-		about << tr("The link was too poor with %1.").arg(poor.join(", "));
+		about << tr("The link didn't hold up with %1.").arg(poor.join(", "));
 	if (!silent.isEmpty())
 		about << tr("No answer from %1.").arg(silent.join(", "));
 	if (!busy.isEmpty())
