@@ -19,6 +19,7 @@
 #include "projection.h"
 #include "requestdialog.h"
 #include "settings.h"
+#include "updates.h"
 
 static int failures;
 #define CHECK(x) do { if (!(x)) { failures++; std::printf("%s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
@@ -334,6 +335,25 @@ static void testGrib()
 		}
 }
 
+static void testUpdates()
+{
+	const Release r = Release::read(R"({"version": "0.6.0", "url": "https://example.com/v0.6.0", "summary": " New ", "x": 1})");
+	CHECK(r.version == "0.6.0" && r.url == QUrl("https://example.com/v0.6.0") && r.summary == "New");
+	CHECK(r.newerThan("0.5.0") && r.newerThan("0.5.10") && !r.newerThan("0.6.0") && !r.newerThan("0.10.0"));
+	CHECK(!r.newerThan("0.6") && !r.newerThan("1.0.0"));
+	const QByteArray form = R"({"version": "%1", "url": "%2"})";
+	const auto read = [&form](const QByteArray &version, const QByteArray &url) {
+		return Release::read(QByteArray(form).replace("%1", version).replace("%2", url)).version;
+	};
+	CHECK(read("0.6.0", "https://example.com/") == "0.6.0");
+	for (const char *version : {"", "v0.6.0", "0.6.0-rc.1", "latest"})
+		CHECK(read(version, "https://example.com/").isEmpty());
+	for (const char *url : {"", "http://example.com/", "file:///C:/x.exe", "https://", "x"})
+		CHECK(read("0.6.0", url).isEmpty());
+	for (const char *json : {"", "<html>", "[]", "{}", R"({"version": 6})"})
+		CHECK(Release::read(json).version.isEmpty());
+}
+
 int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
@@ -354,6 +374,7 @@ int main(int argc, char **argv)
 	testGridSquares();
 	testMap();
 	testGrib();
+	testUpdates();
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

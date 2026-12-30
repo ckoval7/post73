@@ -27,6 +27,7 @@
 class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
+class Updates;
 class QSplitter;
 
 /**
@@ -85,6 +86,7 @@ private:
 	PatClient *m_pat;
 	TelemetryClient *m_telemetry;
 	Session *m_session;
+	Updates *m_updates;
 	MailView *m_mail;
 	MailForms *m_forms;
 	MailActions *m_mailActions;
