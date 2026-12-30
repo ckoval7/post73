@@ -74,5 +74,5 @@ private:
 	bool m_up = false;
 	int m_guidedHeight = 0;
 	QProcess m_list;
-	QCheckBox *m_record, *m_tryNext;
+	QCheckBox *m_record, *m_debugLog, *m_tryNext;
 };

@@ -204,6 +204,11 @@ static void sync_frametype_ctx(ardop_runtime *rt)
 	c->pending = l->state == ARDOP_LINK_ISS_CON_REQ
 		     || l->state == ARDOP_LINK_IRS_CON_ACK;
 	c->arq_connected = l->state != ARDOP_LINK_DISC && !c->pending;
+	c->sending = l->state == ARDOP_LINK_ISS_CON_ACK
+		     || l->state == ARDOP_LINK_ISS
+		     || l->state == ARDOP_LINK_IDLE;
+	c->receiving = l->state == ARDOP_LINK_IRS_DATA
+		       || l->state == ARDOP_LINK_IRS_FROM_ISS;
 	c->session_id = l->state == ARDOP_LINK_DISC ? 0xFF : l->session_id;
 	c->last_arq_session_id = l->last_session_id;
 }
@@ -644,7 +649,9 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 			emit(rt, &(ardop_obs){.kind = ARDOP_OBS_RX_FRAME,
 					      .frame_type = ev->frame_type,
 					      .quality = ev->quality,
-					      .sn = rt->last_sn});
+					      .sn = rt->last_sn,
+					      .weak_found = ev->weak_found,
+					      .weak_read = ev->weak_read});
 			emit_frame_record(rt, ev->frame_type, ARDOP_TLM_DIR_RX,
 					  (int16_t)ev->quality, rt->last_sn);
 			capture_frame(rt, ev->frame_type, ARDOP_CAPTURE_FRAME_RX,
@@ -655,7 +662,8 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 			emit_constellation(rt, ev->frame_type);
 		} else if (ev->kind == ARDOP_EV_FRAME_BAD) {
 			emit(rt, &(ardop_obs){.kind = ARDOP_OBS_RX_FRAME_BAD,
-					      .frame_type = ev->frame_type});
+					      .frame_type = ev->frame_type,
+					      .weak_found = ev->weak_found});
 			/* The S/N is still worth carrying: a frame that failed
 			 * at a good S/N and one that failed at a bad one are
 			 * different problems. */

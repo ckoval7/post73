@@ -449,6 +449,8 @@ void Station::startModem()
 	args += m_settings.radioArgs();
 	if (ardop && m_settings.record)
 		args << "--log" << QDir::toNativeSeparators(Files::path("recordings"));
+	if (ardop && m_settings.debugLog)
+		args << "--trace";
 	m_modemHeard = false;
 	m_modemSince.start();
 	m_modem.start(program("ardopb"), args);

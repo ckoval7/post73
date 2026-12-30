@@ -50,6 +50,7 @@ struct Settings {
 	QString ignoredVersion;     /**< Don't mention this one at startup. */
 	bool showMap = true;        /**< In Find a gateway. */
 	bool record = false;        /**< Have the modem record each session. */
+	bool debugLog = false;      /**< Have the modem log every detail. */
 
 	static Settings load();
 	void save() const;

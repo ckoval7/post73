@@ -1257,9 +1257,11 @@ static bool irs_control_rx(ardop_link *l, const ardop_event *ev, uint64_t now,
 
 /*
  * Connected and receiving. A good data frame is delivered to the host unless it
- * repeats the last one delivered (already_delivered), and is always ACKed with the decode quality --
- * the ISS may have missed the previous ACK. A failed decode is re-ACKed if it
- * matches the last frame already delivered, else NAKed. A DISC ends the session.
+ * repeats the last one delivered (already_delivered), and is always ACKed with
+ * the decode quality -- the ISS may have missed the previous ACK. A failed decode
+ * is NAKed, unless its even/odd bit makes it a repeat: then it is re-ACKed if it
+ * looks like the last frame ACKed, and not answered otherwise. A DISC ends the
+ * session.
  *
  * If we hold data and a break was requested (host BREAK) or is automatic, we
  * BREAK to take the link -- on a new data frame (rule 3.4) or when the ISS goes
@@ -1309,11 +1311,21 @@ static size_t step_irs_data_rx(ardop_link *l, const ardop_event *ev,
 		return n;
 	}
 
-	/* A failed decode already ACKed once: re-ACK, data is already delivered. */
+	/*
+	 * A frame we can't read, with the even/odd bit of the one delivered last.
+	 * If what came in looks like that frame, it is a repeat: ACK it again.
+	 *
+	 * If not, the type may have been misread too. An ACK would make the sender
+	 * drop a new frame. A NAK could make it change mode and split a frame we
+	 * already have, and we would deliver part of it twice. So say nothing, and
+	 * it sends the frame again.
+	 */
 	if (ev->kind == ARDOP_EV_FRAME_BAD
-	    && (int)ev->frame_type == l->last_acked_type) {
-		send_control(l, actions, &n, max,
-			     ardop_quality_to_ack_type(ev->quality));
+	    && ardop_frame_is_data(ev->frame_type)
+	    && already_delivered(l, ev->frame_type)) {
+		if (ev->repeat && (int)ev->frame_type == l->last_acked_type)
+			send_control(l, actions, &n, max,
+				     ardop_quality_to_ack_type(ev->quality));
 		return n;
 	}
 

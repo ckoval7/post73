@@ -78,6 +78,9 @@ typedef struct {
 	uint8_t frame_type;       /**< RX_FRAME / RX_FRAME_BAD / TX_FRAME. */
 	int quality;              /**< RX_FRAME: decode quality 0..100. */
 	int sn;                   /**< LEADER / RX_FRAME: signal/noise, dB. */
+	bool weak_found;          /**< RX_FRAME / RX_FRAME_BAD: only the weak
+	                           *   search found it. */
+	bool weak_read;           /**< RX_FRAME: it took the soft decoder. */
 	float offset_hz;          /**< LEADER: measured tuning error, Hz. */
 	size_t buffer_len;        /**< BUFFER: bytes queued to send. */
 	const char *text;         /**< HOST_MSG: the message. */

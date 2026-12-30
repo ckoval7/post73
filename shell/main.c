@@ -25,6 +25,7 @@
 #include "shell/build.h"
 #include "shell/telemetry_tcp.h"
 
+#include "codec/frame.h"
 #include "codec/stationid.h"
 #include "link/link.h"
 
@@ -65,6 +66,12 @@ struct app {
 	bool trace;             /* --trace: print every observation. */
 };
 
+/* The original receiver goes first, and the weak signal one when it misses. */
+static const char *receiver_name(bool weak)
+{
+	return weak ? "weak" : "original";
+}
+
 /* What --trace prints about an observation. */
 static void trace_observation(const ardop_obs *o)
 {
@@ -83,12 +90,17 @@ static void trace_observation(const ardop_obs *o)
 		fprintf(stderr, "[obs] bandwidth=%d\n", o->bandwidth);
 		break;
 	case ARDOP_OBS_RX_FRAME:
-		fprintf(stderr, "[obs] rx frame 0x%02x q=%d sn=%d\n",
-			o->frame_type, o->quality, o->sn);
+		fprintf(stderr, "[obs] rx frame 0x%02x q=%d sn=%d found by %s",
+			o->frame_type, o->quality, o->sn,
+			receiver_name(o->weak_found));
+		if (ardop_frame_is_data(o->frame_type))
+			fprintf(stderr, ", read by %s",
+				receiver_name(o->weak_read));
+		fputc('\n', stderr);
 		break;
 	case ARDOP_OBS_RX_FRAME_BAD:
-		fprintf(stderr, "[obs] rx frame 0x%02x FAILED\n",
-			o->frame_type);
+		fprintf(stderr, "[obs] rx frame 0x%02x FAILED, found by %s\n",
+			o->frame_type, receiver_name(o->weak_found));
 		break;
 	case ARDOP_OBS_TX_FRAME:
 		fprintf(stderr, "[obs] tx frame 0x%02x\n", o->frame_type);
