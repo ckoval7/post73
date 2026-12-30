@@ -47,6 +47,11 @@ enum {
 /* The same for any one symbol: session ids can differ in just one. */
 #define ACQ_SYMBOL_CONFLICT 10.0f
 
+/* How far ahead of our session id another one may be. With 255 others to pick
+ * from, noise alone puts one of them a little ahead of the right one. On
+ * simulated paths this turns away about 1 in 200 of our own weak ACKs. */
+#define ACQ_OTHER_SESSION_LEAD 6.0f
+
 /* Energy across the whole search band that the match leaves unexplained, in
  * units of the noise, has to stay under MISFIT_BASE + MISFIT_SHARE * score.
  * Measured on simulated paths, right matches leave 100 +/- 20 and a little of
@@ -351,6 +356,48 @@ static void refine(const ardop_acquire *a, const ardop_acq_query *q,
 	m->offset_hz += atan2f(im, re) / (TWO_PI * 0.02f * 2);
 }
 
+/*
+ * How far the best frame type field with somebody else's session id is ahead of
+ * the best one with ours. A weak frame of another session can come close enough
+ * to one of ours to pass every other test, because those only ask how well ours
+ * fits.
+ */
+static float other_session_lead(const ardop_acquire *a, const ardop_acq_query *q,
+				const ardop_acq_match *m)
+{
+	ardop_cplx t[TYPE_SYMBOLS][4];
+	int shift = (int)lrintf(m->offset_hz / BIN_HZ);
+	float noise = 0, ours = 0, other = 0;
+
+	for (int i = 0; i < TYPE_SYMBOLS; i++) {
+		ardop_cplx row[ARDOP_ACQ_BINS];
+
+		spectrum(a, m->start + (uint64_t)(i * ARDOP_ACQ_SYMBOL), row);
+		noise += row_noise(row) / TYPE_SYMBOLS;
+		for (int k = 0; k < 4; k++)
+			t[i][k] = turned(row[TONE0_BIN + shift + k * TONE_BINS],
+					 -TWO_PI * m->offset_hz * 0.02f
+						 * (float)i,
+					 symbol_sign(LEAD_SYMBOLS + i));
+	}
+	noise += 1.0f;
+	for (int n = 0; n < q->n_types; n++)
+		for (int id = 0; id < 256; id++) {
+			uint8_t tones[TYPE_SYMBOLS];
+			ardop_cplx c[TYPE_SYMBOLS];
+
+			type_tones(q->types[n], (uint8_t)id, tones);
+			for (int i = 0; i < TYPE_SYMBOLS; i++)
+				c[i] = t[i][tones[i]];
+			float score = block_score(&c[0], noise)
+				      + block_score(&c[BLOCK], noise);
+			float *best = id == q->session_id ? &ours : &other;
+
+			*best = score > *best ? score : *best;
+		}
+	return other - ours;
+}
+
 /* The view of a type field starting at row `first`. */
 static struct view view_of_rows(const ardop_acquire *a, uint64_t first)
 {
@@ -443,9 +490,12 @@ bool ardop_acquire_search(ardop_acquire *a, const ardop_acq_query *q,
 			float margin = margin_of(a, q, &a->best);
 			refine(a, q, &a->best);
 			a->best.margin = margin;
-			*out = a->best;
 			a->have_best = false;
 			a->not_before = a->best.start + ARDOP_ACQ_SYMBOL;
+			if (other_session_lead(a, q, &a->best)
+			    > ACQ_OTHER_SESSION_LEAD)
+				continue;
+			*out = a->best;
 			return true;
 		}
 	}

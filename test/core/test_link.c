@@ -709,6 +709,51 @@ static void test_irs_data_deliver_and_dedup(void **state)
 	assert_non_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
 }
 
+/*
+ * A frame that can't be read may have had its type misread as well. One of the
+ * type ACKed last gets another ACK only if its contents look like a repeat, since
+ * an ACK could otherwise lose data nobody received. The next frame gets its NAK.
+ */
+static void test_irs_unreadable_repeat(void **state)
+{
+	(void)state;
+
+	ardop_link l;
+	connected_as_irs(&l);
+	const uint8_t payload[] = {0xDE, 0xAD};
+	ardop_action acts[8];
+
+	ardop_link_input in = data_frame(0x42, payload, sizeof(payload), 80);
+	(void)ardop_link_step(&l, &in, 3000, acts, 8);
+
+	in = rx_frame(0x42);
+	in.as.rx.kind = ARDOP_EV_FRAME_BAD;
+	in.as.rx.quality = 50;
+	size_t n = ardop_link_step(&l, &in, 4000, acts, 8);
+	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+
+	in.as.rx.repeat = true;
+	n = ardop_link_step(&l, &in, 5000, acts, 8);
+	assert_null(find_action(acts, n, ARDOP_ACT_DELIVER_DATA));
+	const ardop_action *s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ardop_quality_to_ack_type(50));
+
+	/* The same even/odd bit in another mode: a NAK could split the frame. */
+	in = rx_frame(0x50);
+	in.as.rx.kind = ARDOP_EV_FRAME_BAD;
+	n = ardop_link_step(&l, &in, 5500, acts, 8);
+	assert_null(find_action(acts, n, ARDOP_ACT_SEND_FRAME));
+
+	in = rx_frame(0x43);
+	in.as.rx.kind = ARDOP_EV_FRAME_BAD;
+	in.as.rx.quality = 50;
+	n = ardop_link_step(&l, &in, 6000, acts, 8);
+	s = find_action(acts, n, ARDOP_ACT_SEND_FRAME);
+	assert_non_null(s);
+	assert_int_equal(s->frame_type, ardop_quality_to_nak_type(50));
+}
+
 /* Connected IRS + a failed data decode (new frame): NAK with quality. */
 static void test_irs_data_nak(void **state)
 {
@@ -1809,6 +1854,7 @@ int main(void)
 		cmocka_unit_test(test_iss_conreq_rejected),
 		cmocka_unit_test(test_irs_conack_completes),
 		cmocka_unit_test(test_irs_data_deliver_and_dedup),
+		cmocka_unit_test(test_irs_unreadable_repeat),
 		cmocka_unit_test(test_irs_data_nak),
 		cmocka_unit_test(test_host_send_data_queues),
 		cmocka_unit_test(test_irs_breaks_to_send_by_default),

@@ -77,6 +77,9 @@ static void add_noise(int16_t *x, size_t n, double scale, double rms)
 	}
 }
 
+/* The data noisy_frame() sends. */
+static uint8_t g_payload[16] = "weak signal";
+
 /*
  * A frame with quiet before and after, in noise. snr_db is in 2500 Hz, the way
  * S/N is usually quoted. Returns the number of samples.
@@ -85,12 +88,11 @@ static size_t noisy_frame(uint8_t type, uint8_t session, double snr_db)
 {
 	static ardop_mod mod;
 	uint8_t frame[1024];
-	uint8_t payload[16] = "weak signal";
 	size_t len;
 
 	if (ardop_frame_is_data(type)) {
-		int n = ardop_encode_data_frame(&g_rs, type, session, payload,
-						sizeof(payload), frame);
+		int n = ardop_encode_data_frame(&g_rs, type, session, g_payload,
+						sizeof(g_payload), frame);
 		assert_true(n > 0);
 		len = (size_t)n;
 	} else {
@@ -115,8 +117,9 @@ static size_t noisy_frame(uint8_t type, uint8_t session, double snr_db)
 	return n;
 }
 
-/* What the last frame listen() heard said about the weak receiver. */
-static bool g_weak_found, g_weak_read;
+/* What the last frame listen() heard said about the weak receiver, and whether
+ * it was one that couldn't be read but looked like a repeat. */
+static bool g_weak_found, g_weak_read, g_bad, g_repeat;
 
 /* Feed n samples; returns how many frames came out, and the last one's type. */
 static int listen(ardop_demod *d, size_t n, uint64_t *now, int *type)
@@ -139,6 +142,8 @@ static int listen(ardop_demod *d, size_t n, uint64_t *now, int *type)
 			*type = ev[e].frame_type;
 			g_weak_found = ev[e].weak_found;
 			g_weak_read = ev[e].weak_read;
+			g_bad = ev[e].kind == ARDOP_EV_FRAME_BAD;
+			g_repeat = ev[e].repeat;
 		}
 	}
 	return frames;
@@ -232,6 +237,30 @@ static void test_other_sessions_are_ignored(void **state)
 			size_t n = noisy_frame(types[i], SESSION ^ 0xE7, snr);
 			assert_int_equal(listen(d, n, &now, &got), 0);
 		}
+}
+
+/*
+ * Weak ACKs of other pairs, whatever their session id. One of them read as ours
+ * loses data. Some ids are too close to ours to tell apart in noise, but without
+ * asking whose id fits best, about a quarter of these come through.
+ */
+static void test_weak_acks_of_others_are_ignored(void **state)
+{
+	(void)state;
+	int heard = 0;
+
+	for (int i = 0; i < 100; i++) {
+		uint64_t now = 1000000;
+		int got = -1;
+
+		g_rng = 7000u + (uint64_t)i;
+		ardop_demod *d = receiver();
+		d->ft_ctx.sending = true;
+		uint8_t id = (uint8_t)(SESSION + 1 + (i * 37) % 255);
+		size_t n = noisy_frame((uint8_t)(0xE0 + i % 32), id, -9);
+		heard += listen(d, n, &now, &got);
+	}
+	assert_in_range(heard, 0, 8);
 }
 
 /* Nothing is heard in five minutes of noise, half of it with a carrier. */
@@ -344,6 +373,47 @@ static void test_unlikely_corrections_are_refused(void **state)
 	assert_memory_equal(raw, block, TOTAL);
 }
 
+/*
+ * After a frame has been read, copies come in whose type is clear and whose data
+ * can't be read. Those with the same data are repeats, those with other data are
+ * not, whatever their type says.
+ */
+static void test_unreadable_repeats_are_known(void **state)
+{
+	(void)state;
+	static const uint8_t types[] = {0x48, 0x42};
+	static const uint8_t first[16] = "weak signal";
+	enum { DATA_START = LEAD_IN + 22 * 240 };
+	int bad[2] = {0}, repeats[2] = {0};
+
+	for (int i = 0; i < 40; i++) {
+		uint64_t now = 1000000;
+		int got = -1, fresh = i & 1;
+		uint8_t type = types[i / 2 % 2];
+
+		g_rng = 3000u + (uint64_t)i;
+		ardop_demod *d = receiver();
+		memcpy(g_payload, first, sizeof(first));
+		size_t n = noisy_frame(type, SESSION, 20);
+		assert_int_equal(listen(d, n, &now, &got), 1);
+		assert_false(g_bad);
+
+		for (int k = 0; fresh && k < 16; k++)
+			g_payload[k] = (uint8_t)(256 * uniform());
+		n = noisy_frame(type, SESSION, 20);
+		add_noise(&g_audio[DATA_START], n - DATA_START, 0.3, 4500);
+		if (listen(d, n, &now, &got) == 0 || !g_bad)
+			continue;
+		bad[fresh]++;
+		repeats[fresh] += g_repeat;
+	}
+	memcpy(g_payload, first, sizeof(first));
+	assert_in_range(bad[0], 5, 20);
+	assert_in_range(bad[1], 5, 20);
+	assert_in_range(repeats[0] * 10, bad[0] * 6, bad[0] * 10);
+	assert_int_equal(repeats[1], 0);
+}
+
 /* Which frames can come depends on whose turn it is. */
 static void test_whose_turn_it_is(void **state)
 {
@@ -427,10 +497,12 @@ int main(void)
 		cmocka_unit_test(test_frame_is_reported_once),
 		cmocka_unit_test(test_weak_receiver_is_credited),
 		cmocka_unit_test(test_other_sessions_are_ignored),
+		cmocka_unit_test(test_weak_acks_of_others_are_ignored),
 		cmocka_unit_test(test_noise_is_not_a_frame),
 		cmocka_unit_test(test_rs_erasures),
 		cmocka_unit_test(test_garbage_is_not_data),
 		cmocka_unit_test(test_unlikely_corrections_are_refused),
+		cmocka_unit_test(test_unreadable_repeats_are_known),
 		cmocka_unit_test(test_whose_turn_it_is),
 		cmocka_unit_test(test_faded_naks_are_not_acks),
 	};

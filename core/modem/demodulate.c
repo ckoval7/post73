@@ -45,6 +45,7 @@ void ardop_demod_init(ardop_demod *d, int tuning_range, int squelch)
 	/* 0x00 is a real frame type (DataNAK), so "nothing accumulated" cannot
 	 * be the zero value. */
 	d->marq_type = -1;
+	d->last_read_type = -1;
 
 	/*
 	 * Resonator coefficients for the 2 kHz filter (bins 4..26). The
@@ -1618,6 +1619,42 @@ static void read_repeat_alone(ardop_demod *d)
 	}
 }
 
+/* Keep a frame that has just been read, as sent. */
+static void remember_frame(ardop_demod *d)
+{
+	d->last_read_type = d->frame_type;
+	memcpy(d->last_read, d->frame_data, sizeof(d->last_read));
+}
+
+/*
+ * Does an unreadable frame look like the last one read? Its type alone doesn't
+ * settle it, because that can be misread too. New data agrees with the old in a
+ * quarter of its bit pairs, by chance, and a repeat in most of them. The unused
+ * end of a short frame is left out, since any two short frames share it.
+ */
+static bool looks_like_repeat(const ardop_demod *d)
+{
+	int same = 0, all = 0;
+
+	if (d->last_read_type != d->frame_type)
+		return false;
+	for (int c = 0; c < d->frame_num_car; c++) {
+		const uint8_t *was = d->last_read[c];
+		int total = d->frame_data_len + d->frame_rs_len + 3;
+
+		for (int i = 0; i < total; i++) {
+			if (i > was[0] && i <= d->frame_data_len)
+				continue;
+			int diff = was[i] ^ d->frame_data[c][i];
+
+			for (int shift = 0; shift < 8; shift += 2)
+				same += ((diff >> shift) & 3) == 0;
+			all += 4;
+		}
+	}
+	return 2 * same >= all;
+}
+
 static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 			  size_t max_events)
 {
@@ -1718,6 +1755,7 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 	ev.leader_ms = d->leader_rcvd_ms;
 	ev.weak_found = d->weak_found;
 	if (all_ok) {
+		remember_frame(d);
 		ev.weak_read = d->weak_read;
 		ev.kind = ARDOP_EV_FRAME_DECODED;
 		ev.data = d->payload;
@@ -1739,6 +1777,7 @@ static void deliver_frame(ardop_demod *d, ardop_event *events, size_t *nev,
 		if (d->type_unsure)
 			return;
 		ev.kind = ARDOP_EV_FRAME_BAD;
+		ev.repeat = looks_like_repeat(d);
 	}
 	emit(events, nev, max_events, &ev);
 }

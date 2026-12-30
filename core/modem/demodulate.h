@@ -85,6 +85,8 @@ typedef struct {
 	                       *   search found it. */
 	bool weak_read;       /**< FRAME_DECODED: at least one carrier needed
 	                       *   the soft decoder. */
+	bool repeat;          /**< FRAME_BAD: it can't be read, but what came in
+	                       *   is close to the last frame that could. */
 } ardop_event;
 
 /**
@@ -269,6 +271,11 @@ typedef struct {
 	bool type_unsure;            /**< The frame type is a weak match, so say
 	                              *   nothing unless the data proves it. */
 	uint64_t last_push;          /**< now_samples of the previous push. */
+
+	/* --- The last data frame read, to know a repeat of it by --- */
+	int last_read_type;          /**< Its type, -1 none. */
+	uint8_t last_read[ARDOP_DEMOD_MAX_CARRIERS]
+			 [ARDOP_DEMOD_MAX_CARRIER_BYTES];
 } ardop_demod;
 
 /**
