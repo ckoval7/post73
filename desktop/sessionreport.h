@@ -16,6 +16,8 @@ public:
 	bool noAnswer() const;
 	/** The far end said goodbye, so it wasn't cut off. */
 	bool disconnected() const { return m_lastLog.contains("Disconnected."); }
+	/** The session was cut off, and the far end didn't say why. */
+	bool linkLost() const { return m_farEnd.isEmpty() && m_lastLog.contains("connection lost"); }
 	/** What was sent and received, in words. */
 	QString mailMoved() const;
 	/** Why it failed. @p why is what Pat answered. */

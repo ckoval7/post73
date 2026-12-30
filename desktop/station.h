@@ -92,6 +92,8 @@ signals:
 	void modemUp();
 	void modemDown(const QString &why);
 	void patFailed(const QString &why);
+	/** The modem is ending a session because hardly any data got through. */
+	void poorLink();
 	/** What the modem, Pat or the app did, as it happens. */
 	void logged(const QString &source, const QString &line);
 

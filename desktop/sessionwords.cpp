@@ -46,7 +46,7 @@ SessionWords SessionWords::calling(const SessionState &s)
 	w.note = s.waiting ? tr("Waiting for a clear channel\u2026")
 			   : tr("Calling %1\u2026").arg(s.gateway.call);
 	if (s.trying && s.total > 1)
-		w.session += tr(", %1 of %2").arg(s.called + (s.settling ? 1 : 0)).arg(s.total);
+		w.session += tr(", %1 of %2").arg(s.tried.size() + 1).arg(s.total);
 	if (s.settling)
 		w.note = tr("Tuning to %1\u2026").arg(s.gateway.label());
 	else if (s.trying && !s.waiting)
@@ -79,6 +79,8 @@ SessionWords SessionWords::ending(const SessionState &s)
 {
 	SessionWords w;
 	w.session = s.answered || s.internet ? tr("Ending the session") : tr("Stopping the call");
+	if (s.skipping)
+		w.session = tr("Skipping %1").arg(s.gateway.call);
 	w.note = w.session + tr("\u2026");
 	if (!s.internet) {
 		if (!s.answered)
@@ -100,19 +102,35 @@ RadioPanel::Activity SessionWords::activity(const SessionState &s, const QString
 	}
 	a.headline = tr("Trying gateway %1 of %2").arg(s.tried.size() + 1).arg(s.total);
 	a.detail = detail;
-	QStringList silent, busy, all;
+	QStringList silent, busy, poor, skipped, all;
 	for (const SessionState::Tried &t : s.tried) {
+		using Outcome = SessionState::Outcome;
 		a.steps << A::Tried;
-		QStringList &l = t.busy ? busy : silent;
-		l.removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
-		l.prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
-		all << (t.busy ? tr("%1: the channel stayed busy") : tr("%1: no answer")).arg(t.gateway.label());
+		QStringList *l = &silent;
+		QString how = tr("%1: no answer");
+		if (t.outcome == Outcome::Busy) {
+			l = &busy;
+			how = tr("%1: the channel stayed busy");
+		} else if (t.outcome == Outcome::LinkFailed) {
+			l = &poor;
+			how = tr("%1: the link didn't hold up");
+		} else if (t.outcome == Outcome::Skipped) {
+			l = &skipped;
+			how = tr("%1: you skipped it");
+		}
+		l->removeAll(t.gateway.call);          /* It may have been called on two frequencies. */
+		l->prepend(t.gateway.call);            /* The latest first, as a long list is cut short. */
+		all << how.arg(t.gateway.label());
 	}
 	a.steps << A::Now;
 	a.steps.append(QList<A::Step>(s.queue.size(), A::Ahead));
 	QStringList about;
 	if (!s.answered && !s.stopped && !s.queue.isEmpty())
 		about << tr("Next is %1.").arg(s.queue.first().call);
+	if (!poor.isEmpty())
+		about << tr("The link didn't hold up with %1.").arg(poor.join(", "));
+	if (!skipped.isEmpty())
+		about << tr("You skipped %1.").arg(skipped.join(", "));
 	if (!silent.isEmpty())
 		about << tr("No answer from %1.").arg(silent.join(", "));
 	if (!busy.isEmpty())

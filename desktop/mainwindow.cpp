@@ -160,6 +160,7 @@ void MainWindow::buildRadioMenu()
 	QMenu *radio = menuBar()->addMenu(tr("&Radio"));
 	m_connectAct = add(radio, tr("&Connect"), [this] { connectNow(); }, QKeySequence("F9"));
 	m_stopAct = add(radio, tr("&Stop"), [this] { m_session->stop(); }, QKeySequence("Ctrl+."));
+	m_skipAct = add(radio, tr("S&kip this gateway"), [this] { m_session->skip(); }, QKeySequence("Ctrl+K"));
 	radio->addSeparator();
 	m_findAct = add(radio, tr("&Find a gateway\u2026"), [this] { findGateway(); }, QKeySequence("Ctrl+G"));
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
@@ -248,6 +249,7 @@ void MainWindow::connectSession()
 {
 	connect(m_panel, &RadioPanel::connectPressed, this, &MainWindow::connectNow);
 	connect(m_panel, &RadioPanel::stopPressed, m_session, &Session::stop);
+	connect(m_panel, &RadioPanel::skipPressed, m_session, &Session::skip);
 	connect(m_panel, &RadioPanel::findPressed, this, &MainWindow::findGateway);
 	connect(m_panel, &RadioPanel::headersFirstChanged, this, [this](bool on) {
 		m_settings.headersFirst = on;
@@ -602,6 +604,7 @@ void MainWindow::updateSession()
 {
 	const SessionState &s = m_session->state();
 	m_panel->setSession(s.phase, m_session->canConnect(), s.internet);
+	m_panel->setSkip(m_session->canSkip() || s.skipping, m_session->canSkip());
 	enableActions();
 
 	const SessionWords words = SessionWords::of(s, m_waiting, m_settings.callsign);
@@ -640,6 +643,7 @@ void MainWindow::enableActions()
 		m_finder->setRadio(m_session->canConnect(), m_modemUp ? QString() : m_modemWhy + tr(". Post73 will keep trying."));
 	m_connectAct->setEnabled(idle && m_session->canConnect());
 	m_stopAct->setEnabled(!idle);
+	m_skipAct->setEnabled(m_session->canSkip());
 	m_internetAct->setEnabled(idle && m_pat->ready());
 	m_findAct->setEnabled(idle && m_pat->ready());
 	m_enterAct->setEnabled(idle);

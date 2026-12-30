@@ -23,11 +23,13 @@ struct SessionState {
 	QString progress;            /**< Of the message going through now. */
 
 	/* Trying one gateway after another. */
-	struct Tried { Gateway gateway; bool busy; };
+	enum class Outcome { NoAnswer, Busy, LinkFailed, Skipped };
+	struct Tried { Gateway gateway; Outcome outcome; };
 	bool trying = false;
 	QList<Gateway> queue;
 	QList<Tried> tried;          /**< Before the one being called now. */
 	int called = 0, total = 0;
+	bool skipping = false;       /**< Ending this one to go on to the next. */
 	bool settling = false;       /**< Listening on a new frequency before calling. */
 	bool waiting = false;        /**< For a clear channel, or for an answer to a question. */
 
@@ -58,6 +60,10 @@ public:
 	void start(const Gateway &g);
 	void startInternet();
 	void stop();
+	/** Leaves this gateway for the next one, whether it is still being called or has
+	 *  answered. What didn't get through stays in the outbox. */
+	void skip();
+	bool canSkip() const;
 	void setAnswering(bool on);
 	/** Pat has gone, and a session that called here with it. */
 	void patGone();
@@ -77,9 +83,10 @@ private:
 	void call();
 	void dial(const PatClient::Reply &done);
 	void prepareToTry();
-	bool tryNext(bool noAnswer);
+	bool tryNext(bool noAnswer, bool linkFailed);
 	void tuneAndCall();
 	void endTrying();
+	void hangUp(bool hard);
 	void settle(bool on);
 	void sessionOver(bool ok, const QByteArray &why);
 	void explainFailure(bool noAnswer, bool triedAll, const QString &reason);
@@ -104,8 +111,10 @@ private:
 	int m_received = 0;          /* From a station that called here. */
 	QString m_calledAt;
 
+	bool m_poorLink = false;     /* The modem gave up on this session. */
 	bool m_busySkip = false;
 	int m_busy = 0, m_closed = 0;   /* How many were skipped, and why. */
 	quint64 m_homeHz = 0;        /* Where the dial was before. */
 	QTimer m_settle;
+	QTimer m_hangUp;             /* Ends a call that hadn't quite begun. */
 };

@@ -100,6 +100,19 @@ automatically tries other gateways. By default, it stays on the same band,
 searches within 1000 miles and makes up to 3 calls per gateway. You can
 change these settings in File > Settings > Calling.
 
+Post73 also moves on when a gateway answers but the link is lost before the
+session finishes. With ARDOP, it doesn't wait for a poor link to die. The modem
+hangs up when fewer than 128 bytes got through in the last 2
+minutes and most data frames failed (`POORTIMEOUT` in
+`docs/Host_Interface_Commands.md`). Mail that didn't get through stays in the
+outbox for the next gateway. If you called a gateway by typing in its callsign,
+Post73 hangs up but doesn't call anyone else.
+
+While Post73 is calling gateways in turn, press Skip this gateway (Ctrl+K) to go
+straight to the next one. It works while Post73 is calling, while it waits for a
+clear channel, and after a gateway answers. Skipping doesn't count against the
+gateway the next time Post73 picks who to call.
+
 In `gateways.cpp`, `gatewaysToTry()` sorts the remaining gateways in this order.
 
 1. Favorites come first.

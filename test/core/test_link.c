@@ -638,6 +638,16 @@ static void connected_as_irs(ardop_link *l)
 	assert_int_equal(l->state, ARDOP_LINK_IRS_DATA);
 }
 
+/* Whether the host was told @p text. */
+static bool told_host(const ardop_action *acts, size_t n, const char *text)
+{
+	for (size_t i = 0; i < n; i++)
+		if (acts[i].kind == ARDOP_ACT_NOTIFY_HOST
+		    && strcmp((const char *)acts[i].data, text) == 0)
+			return true;
+	return false;
+}
+
 static ardop_link_input data_frame(uint8_t ft, const uint8_t *payload,
 				   int len, int quality)
 {
@@ -1108,6 +1118,108 @@ static void test_idle_timeout(void **state)
 	n = ardop_link_step(&l, &none, 400 + 500000, acts, 8);
 	assert_null(find_action(acts, n, ARDOP_ACT_NOTIFY_HOST));
 	assert_int_equal(l.state, ARDOP_LINK_IDLE);
+}
+
+#define POOR_MSG "STATUS POOR LINK, ENDING SESSION"
+
+/* Receive one data frame, good or unreadable, every 4 s from @p from up to
+ * @p to (in seconds), with every @p good_every-th one good (0: none). Returns
+ * the second the link was called poor, or 0. */
+static int receive_slowly(ardop_link *l, int from, int to, int good_every)
+{
+	static const uint8_t payload[32] = {1};
+	ardop_action acts[8];
+	const ardop_link_input none = {.kind = ARDOP_IN_NONE};
+	uint8_t ft = 0x4C;                  /* 4FSK.500.100S.E: 32 bytes. */
+
+	for (int s = from, k = 1; s < to; s++) {
+		const uint64_t now = (uint64_t)s * 12000;
+		size_t n = ardop_link_step(l, &none, now, acts, 8);
+		const ardop_action *a = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+		if (a && strcmp((const char *)a->data, POOR_MSG) == 0)
+			return s;
+		if ((s - from) % 4 != 3)
+			continue;
+		ardop_link_input in = data_frame(ft, payload, sizeof(payload), 60);
+		if (good_every && k++ % good_every == 0)
+			ft ^= 1;
+		else
+			in.as.rx.kind = ARDOP_EV_FRAME_BAD;
+		(void)ardop_link_step(l, &in, now, acts, 8);
+	}
+	return 0;
+}
+
+/*
+ * poor_timeout: a link that hardly moves any data is given up even though a
+ * frame gets through now and then, and one that is only slow is kept.
+ */
+static void test_poor_link(void **state)
+{
+	(void)state;
+	ardop_action acts[8];
+	const ardop_link_input ack = dataack(90);
+	ardop_link l;
+
+	/* 1 frame of 10: 96 bytes in 2 minutes. idle_timeout alone keeps it. */
+	connected_as_irs(&l);
+	assert_in_range(receive_slowly(&l, 0, 600, 10), 119, 122);
+	assert_true(l.disc_pending);
+
+	connected_as_irs(&l);
+	l.poor_timeout = 0;
+	assert_int_equal(receive_slowly(&l, 0, 600, 10), 0);
+
+	/* 1 frame of 4 is slow, but gets 224 bytes through in 2 minutes. */
+	connected_as_irs(&l);
+	assert_int_equal(receive_slowly(&l, 0, 600, 4), 0);
+
+	/* Good for 5 minutes, then poor: it is the last 2 minutes that count. */
+	connected_as_irs(&l);
+	assert_int_equal(receive_slowly(&l, 0, 300, 1), 0);
+	const int poor = receive_slowly(&l, 300, 900, 10);
+	assert_in_range(poor, 400, 430);
+
+	/* A sender with little to say: IDLE, and no failed frames. */
+	connected_as_irs(&l);
+	l.idle_timeout = 0;
+	for (int s = 0; s < 600; s += 2) {
+		const ardop_link_input idle = rx_frame(ARDOP_FT_IDLE);
+		(void)ardop_link_step(&l, &idle, (uint64_t)s * 12000, acts, 8);
+		assert_int_equal(receive_slowly(&l, s, s + 1, 0), 0);
+	}
+
+	/* Sending, with only every 60th second bringing an ACK. */
+	const ardop_link_input none = {.kind = ARDOP_IN_NONE};
+	iss_sending(&l, 2000);
+	l.modes_len = 1;                    /* Stay in the first, smallest mode. */
+	int gave_up = 0;
+	for (int s = 1; s < 600 && !gave_up; s++) {
+		size_t n = ardop_link_step(&l, s % 60 ? &none : &ack,
+					   (uint64_t)s * 12000, acts, 8);
+		const ardop_action *a = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
+		if (a && strcmp((const char *)a->data, POOR_MSG) == 0)
+			gave_up = s;
+	}
+	assert_in_range(gave_up, 115, 125);
+}
+
+/* A session that ends with data queued says that the queue is empty before it says
+ * DISCONNECTED. Pat holds on to the session for 30 s without that. */
+static void test_disconnect_empties_buffer(void **state)
+{
+	(void)state;
+	ardop_action acts[8];
+	const ardop_link_input disc = rx_frame(ARDOP_FT_DISC);
+	ardop_link l;
+
+	iss_sending(&l, 80);
+	const size_t n = ardop_link_step(&l, &disc, 50000, acts, 8);
+	assert_in_range(n, 3, 8);
+	assert_int_equal(acts[0].kind, ARDOP_ACT_NOTIFY_HOST);
+	assert_string_equal((const char *)acts[0].data, "BUFFER 0");
+	assert_int_equal(acts[1].kind, ARDOP_ACT_NOTIFY_HOST);
+	assert_string_equal((const char *)acts[1].data, "DISCONNECTED");
 }
 
 /* Drive a connected ISS to IDLE (queue empty). */
@@ -1636,9 +1748,7 @@ static void test_host_disconnect(void **state)
 	in.as.rx.kind = ARDOP_EV_FRAME_DECODED;
 	in.as.rx.frame_type = ARDOP_FT_END;
 	n = ardop_link_step(&l, &in, 2000, acts, 8);
-	notify = find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-	assert_non_null(notify);
-	assert_string_equal((const char *)notify->data, "DISCONNECTED");
+	assert_true(told_host(acts, n, "DISCONNECTED"));
 	assert_int_equal(l.state, ARDOP_LINK_DISC);
 	assert_int_equal(l.tx_len, 0);
 }
@@ -1685,10 +1795,7 @@ static void test_host_disconnect_gives_up(void **state)
 	for (int i = 0; i < 6; i++) {
 		t += 24000 + 1;   /* past each 2 s repeat interval. */
 		size_t n = ardop_link_step(&l, &none, t, acts, 8);
-		const ardop_action *notify =
-			find_action(acts, n, ARDOP_ACT_NOTIFY_HOST);
-		if (notify && strcmp((const char *)notify->data,
-				     "DISCONNECTED") == 0) {
+		if (told_host(acts, n, "DISCONNECTED")) {
 			forced = 1;
 			break;
 		}
@@ -1819,6 +1926,8 @@ int main(void)
 		cmocka_unit_test(test_timer_repeat_resends),
 		cmocka_unit_test(test_timer_pending_timeout),
 		cmocka_unit_test(test_idle_timeout),
+		cmocka_unit_test(test_poor_link),
+		cmocka_unit_test(test_disconnect_empties_buffer),
 		cmocka_unit_test(test_idle_resumes_on_data),
 		cmocka_unit_test(test_peer_disconnects),
 		cmocka_unit_test(test_irs_reacks_repeated_conack),
