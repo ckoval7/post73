@@ -23,10 +23,10 @@ size_t ardop_tlm_encode_hello(uint8_t *out)
 
 	put_u32(&p, ARDOP_TLM_MAGIC);
 	put_u16(&p, (uint16_t)ARDOP_TLM_VERSION);
-	put_u16(&p, (uint16_t)ARDOP_BUSY_MAG_BINS);
-	put_u16(&p, (uint16_t)ARDOP_BUSY_FIRST_BIN);
+	put_u16(&p, (uint16_t)ARDOP_SPECTRUM_BINS);
+	put_u16(&p, (uint16_t)ARDOP_SPECTRUM_FIRST_BIN);
 	put_u16(&p, 0);   /* reserved, keeps the float 4-byte aligned in the file. */
-	put_f32(&p, ARDOP_BUSY_BIN_HZ);
+	put_f32(&p, ARDOP_SPECTRUM_BIN_HZ);
 	return (size_t)(p - out);
 }
 
@@ -87,9 +87,9 @@ size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 
 	switch (t->kind) {
 	case ARDOP_TLM_SPECTRUM:
-		if (left < ARDOP_BUSY_MAG_BINS * 4u || t->mag == NULL)
+		if (left < ARDOP_SPECTRUM_BINS * 4u || t->mag == NULL)
 			return 0;
-		for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 			put_f32(&p, t->mag[i]);
 		break;
 
@@ -170,9 +170,9 @@ bool ardop_tlm_parse(const uint8_t *buf, size_t avail, ardop_tlm_decoded *out,
 
 	switch (kind) {
 	case ARDOP_TLM_SPECTRUM: {
-		if (payload != ARDOP_BUSY_MAG_BINS * 4u)
+		if (payload != ARDOP_SPECTRUM_BINS * 4u)
 			return false;
-		for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 			out->mag[i] = get_f32(b + (size_t)i * 4u);
 		out->rec.kind = ARDOP_TLM_SPECTRUM;
 		out->rec.mag = out->mag;

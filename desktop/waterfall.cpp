@@ -13,9 +13,9 @@ constexpr int kAxis = 18;           /* Height of the frequency labels. */
 constexpr float kSpanHz = 3000.0f;
 constexpr float kRangeDb = 45.0f;
 constexpr int kHistory = 2160;      /* Enough for the height of a 4K screen. */
-constexpr float kSilentDb = 23.0f;  /* Rounding to 16 bits stays below this. */
+constexpr float kSilentDb = 26.0f;  /* Rounding to 16 bits stays below this. */
 constexpr float kBelowBand = 12.0f;
-constexpr int kStretch = 20;        /* Bins, about 230 Hz: wider than a carrier. */
+constexpr int kStretch = 40;        /* Bins, about 230 Hz: wider than a carrier. */
 const QColor kGround(0x0d, 0x24, 0x36);
 
 /* Navy to pale yellow. Brightness rises all the way, so stronger always reads

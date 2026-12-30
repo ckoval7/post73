@@ -8,8 +8,8 @@
 #include "waterfall.h"
 
 namespace {
-constexpr int kBins = 206;
-constexpr int kSignal = 100;     /* The middle of the signal, 8 bins wide. */
+constexpr int kBins = 412;
+constexpr int kSignal = 200;     /* The middle of the signal, 16 bins wide. */
 
 struct Shades {
 	int outside;
@@ -38,7 +38,7 @@ Shades shades(int width, double beside)
 		SpectrumRow r;
 		for (int i = 0; i < kBins; i++) {
 			double db = i >= lo && i < hi ? 93 : beside;
-			if (row >= 340 && std::abs(i - kSignal) < 4)
+			if (row >= 340 && std::abs(i - kSignal) < 8)
 				db += 20;
 			r.mag.append(float(std::pow(10, db / 10) * scatter(row * kBins + i)));
 		}
@@ -52,8 +52,8 @@ Shades shades(int width, double beside)
 				sum += qGray(shot.pixel(x, y));
 		return sum / (45 * (to - from));
 	};
-	return {lo > 14 ? mean(4, lo - 8) : 0, mean(lo + 2, kSignal - 7),
-		mean(kSignal - 2, kSignal + 2)};
+	return {lo > 24 ? mean(4, lo - 16) : 0, mean(lo + 2, kSignal - 14),
+		mean(kSignal - 4, kSignal + 4)};
 }
 }
 
@@ -61,10 +61,10 @@ int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
 	int failed = 0;
-	/* Digital silence beside the filter (13 dB is 16-bit rounding), then the
+	/* Digital silence beside the filter (16 dB is 16-bit rounding), then the
 	 * noise of a sound card. */
-	for (double beside : {13.0, 50.0}) {
-		for (int width : {200, 130, 43, 22}) {
+	for (double beside : {16.0, 50.0}) {
+		for (int width : {400, 260, 86, 44}) {
 			const Shades s = shades(width, beside);
 			const bool ok = s.signal > s.noise + 50 && s.noise < 130 && s.outside < s.noise;
 			std::printf("%s: filter %d bins, %.0f dB beside: outside %d, noise %d, signal %d\n",

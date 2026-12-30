@@ -108,6 +108,7 @@ CORE_OBJS = \
 	core/codec/rs.o \
 	core/codec/stationid.o \
 	core/modem/busy.o \
+	core/modem/spectrum.o \
 	core/modem/demodulate.o \
 	core/modem/fft.o \
 	core/modem/goertzel.o \

@@ -319,6 +319,7 @@ bool ardop_runtime_init(ardop_runtime *rt, const int *rslens, int n_rs)
 	sync_frametype_ctx(rt);
 
 	ardop_busy_window(rt->busy_window);
+	ardop_spectrum_window(rt->tlm_window);
 	ardop_busy_clear(&rt->busy, 0);
 	rt->drive_level = 100;   /* as in ardopcf */
 	rt->busy_det = 5;   /* the inherited default sensitivity. */
@@ -389,8 +390,8 @@ static void feed_busy(ardop_runtime *rt, const int16_t *samples, size_t n,
 	}
 }
 
-/* The waterfall's own spectrum: same 1024-sample windowing as the busy
- * detector, but ungated by link state, because a waterfall that goes blank for
+/* The waterfall's own spectrum: a row per 1024 samples like the busy detector,
+ * but finer (see spectrum.h) and ungated by link state, because a waterfall that goes blank for
  * the length of a session is blank exactly when there is something to see. Runs
  * only when a telemetry sink is registered, so a headless daemon pays nothing. */
 static void feed_spectrum(ardop_runtime *rt, const int16_t *samples, size_t n)
@@ -400,18 +401,20 @@ static void feed_spectrum(ardop_runtime *rt, const int16_t *samples, size_t n)
 
 	size_t off = 0;
 	while (off < n) {
-		size_t room = ARDOP_BUSY_WINDOW - rt->tlm_accum_len;
+		size_t room = ARDOP_SPECTRUM_WINDOW - rt->tlm_accum_len;
 		size_t take = (n - off < room) ? (n - off) : room;
 		memcpy(rt->tlm_accum + rt->tlm_accum_len, samples + off,
 		       take * sizeof(int16_t));
 		rt->tlm_accum_len += take;
 		off += take;
-		if (rt->tlm_accum_len < ARDOP_BUSY_WINDOW)
+		if (rt->tlm_accum_len < ARDOP_SPECTRUM_WINDOW)
 			break;
 
-		rt->tlm_accum_len = 0;
-		ardop_busy_spectrum(rt->busy_window, rt->tlm_accum,
-				    rt->tlm_mag);
+		ardop_spectrum(rt->tlm_window, rt->tlm_accum, rt->tlm_mag);
+		/* The next row starts with the newer part of this one. */
+		rt->tlm_accum_len = ARDOP_SPECTRUM_WINDOW - ARDOP_SPECTRUM_STEP;
+		memmove(rt->tlm_accum, rt->tlm_accum + ARDOP_SPECTRUM_STEP,
+			rt->tlm_accum_len * sizeof(int16_t));
 		rt->tlm_fn(rt->tlm_ctx,
 			   &(ardop_telemetry){.kind = ARDOP_TLM_SPECTRUM,
 					      .mag = rt->tlm_mag});
