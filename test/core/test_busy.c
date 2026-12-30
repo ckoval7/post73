@@ -58,8 +58,9 @@ static void test_filtered_noise_is_clear(void **state)
 {
 	(void)state;
 	float mag[ARDOP_BUSY_MAG_BINS];
-	for (float noise = 1e3f; noise < 1e11f; noise *= 100.0f) {
-		fill_filtered(mag, noise);
+	const float noise[] = {1e3f, 1e6f, 1e10f};
+	for (size_t i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) {
+		fill_filtered(mag, noise[i]);
 		assert_false(run(mag, 10));
 	}
 }

@@ -205,7 +205,8 @@ static bool is_dead(const float *mag, int first)
  */
 static void skip_filtered_edges(const float *mag, int *low, int *high)
 {
-	int lo = *low, hi = *high;
+	int lo = *low;
+	int hi = *high;
 
 	while (hi - lo + 1 > BUSY_MIN_BINS && is_dead(mag, lo))
 		lo++;
