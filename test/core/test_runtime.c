@@ -343,7 +343,7 @@ static void tlm_observe(void *ctx, const ardop_telemetry *t)
 	case ARDOP_TLM_SPECTRUM: {
 		c->spectrum++;
 		/* Remember the strongest bin of the loudest row seen. */
-		for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++) {
+		for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++) {
 			if (t->mag[i] > c->last_peak_bin_power) {
 				c->last_peak_bin_power = t->mag[i];
 				c->peak_bin = i;
@@ -410,10 +410,10 @@ static void test_runtime_telemetry(void **state)
 	/* A spectrum row per 1024 captured samples, ungated by link state. */
 	assert_true(tc.spectrum > 0);
 	/* 4PSK.200.100 is a single carrier centred on 1500 Hz. The strongest
-	 * bin must land there (bin 128 of the transform, 103 of the slice),
+	 * bin must land there (bin 256 of the transform, 206 of the slice),
 	 * which is what proves the row is a real spectrum and not zeroes. */
-	int centre = 128 - ARDOP_BUSY_FIRST_BIN;
-	assert_true(tc.peak_bin > centre - 12 && tc.peak_bin < centre + 12);
+	int centre = 256 - ARDOP_SPECTRUM_FIRST_BIN;
+	assert_true(tc.peak_bin > centre - 24 && tc.peak_bin < centre + 24);
 
 	/* One constellation per decoded frame (three frames of payload). */
 	assert_int_equal(tc.constellation, cb.frames);

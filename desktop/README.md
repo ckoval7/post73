@@ -269,7 +269,7 @@ replace with their own build.
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
 | `patprompts.*`, `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
-| `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
+| `test/` | Checks that run without a screen: `-DBUILD_TESTING=ON`, then `QT_QPA_PLATFORM=offscreen ctest` |
 | `style.qss` | Colors and sizes |
 
 Levels, spectrum and channel state come from the modem's telemetry port, using

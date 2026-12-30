@@ -61,9 +61,9 @@ private:
 	quint16 m_port = 0;
 
 	bool m_greeted = false;
-	int m_bins = ARDOP_BUSY_MAG_BINS;
-	int m_firstBin = ARDOP_BUSY_FIRST_BIN;
-	float m_binHz = ARDOP_BUSY_BIN_HZ;
+	int m_bins = ARDOP_SPECTRUM_BINS;
+	int m_firstBin = ARDOP_SPECTRUM_FIRST_BIN;
+	float m_binHz = ARDOP_SPECTRUM_BIN_HZ;
 
 	/* Decoding into a member rather than a local: the decoded record owns
 	 * several kB of arrays, and this runs once per spectrum row. */
