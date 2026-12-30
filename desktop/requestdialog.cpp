@@ -99,7 +99,8 @@ RequestDialog::RequestDialog(const Settings &s, QWidget *parent) : QDialog(paren
 	f->addRow(tr("&Detail"), m_spacing);
 	f->addRow(tr("&Forecast for"), m_days);
 	f->addRow(tr("Show"), what);
-	f->addRow(caption(tr("Saildocs sends a GRIB file. Open it in a GRIB viewer such as XyGrib to see the weather map. "
+	f->addRow(caption(tr("Saildocs sends the forecast as a GRIB file. When it arrives, open the message and click "
+			     "Show the weather map. "
 			     "A wider area, finer detail or more days will increase the file size.")));
 
 	auto *bulletins = new QWidget;

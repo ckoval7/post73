@@ -27,6 +27,7 @@ public:
 signals:
 	void formOpened(const QString &file);
 	void attachmentOpened(const QString &file);
+	void weatherOpened(const QString &file);
 
 private:
 	void showFiles(const QList<Attachment> &files, bool draft);

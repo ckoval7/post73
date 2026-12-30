@@ -25,6 +25,7 @@
 #include "logdialog.h"
 #include "mailfolders.h"
 #include "problem.h"
+#include "weatherwindow.h"
 
 namespace {
 QString quoted(const MailMessage &m)
@@ -49,6 +50,7 @@ MailActions::MailActions(const Settings &s, PatClient *pat, MailView *view, Mail
 	connect(m_view, &MailView::draftOpened, this, &MailActions::compose);
 	connect(m_view->reader(), &MailReader::formOpened, m_forms, &MailForms::view);
 	connect(m_view->reader(), &MailReader::attachmentOpened, this, &MailActions::saveAttachment);
+	connect(m_view->reader(), &MailReader::weatherOpened, this, &MailActions::showWeather);
 	connect(m_view, &MailView::folderMenu, this, &MailActions::folderMenu);
 }
 
@@ -403,6 +405,17 @@ void MailActions::saveAttachment(const QString &name)
 		QFile f(path);
 		if (!ok || !f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
 			failed(tr("Couldn't save the attachment. Try saving it again."), ok ? f.errorString().toUtf8() : data);
+	});
+}
+
+void MailActions::showWeather(const QString &name)
+{
+	m_pat->fetchAttachment(m_view->box(), m_view->reader()->open().mid, name, [this, name](bool ok, const QByteArray &data) {
+		if (!ok) {
+			failed(tr("Couldn't open the weather file. Try again."), data);
+			return;
+		}
+		WeatherWindow::open(data, name, m_settings, m_window);
 	});
 }
 

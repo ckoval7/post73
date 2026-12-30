@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT */
 #pragma once
 #include <QPointF>
+#include <algorithm>
 #include <cmath>
 
 #include "propagation.h"
@@ -27,6 +28,17 @@ public:
 			return {0, m_sin * s + m_cos * c * std::cos(d) > 0 ? 0 : kFarthest};
 		const double km = kEarth * std::atan2(across, m_sin * s + m_cos * c * std::cos(d));
 		return {km * east / across, -km * north / across};
+	}
+	/** The other way around. */
+	Propagation::Place place(const QPointF &km) const
+	{
+		const double away = std::hypot(km.x(), km.y()), angle = away / kEarth;
+		if (away < 1e-9)
+			return {std::asin(m_sin) * 180 / 3.14159265358979, m_lon * 180 / 3.14159265358979, true};
+		const double east = km.x() / away, north = -km.y() / away, s = std::sin(angle), c = std::cos(angle);
+		const double lat = std::asin(std::clamp(c * m_sin + s * north * m_cos, -1.0, 1.0));
+		const double lon = m_lon + std::atan2(s * east, c * m_cos - s * north * m_sin);
+		return {lat * 180 / 3.14159265358979, std::remainder(lon * 180 / 3.14159265358979, 360), true};
 	}
 	static QPointF at(double bearing, double km)
 	{
