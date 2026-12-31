@@ -9,7 +9,7 @@
 #   PAT=path/to/pat PAT_SOURCE=path/to/pat/source tools/package-appimage.sh dist
 #
 # It carries its own Qt, so it needs only a glibc as new as that of the system it
-# is built on. NAME=0.5.0-rc.1 replaces the version in the file name.
+# is built on. The file name has the version the app was built with.
 
 set -euo pipefail
 
@@ -18,8 +18,7 @@ OUT=$(realpath -m "${1:-dist}")
 : "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
 PAT=$(realpath "$PAT")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
-NAME=${NAME:-$VERSION}
+NAME=$(cat "$ROOT/desktop/build/version.txt")
 ARCH=$(uname -m)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

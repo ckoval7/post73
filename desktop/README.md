@@ -45,6 +45,12 @@ File > Print is available only if your Qt build includes PrintSupport.
 
 All take their version from `desktop/CMakeLists.txt`.
 
+Only the release workflow makes a build that calls itself a release, such as 0.6.0 or
+0.6.0-rc.1. It passes the name of the tag to CMake as `VERSION_NAME`. Every other build
+says it's a development build and names its commit, such as 0.6.0-dev+1a2b3c4. You can see
+which one you have in the title of the main window, in Help > About and at the top of a
+saved log. The title of a finished release is just Post73.
+
 ## Radios
 
 `settingsdialog.*` lists Thetis over TCI, Icom, Kenwood and Yaesu over CAT,
@@ -176,8 +182,11 @@ Help > Check for updates always tells you how the check went, and shows a versio
 Post73 sends its own version number with the request and nothing about you or your station.
 It doesn't download or install updates by itself.
 
+If you have a release candidate or a development build of 0.6.0, Post73 tells you when the
+finished 0.6.0 is out. It doesn't tell you about newer release candidates.
+
 The server answers with JSON. `summary` is optional plain text, and Post73 ignores fields it
-doesn't know. `version` has only numbers and dots, and `url` has to start with `https`.
+doesn't know. The server only names finished releases, so `version` has only numbers and dots, and `url` has to start with `https`.
 
     {"version": "0.6.0",
      "url": "https://github.com/ckoval7/post73/releases/tag/v0.6.0",
