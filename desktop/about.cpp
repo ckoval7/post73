@@ -12,6 +12,8 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "appversion.h"
+
 static QString tr(const char *s) { return QCoreApplication::translate("About", s); }
 
 static void showLicenses(QWidget *window)
@@ -42,8 +44,10 @@ void showAbout(QWidget *window)
 	b.setWindowTitle(tr("About Post73"));
 	b.setIconPixmap(window->windowIcon().pixmap(64, 64));
 	b.setTextFormat(Qt::RichText);
-	b.setText(tr("<h3>Post73 %1</h3><p>%2</p><p>Credits</p>")
-			  .arg(QStringLiteral(APP_VERSION), QStringLiteral(APP_TAGLINE).toHtmlEscaped()));
+	const AppVersion version = AppVersion::own();
+	const QString note = version.finished() ? QString() : "<p>" + version.about() + "</p>";
+	b.setText(tr("<h3>Post73 %1</h3><p>%2</p>%3<p>Credits</p>")
+			  .arg(version.name, QStringLiteral(APP_TAGLINE).toHtmlEscaped(), note));
 	b.setInformativeText(
 		tr("<p><b>Pat</b> handles your Winlink mail. Martin Hebnes Pedersen LA5NTA and other contributors "
 		   "developed Pat. It comes with Post73, and you don't have to set it up. "

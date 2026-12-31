@@ -1,0 +1,5 @@
+/* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
+ * SPDX-License-Identifier: MIT */
+#pragma once
+/* Filled in by desktop/CMakeLists.txt: 0.6.0, 0.6.0-rc.1 or 0.6.0-dev+1a2b3c4. */
+#define APP_VERSION "@APP_VERSION@"

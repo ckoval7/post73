@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "about.h"
+#include "appversion.h"
 #include "composewindow.h"
 #include "gatewaydialog.h"
 #include "mapwindow.h"
@@ -50,13 +51,13 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	m_forms = new MailForms(m_settings, m_pat, m_mail, this);
 	m_mailActions = new MailActions(m_settings, m_pat, m_mail, m_forms, this);
 	m_status = new StationStatus(statusBar());
-	m_updates = new Updates(m_settings, QStringLiteral(APP_VERSION), this);
+	m_updates = new Updates(m_settings, AppVersion::own().name, this);
 	connect(m_updates, &Updates::logged, m_station, &Station::note);
 
 	m_map = std::make_unique<MapWindow>(m_pat, &m_log);
 	m_map->useSettings(m_settings);
 
-	setWindowTitle(tr("Post73"));
+	setWindowTitle(AppVersion::own().title());
 	resize(1280, 820);
 	setMinimumSize(980, 620);
 	buildMenus();
@@ -378,7 +379,7 @@ void MainWindow::useSettings(const SettingsDialog &d)
 
 void MainWindow::applySettings()
 {
-	setWindowTitle(tr("Post73: %1").arg(m_settings.callsign));
+	setWindowTitle(tr("%1: %2").arg(AppVersion::own().title(), m_settings.callsign));
 	m_map->useSettings(m_settings);
 	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
 				  ? m_settings.radioName()

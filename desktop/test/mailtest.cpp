@@ -10,6 +10,7 @@
 #include <cstdio>
 
 #include "addressbook.h"
+#include "appversion.h"
 #include "grib.h"
 #include "heard.h"
 #include "redact.h"
@@ -335,18 +336,35 @@ static void testGrib()
 		}
 }
 
+static void testVersion()
+{
+	const AppVersion release = AppVersion::read("0.6.0");
+	const AppVersion rc = AppVersion::read("0.6.0-rc.1");
+	const AppVersion dev = AppVersion::read("0.6.0-dev+1a2b3c4");
+	CHECK(release.finished() && release.title() == "Post73" && release.about().isEmpty());
+	CHECK(!rc.finished() && !rc.development() && rc.stage == "rc.1");
+	CHECK(rc.title() == "Post73 0.6.0-rc.1" && rc.about().contains("release candidate"));
+	CHECK(!dev.finished() && dev.development());
+	CHECK(dev.title() == "Post73 0.6.0-dev+1a2b3c4" && dev.about().contains("development build"));
+	CHECK(rc.number == release.number && dev.number == release.number);
+	CHECK(AppVersion::read("0.6.0-dev").development() && !AppVersion::read("0.6.0-beta.1").finished());
+	CHECK(!AppVersion::own().number.isNull());
+}
+
 static void testUpdates()
 {
 	const Release r = Release::read(R"({"version": "0.6.0", "url": "https://example.com/v0.6.0", "summary": " New ", "x": 1})");
 	CHECK(r.version == "0.6.0" && r.url == QUrl("https://example.com/v0.6.0") && r.summary == "New");
 	CHECK(r.newerThan("0.5.0") && r.newerThan("0.5.10") && !r.newerThan("0.6.0") && !r.newerThan("0.10.0"));
+	CHECK(r.newerThan("0.6.0-rc.1") && r.newerThan("0.6.0-dev+1a2b3c4") && r.newerThan("0.5.0-rc.2"));
+	CHECK(!r.newerThan("0.6.1-rc.1") && !r.newerThan("0.7.0-dev"));
 	CHECK(!r.newerThan("0.6") && !r.newerThan("1.0.0"));
 	const QByteArray form = R"({"version": "%1", "url": "%2"})";
 	const auto read = [&form](const QByteArray &version, const QByteArray &url) {
 		return Release::read(QByteArray(form).replace("%1", version).replace("%2", url)).version;
 	};
 	CHECK(read("0.6.0", "https://example.com/") == "0.6.0");
-	for (const char *version : {"", "v0.6.0", "0.6.0-rc.1", "latest"})
+	for (const char *version : {"", "v0.6.0", "0.6.0-rc.1", "0.6.0-dev", "0.6.0-", "latest"})
 		CHECK(read(version, "https://example.com/").isEmpty());
 	for (const char *url : {"", "http://example.com/", "file:///C:/x.exe", "https://", "x"})
 		CHECK(read("0.6.0", url).isEmpty());
@@ -374,6 +392,7 @@ int main(int argc, char **argv)
 	testGridSquares();
 	testMap();
 	testGrib();
+	testVersion();
 	testUpdates();
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);

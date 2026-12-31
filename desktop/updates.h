@@ -15,6 +15,7 @@ struct Release {
 	QString summary;            /**< What's new, as plain text. May be empty. */
 
 	static Release read(const QByteArray &json);
+	/** True for the finished 0.6.0 when 0.6.0-rc.1 is installed. */
 	bool newerThan(const QString &installed) const;
 };
 

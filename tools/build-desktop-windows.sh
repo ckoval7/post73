@@ -15,6 +15,9 @@
 # PAT_SOURCE and QT_SOURCE are the source each was built from. The licenses of
 # all that is shipped are gathered from there.
 #
+# NAME=0.6.0-rc.1 names a release. Without it the app is a development build and says
+# so, with the commit.
+#
 # With FOR_SIGNING=DIR it also saves what .github/workflows/release.yml needs to
 # pack the installer again around signed programs.
 #
@@ -47,6 +50,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 T
 
 cmake -S "$ROOT/desktop" -B "$WORK/desktop" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	-DVERSION_NAME="${NAME:-}" \
 	-DCMAKE_TOOLCHAIN_FILE="$WORK/toolchain.cmake" -DCMAKE_PREFIX_PATH="$QT_WIN" \
 	-DQT_HOST_PATH=/usr -DQT_HOST_PATH_CMAKE_DIR="/usr/lib/$(uname -m)-linux-gnu/cmake"
 cmake --build "$WORK/desktop"
@@ -99,14 +103,14 @@ echo "Ready in $OUT"
 # The installer goes beside the folder. The uninstaller removes exactly the
 # files that were packed, so the list is made here.
 if command -v makensis >/dev/null; then
-	VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
-	SETUP="$(dirname "$OUT")/post73-$VERSION-setup.exe"
+	NAME=$(cat "$WORK/desktop/version.txt")
+	SETUP="$(dirname "$OUT")/post73-$NAME-setup.exe"
 	(cd "$OUT"
 	 find . -type f | sed 's|^\./||; s|/|\\|g; s|.*|Delete "$INSTDIR\\&"|'
 	 find . -mindepth 1 -depth -type d | sed 's|^\./||; s|/|\\|g; s|.*|RMDir "$INSTDIR\\&"|'
 	) > "$WORK/uninstall.nsh"
 	(cd "$ROOT/desktop/windows"
-	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
+	 makensis -V2 -DVERSION="${NAME%%-*}" -DNAME="$NAME" -DFILES="$OUT" -DOUTFILE="$SETUP" \
 		-DUNINSTALL_LIST="$WORK/uninstall.nsh" \
 		-DKEEP_UNINSTALLER="$WORK/uninstall.exe" installer.nsi)
 	# The release workflow signs the uninstaller and packs the installer again.

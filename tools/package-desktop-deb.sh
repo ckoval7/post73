@@ -10,7 +10,8 @@
 #   cmake --build desktop/build
 #   PAT=path/to/pat PAT_SOURCE=path/to/pat/source tools/package-desktop-deb.sh dist
 #
-# DEB_VERSION=0.5.0~rc.1 gives a test package a version that 0.5.0 will replace.
+# The version is the one the app was built with. For 0.6.0-rc.1 the package says
+# 0.6.0~rc.1, which 0.6.0 replaces.
 #
 # It uses the distribution's Qt, so it installs on the release it was built on
 # and later ones. The modem and Pat go in a private folder, out of the way of
@@ -23,8 +24,8 @@ OUT=$(realpath -m "${1:-dist}")
 : "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
 PAT=$(realpath "$PAT")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
-VERSION=${DEB_VERSION:-$VERSION}
+NAME=$(cat "$ROOT/desktop/build/version.txt")
+VERSION=${NAME/-/\~}
 TAGLINE=$(sed -n 's/^set(TAGLINE "\(.*\)").*/\1/p' "$ROOT/desktop/CMakeLists.txt")
 ARCH=$(dpkg --print-architecture)
 WORK=$(mktemp -d)
@@ -71,4 +72,4 @@ Description: $TAGLINE
  radio that flrig controls.
 C
 mkdir -p "$OUT"
-dpkg-deb --root-owner-group --build "$PKG" "$OUT/post73_${VERSION}_$ARCH.deb"
+dpkg-deb --root-owner-group --build "$PKG" "$OUT/post73_${NAME}_$ARCH.deb"   # GitHub changes a ~ in a file name.

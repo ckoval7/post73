@@ -18,6 +18,7 @@
 #include <QTextBlock>
 #include <QVBoxLayout>
 
+#include "appversion.h"
 #include "settings.h"
 
 namespace {
@@ -183,7 +184,7 @@ QString LiveLog::text() const
 {
 	/* Whoever helps wants to know this first. */
 	QString s = QStringLiteral("Version %1, %2, %3\n\n")
-			    .arg(QStringLiteral(APP_VERSION),
+			    .arg(AppVersion::own().name,
 				 QSysInfo::prettyProductName(), QDateTime::currentDateTime().toString(Qt::ISODate));
 	for (const Line &l : m_lines)
 		if (shown(l))

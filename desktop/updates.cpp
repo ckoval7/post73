@@ -7,20 +7,13 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QPushButton>
-#include <QVersionNumber>
 #include <utility>
+
+#include "appversion.h"
 
 static constexpr qint64 kLargest = 64 * 1024;   /* Of an answer, in bytes. */
 static constexpr int kTimeout = 10000;          /* ms */
 static constexpr int kSummary = 600;            /* Characters shown. */
-
-/* Only plain numbers, as in desktop/CMakeLists.txt. */
-static QVersionNumber number(const QString &version)
-{
-	qsizetype end = 0;
-	const QVersionNumber v = QVersionNumber::fromString(version, &end);
-	return end == version.size() ? v.normalized() : QVersionNumber();
-}
 
 Release Release::read(const QByteArray &json)
 {
@@ -31,13 +24,18 @@ Release Release::read(const QByteArray &json)
 	r.summary = o["summary"].toString().trimmed();
 	if (r.summary.size() > kSummary)
 		r.summary = r.summary.left(kSummary).trimmed() + QChar(0x2026);
-	/* The browser gets this address, so it must not be a file or a program. */
-	if (number(r.version).isNull() || !r.url.isValid() || r.url.scheme() != "https" || r.url.host().isEmpty())
+	/* The server names only finished releases. The browser gets the address, so it must not
+	 * be a file or a program. */
+	if (const AppVersion v = AppVersion::read(r.version);
+	    v.number.isNull() || !v.finished() || !r.url.isValid() || r.url.scheme() != "https" || r.url.host().isEmpty())
 		return {};
 	return r;
 }
 
-bool Release::newerThan(const QString &installed) const { return number(version) > number(installed); }
+bool Release::newerThan(const QString &installed) const
+{
+	return AppVersion::read(installed).olderThan(AppVersion::read(version).number);
+}
 
 Updates::Updates(Settings &settings, const QString &installed, QWidget *window)
 	: QObject(window), m_settings(settings), m_installed(installed), m_window(window)

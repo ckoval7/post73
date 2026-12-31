@@ -25,7 +25,11 @@ environment directly.
    It also writes the release notes and replaces any notes you entered on GitHub.
 
 To try the process without making a finished release, add a suffix, such as `v0.2.0-rc.1`.
-It is signed and scanned the same way, and published as a prerelease.
+It is signed and scanned the same way, and published as a prerelease. The app then calls itself
+0.2.0-rc.1, and it tells the people who have it when 0.2.0 is out.
+
+After a finished release, raise the version in `desktop/CMakeLists.txt` on `dev` right away.
+Otherwise new development builds still count as older than that release, and offer it as an update.
 
 Building Qt for Windows accounts for the extra 10 minutes. GitHub caches the
 build for later runs and removes it after a week without use.
