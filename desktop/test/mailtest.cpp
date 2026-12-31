@@ -164,19 +164,30 @@ static void testSignalReport()
 {
 	SignalReport s;
 	const QDateTime now = QDateTime::currentDateTime();
+	auto add = [&s, &now](int type, FrameRecord::Direction d, int sn = 0) {
+		s.add(FrameRecord {quint8(type), d, qint16(sn), -1}, now);
+	};
 	CHECK(s.received().isEmpty() && s.reported().isEmpty() && s.old(now));
-	s.add(FrameRecord {0x50, FrameRecord::Received, 12, 85}, now);
-	CHECK(s.received() == "12 dB, 85%");
-	s.add(FrameRecord {0x24, FrameRecord::Sent, 0, -1}, now);
-	s.add(FrameRecord {0xFF, FrameRecord::Received, 9, 100}, now);
-	CHECK(s.received() == "9 dB, 85%" && s.reported().isEmpty());   /* Not about data. */
-	s.add(FrameRecord {0x51, FrameRecord::Sent, 0, -1}, now);
-	s.add(FrameRecord {0xF4, FrameRecord::Received, 9, 100}, now);
-	CHECK(s.reported() == "78%");
-	s.add(FrameRecord {0x00, FrameRecord::Received, 9, 100}, now);
-	CHECK(s.reported() == "38% or less");
-	s.add(FrameRecord {0x50, FrameRecord::Unreadable, -3, -1}, now);
-	CHECK(s.received() == "-3 dB, not readable");
+	add(0x50, FrameRecord::Received, 12);
+	CHECK(s.received() == "12 dB, 1 of 1 read");
+	add(0x51, FrameRecord::Unreadable, -3);
+	CHECK(s.received() == "-3 dB, 1 of 2 read");
+	add(0x24, FrameRecord::Sent);
+	add(0xFF, FrameRecord::Received, 9);
+	CHECK(s.received() == "9 dB, 1 of 2 read" && s.reported().isEmpty());   /* Not about data. */
+	add(0x51, FrameRecord::Sent);
+	add(0xF4, FrameRecord::Received, 9);
+	CHECK(s.reported() == "1 of 1 read");
+	add(0x50, FrameRecord::Sent);
+	add(0x00, FrameRecord::Received, 9);
+	CHECK(s.reported() == "1 of 2 read");
+	add(0x50, FrameRecord::Sent);
+	add(0x50, FrameRecord::Sent);           /* Nothing came back. */
+	add(0xF4, FrameRecord::Received, 9);
+	CHECK(s.reported() == "2 of 4 read");
+	for (int i = 0; i < SignalReport::kFrames; i++)
+		add(0x50, FrameRecord::Received, 9);
+	CHECK(s.received() == "9 dB, 10 of 10 read");
 	CHECK(!s.old(now.addSecs(59)) && s.old(now.addSecs(61)));
 	s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
 	CHECK(s.received() == "4 dB" && s.reported().isEmpty());

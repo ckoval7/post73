@@ -15,16 +15,27 @@ public:
 	void add(const HeardFrame &f, const QDateTime &now);
 	void clear() { *this = SignalReport(); }
 
-	/** The other station here, such as "12 dB, 85%", or nothing. */
+	/** The other station here, such as "12 dB, 9 of 10 read", or nothing. */
 	QString received() const;
-	/** This one at the far end, such as "78%", or nothing until it has received mail. */
+	/** This one at the far end, such as "4 of 5 read", or nothing until it has received mail. */
 	QString reported() const;
 	/** Too long ago to tell what the frequency is like now. */
 	bool old(const QDateTime &now) const { return !m_at.isValid() || m_at.secsTo(now) > 60; }
 
+	/** How many of the latest data frames count. */
+	static constexpr int kFrames = 10;
+
 private:
+	/** The latest data frames one way, true for each that was read. A missed one
+	 * is sent again, so a single miss says little about the link. */
+	struct Tally {
+		QList<bool> frames;
+		void add(bool read);
+		QString text() const;
+	};
+
 	int m_sn = 0;
-	int m_quality = -1, m_reported = -1;    /* -1 when not known. */
-	bool m_sentData = false;                /* The last frame sent here. */
+	Tally m_here, m_there;
+	bool m_unanswered = false;              /* Data was sent, and nothing has come back. */
 	QDateTime m_at;                         /* Of the last one received. */
 };

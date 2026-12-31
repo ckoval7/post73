@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "signalreport.h"
+
 namespace {
 /* Peak, dB below full scale. The modem works in 16-bit samples, so a peak under
  * about -62 dB is only a couple of dozen steps high. Audio arriving over TCI has no
@@ -377,15 +379,16 @@ void RadioPanel::setSignals(const QString &received, const QString &reported, bo
 	QString hereName, here, thereName, there, theirs;
 	if (talking || !received.isEmpty()) {
 		hereName = talking ? tr("You hear them") : tr("Signal heard");
-		here = tr("This shows how far the signal is above the noise in a 3 kHz channel and how well "
-			  "the modem decoded the last data.\nOther programs measure this differently. "
-			  "You can't compare this dB reading with an FT8 report.");
+		here = tr("This shows how far the last signal was above the noise in a 3 kHz channel. "
+			  "Other programs measure this differently, so you can't compare it with an FT8 report.");
 	}
 	if (talking) {
+		here += tr("\nIt also shows how many of the last %1 data frames the modem could read. The other "
+			   "station sends a missed frame again.").arg(SignalReport::kFrames);
 		thereName = tr("They hear you");
 		theirs = reported.isEmpty() ? unknown : reported;
-		there = tr("The other station reports how well it decoded your last data frame.\n"
-			   "You'll see its report after you send some mail.");
+		there = tr("This shows how many of your last %1 data frames the other station said it could read. "
+			   "Post73 sends a missed frame again.\nYou'll see this after you send some mail.").arg(SignalReport::kFrames);
 	}
 	m_receivedName->setText(hereName);
 	m_received->setText(received.isEmpty() && talking ? unknown : received);

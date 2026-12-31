@@ -138,8 +138,7 @@ option(BUILD_TESTING "Build desktop/test" OFF)
 if(BUILD_TESTING)
     enable_testing()
     add_executable(mailtest test/mailtest.cpp
-        addressbook.cpp appversion.cpp grib.cpp heard.cpp mailfolders.cpp patclient.cpp positions.cpp propagation.cpp requestdialog.cpp settings.cpp signalreport.cpp updates.cpp websocket.cpp
-        ${ARDOP_ROOT}/core/link/quality.c)
+        addressbook.cpp appversion.cpp grib.cpp heard.cpp mailfolders.cpp patclient.cpp positions.cpp propagation.cpp requestdialog.cpp settings.cpp signalreport.cpp updates.cpp websocket.cpp)
     target_include_directories(mailtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_BINARY_DIR} ${ARDOP_ROOT}/core ${ARDOP_ROOT}/gui)
     target_link_libraries(mailtest PRIVATE Qt6::Widgets Qt6::Network)
