@@ -338,8 +338,9 @@ static void testGrib()
 
 static void testVersion()
 {
-	const AppVersion release = AppVersion::read("0.6.0"), rc = AppVersion::read("0.6.0-rc.1"),
-			 dev = AppVersion::read("0.6.0-dev+1a2b3c4");
+	const AppVersion release = AppVersion::read("0.6.0");
+	const AppVersion rc = AppVersion::read("0.6.0-rc.1");
+	const AppVersion dev = AppVersion::read("0.6.0-dev+1a2b3c4");
 	CHECK(release.finished() && release.title() == "Post73" && release.about().isEmpty());
 	CHECK(!rc.finished() && !rc.development() && rc.stage == "rc.1");
 	CHECK(rc.title() == "Post73 0.6.0-rc.1" && rc.about().contains("release candidate"));

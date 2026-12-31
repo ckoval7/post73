@@ -26,8 +26,8 @@ Release Release::read(const QByteArray &json)
 		r.summary = r.summary.left(kSummary).trimmed() + QChar(0x2026);
 	/* The server names only finished releases. The browser gets the address, so it must not
 	 * be a file or a program. */
-	const AppVersion v = AppVersion::read(r.version);
-	if (v.number.isNull() || !v.finished() || !r.url.isValid() || r.url.scheme() != "https" || r.url.host().isEmpty())
+	if (const AppVersion v = AppVersion::read(r.version);
+	    v.number.isNull() || !v.finished() || !r.url.isValid() || r.url.scheme() != "https" || r.url.host().isEmpty())
 		return {};
 	return r;
 }
