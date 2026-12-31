@@ -377,15 +377,16 @@ void RadioPanel::setSignals(const QString &received, const QString &reported, bo
 	QString hereName, here, thereName, there, theirs;
 	if (talking || !received.isEmpty()) {
 		hereName = talking ? tr("You hear them") : tr("Signal heard");
-		here = tr("This shows how far the signal is above the noise in a 3 kHz channel and how well "
-			  "the modem decoded the last data.\nOther programs measure this differently. "
-			  "You can't compare this dB reading with an FT8 report.");
+		here = tr("This shows how far the last signal was above the noise in a 3 kHz channel. "
+			  "Other programs measure this differently, so you can't compare it with an FT8 report.");
 	}
 	if (talking) {
+		here += tr("\nIt says \"not readable\" when the modem has missed most of the recent data. "
+			   "The other station sends missed data again.");
 		thereName = tr("They hear you");
 		theirs = reported.isEmpty() ? unknown : reported;
-		there = tr("The other station reports how well it decoded your last data frame.\n"
-			   "You'll see its report after you send some mail.");
+		there = tr("This says \"not readable\" when the other station has missed most of the data you sent "
+			   "recently. Post73 sends missed data again.\nYou'll see this after you send some mail.");
 	}
 	m_receivedName->setText(hereName);
 	m_received->setText(received.isEmpty() && talking ? unknown : received);

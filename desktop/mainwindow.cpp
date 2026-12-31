@@ -539,7 +539,9 @@ void MainWindow::onFrame(const FrameRecord &f)
 	if (m_session->state().idle() && f.frameType >= ARDOP_FT_CON_REQ_MIN
 	    && f.frameType <= ARDOP_FT_CON_REQ_MAX)
 		m_signal.clear();          /* A new contact begins. */
-	m_signal.add(f, QDateTime::currentDateTime());
+	/* Outside a session, noise can pass for the start of a frame. */
+	if (f.direction != FrameRecord::Unreadable || !m_session->state().idle())
+		m_signal.add(f, QDateTime::currentDateTime());
 	updateSignals();
 
 	const ardop_frame_spec *spec = ardop_frame_spec_for(f.frameType);
