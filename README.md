@@ -46,7 +46,7 @@ packet, PACTOR, radio-only mail, scheduled connections or spell checking.
 | Radio | Connection |
 |---|---|
 | Radios run by [Thetis](https://github.com/ramdor/Thetis) | TCI carries both audio and radio control. You don't need virtual audio cables. |
-| Icom, Kenwood, Yaesu | USB or serial, and a sound device |
+| Icom (including the IC-7300 and IC-7300MK2), Kenwood, Yaesu | USB or serial, and a sound device |
 | Most others | Through [flrig](http://www.w1hkj.com), and a sound device |
 
 Post73 uses ARDOP by default. You can switch to [Mercury](https://github.com/Rhizomatica/mercury)
@@ -73,6 +73,11 @@ your radio. Post73 then checks whether it can connect to the radio. If you alrea
 use [Pat](https://getpat.io), Post73 uses your mailbox and copies settings such as
 your callsign and grid square.
 
+**If you connect your radio by USB,** check the receive level before you make a call.
+It was too high at first on our IC-7300MK2. You can turn it down on the radio or in
+your computer's sound settings. On Linux, your account also has to be in the `dialout`
+group to use the radio's USB port. Post73 tells you if it isn't.
+
 **Before you transmit with Thetis,** set its MOX time-out (Setup > General > Options >
 Options-2). Without a time-out, your radio may stay keyed if a program connected
 to Thetis crashes. For setup details, see [docs/thetis.md](docs/thetis.md)
@@ -87,7 +92,8 @@ As of December 2026:
 | Thetis on Windows, with a real radio | Audio, tuning and keying all worked. |
 | Winlink gateways over the air, with ARDOP | We connected to a few gateways, and sent and received mail through two of them. Receiving failed once through another gateway. We've fixed the likely cause, but haven't been able to connect to that gateway again to check. |
 | Kenwood CAT, on Windows | We tested Kenwood CAT with Thetis over com0com virtual ports. It worked, but we haven't tried it with a Kenwood radio. |
-| Icom, Kenwood, Yaesu and flrig | Simulated radios only |
+| Icom IC-7300MK2 over USB, on Linux | Post73 connects to a real radio and receives its audio. We haven't confirmed transmitting with it yet, or tried it on Windows. |
+| Other Icom radios, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
