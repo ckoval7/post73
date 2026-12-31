@@ -6,8 +6,11 @@ need Hamlib.
 
 We've only run `make test-cat` on Linux, using simulated radios. On Windows,
 Kenwood CAT worked when we connected to Thetis's Kenwood CAT interface
-through virtual serial ports created with com0com. We haven't tried CAT with an Icom,
-Kenwood or Yaesu radio.
+through virtual serial ports created with com0com.
+
+Post73 has also connected to a real IC-7300MK2 over USB on Linux and received its
+audio. We haven't confirmed transmitting with it yet, or tried it on Windows. We
+haven't tried CAT with any other Icom, or with a Kenwood or Yaesu radio.
 
 ## Icom IC-7300 and IC-7300MK2
 
