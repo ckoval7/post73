@@ -102,4 +102,28 @@ ARDOP_MUSTUSE int ardop_rs_append(const ardop_rs *rs, uint8_t *data,
 ARDOP_MUSTUSE int ardop_rs_correct(const ardop_rs *rs, uint8_t *data,
 				   int combinedlen, int rslen, bool test_only);
 
+/**
+ * @brief Correct a block when some byte positions are already known to be bad.
+ *
+ * A byte whose position is known costs one parity byte to repair instead of
+ * two, so up to @p rslen erased bytes, or any mix with 2 * errors + erasures
+ * <= rslen, can be corrected.
+ *
+ * With as many erasures as parity bytes there is nothing left to check the
+ * answer against, so the caller must check it some other way (the frame's CRC).
+ *
+ * @param[in]     rs          An initialised context.
+ * @param[in,out] data        Received message+parity; corrected in place.
+ *                            Unchanged when the return value is negative.
+ * @param[in]     combinedlen Total length including parity.
+ * @param[in]     rslen       Parity length.
+ * @param[in]     erased      Indexes into @p data to ignore, all different.
+ * @param[in]     n_erased    How many, at most @p rslen.
+ * @return the number of bytes changed, -1 if the block could not be corrected,
+ *         or -2 if the inputs were invalid.
+ */
+ARDOP_MUSTUSE int ardop_rs_correct_erasures(const ardop_rs *rs, uint8_t *data,
+					    int combinedlen, int rslen,
+					    const uint8_t *erased, int n_erased);
+
 #endif /* ARDOP_CODEC_RS_H_ */

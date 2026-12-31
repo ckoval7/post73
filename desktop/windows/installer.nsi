@@ -1,7 +1,8 @@
 ; SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
 ; SPDX-License-Identifier: MIT
 ; The Windows installer. tools/build-desktop-windows.sh runs it:
-;   makensis -DVERSION=0.1.0 -DFILES=folder -DOUTFILE=setup.exe installer.nsi
+; VERSION is the number, and NAME is what people see, such as 0.1.0-rc.1.
+;   makensis -DVERSION=0.1.0 -DNAME=0.1.0 -DFILES=folder -DOUTFILE=setup.exe installer.nsi
 ;
 ; For a signed release it runs twice (.github/workflows/release.yml). The first
 ; run adds -DKEEP_UNINSTALLER=file, which saves the uninstaller so it can be
@@ -35,11 +36,12 @@ SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Post73"
 VIAddVersionKey "FileDescription" "Post73 setup"
-VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${NAME}"
 VIAddVersionKey "LegalCopyright" "MIT License"
 
 !define MUI_ICON "post73.ico"
 !define MUI_UNICON "post73.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "setup-side.bmp"
 Page custom WhoPage WhoPageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FolderPageShow
 !insertmacro MUI_PAGE_DIRECTORY
@@ -327,7 +329,7 @@ Section
 !endif
 	CreateShortcut "$SMPROGRAMS\Post73.lnk" "$INSTDIR\post73.exe"
 	WriteRegStr SHCTX "${KEY}" "DisplayName" "Post73"
-	WriteRegStr SHCTX "${KEY}" "DisplayVersion" "${VERSION}"
+	WriteRegStr SHCTX "${KEY}" "DisplayVersion" "${NAME}"
 	WriteRegStr SHCTX "${KEY}" "DisplayIcon" "$INSTDIR\post73.exe"
 	WriteRegStr SHCTX "${KEY}" "Publisher" "Post73"
 	WriteRegStr SHCTX "${KEY}" "InstallLocation" "$INSTDIR"

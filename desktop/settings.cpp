@@ -74,8 +74,11 @@ Settings Settings::load()
 	s.miles = o["miles"].toBool(s.miles);
 	s.headersFirst = o["headers_first"].toBool();
 	s.record = o["record"].toBool();
+	s.debugLog = o["debug_log"].toBool();
 	s.showMap = o["show_map"].toBool(s.showMap);
 	s.cms = o["cms"].toString(s.cms);
+	s.updateUrl = o["update_url"].toString(s.updateUrl);
+	s.ignoredVersion = o["ignored_version"].toString();
 	s.tryNext = o["try_next"].toBool(s.tryNext);
 	s.anyBand = o["any_band"].toBool();
 	if (o.contains("try_bands"))
@@ -87,7 +90,7 @@ Settings Settings::load()
 
 void Settings::save() const
 {
-	Files::write(Files::path("settings.json"), QJsonDocument(QJsonObject {
+	QJsonObject o {
 		{"callsign", callsign},
 		{"locator", locator},
 		{"radio", kRadioKeys[int(radio)]},
@@ -109,14 +112,20 @@ void Settings::save() const
 		{"miles", miles},
 		{"headers_first", headersFirst},
 		{"record", record},
+		{"debug_log", debugLog},
 		{"show_map", showMap},
 		{"cms", cms},
+		{"ignored_version", ignoredVersion},
 		{"try_next", tryNext},
 		{"any_band", anyBand},
 		{"try_bands", QJsonArray::fromStringList(tryBands)},
 		{"try_calls", tryCalls},
 		{"try_km", tryKm},
-	}));
+	};
+	/* Left out as a rule, so that a later version can use another address. */
+	if (updateUrl != Settings().updateUrl)
+		o["update_url"] = updateUrl;
+	Files::write(Files::path("settings.json"), QJsonDocument(o));
 }
 
 bool Settings::validCallsign(const QString &s)
@@ -160,12 +169,13 @@ QStringList Settings::radioArgs() const
 {
 	if (radio == Radio::Thetis)
 		return {"--tci", QStringLiteral("%1:%2").arg(tciHost).arg(tciPort)};
-	const QString ptt =
-		radio == Radio::Flrig
-			? QStringLiteral("flrig:%1:%2").arg(flrigHost).arg(flrigPort)
-			: QStringLiteral("%1:%2:%3")
-				  .arg(radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)], serialPort)
-				  .arg(baud);
+	QString ptt;
+	if (radio == Radio::Flrig) {
+		ptt = QStringLiteral("flrig:%1:%2").arg(flrigHost).arg(flrigPort);
+	} else {
+		const QString protocol = radio == Radio::Icom ? "civ" : kRadioKeys[int(radio)];
+		ptt = QStringLiteral("%1:%2:%3").arg(protocol, serialPort).arg(baud);
+	}
 	if (modem != Modem::Ardop)
 		return {"--ptt", ptt};
 	return {"--audio", audioIn, audioOut, "--ptt", ptt};

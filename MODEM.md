@@ -254,6 +254,35 @@ compiled by a different toolchain on a different operating system.
 See [`test/golden/README.md`](test/golden/README.md) for what the corpus asserts
 and how strongly.
 
+## Weak signals
+
+The receiver has two parts. The original one, ported from ardopcf, always goes
+first, and what it hears is used as it is. When it misses something, a second one
+tries:
+
+- **Finding the frame** (`core/modem/acquire.c`). In a session, or while calling, it
+  looks at the leader, the sync symbol and the frame type all together, where the
+  original has to find each of them separately. It only looks for our own session's
+  frames, and only for the kind that can come next: answers while we're sending, data
+  while we're receiving.
+- **Reading the data** (`core/modem/softdecode.c`). It keeps track of how sure it is of
+  each symbol, follows the fading along the frame, and uses that to point the
+  Reed-Solomon decoder at the doubtful bytes. When a frame is repeated, it adds up what
+  every copy says.
+
+Nothing that goes over the air has changed, so the station at the other end doesn't
+need to run Post73 for this to help. It only helps with what we hear, though. The other
+station still hears us as well as it did before.
+
+A receiver that tries harder can also hear things that aren't there, and in a session
+that costs data. So a frame type counts only if it's well ahead of every other type it
+could be, and if no other session's id fits clearly better. Decoded data has to be close
+to what was heard as well as pass its CRC. `test/core/test_weak.c` checks all of this.
+The gains have been measured on simulated paths only.
+
+To see which receiver found and read each frame, start the modem with `--trace`, or turn
+on "Write a debug log for troubleshooting" in Post73's settings.
+
 ## Status
 
 Interoperable ARQ and FEC sessions, the full host command + data interface, and

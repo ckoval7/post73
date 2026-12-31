@@ -9,7 +9,7 @@
 #   PAT=path/to/pat PAT_SOURCE=path/to/pat/source tools/package-appimage.sh dist
 #
 # It carries its own Qt, so it needs only a glibc as new as that of the system it
-# is built on. NAME=0.5.0-rc.1 replaces the version in the file name.
+# is built on. The file name has the version the app was built with.
 
 set -euo pipefail
 
@@ -18,8 +18,7 @@ OUT=$(realpath -m "${1:-dist}")
 : "${PAT_SOURCE:?set PAT_SOURCE to the source of Pat}"
 PAT=$(realpath "$PAT")
 ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
-NAME=${NAME:-$VERSION}
+NAME=$(cat "$ROOT/desktop/build/version.txt")
 ARCH=$(uname -m)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -63,10 +62,17 @@ BIN="$APP/usr/bin"
 install -Dm755 "$ROOT/desktop/build/post73" "$BIN/post73"
 install -Dm755 "$ROOT/ardopb" "$BIN/ardopb"
 cd "$WORK"
+# Qt opens this one itself, for https, so linuxdeploy doesn't see it. It has to match
+# the libcrypto that does get copied.
+SSL=$(ldconfig -p | sed -n 's/^\tlibssl\.so\.3 .* => //p' | head -n 1)
 # Copies the libraries, and with each one its license from the system.
 QMAKE=$(command -v qmake6) linuxdeploy --appdir "$APP" --plugin qt \
-	-e "$BIN/post73" -e "$BIN/ardopb" \
+	-e "$BIN/post73" -e "$BIN/ardopb" -l "$SSL" \
 	-d "$ROOT/desktop/linux/post73.desktop" -i "$ROOT/desktop/icons/app.svg" --icon-filename post73
+# The first names Qt tries. Without them it takes the system's libssl, which may not work
+# with the libcrypto in here.
+ln -s libssl.so.3 "$APP/usr/lib/libssl.so"
+ln -s libcrypto.so.3 "$APP/usr/lib/libcrypto.so"
 install -Dm755 "$PAT" "$BIN/pat"
 
 mkdir "$BIN/licenses"
@@ -87,6 +93,7 @@ T
 for lib in libQt6Core libQt6Gui; do
 	ls "$APP/usr/lib/$lib".so.6 > /dev/null
 done
+ls "$APP"/usr/lib/lib{ssl,crypto}.so.3 "$APP/usr/plugins/tls/libqopensslbackend.so" > /dev/null
 ls "$APP"/usr/share/doc/libqt6core6*/copyright > /dev/null
 
 mkdir -p "$OUT"

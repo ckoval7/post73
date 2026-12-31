@@ -88,13 +88,16 @@ jobs:
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
             go install -trimpath -ldflags "-s -w" "github.com/la5nta/pat@$PAT_VERSION"
 
+      # Only a tag gives it a name. Otherwise the app says it is a development build.
       - name: Build the app
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           go=$(go env GOPATH)
           QT_WIN="$PWD/qt-win" PAT_EXE="$go/bin/windows_amd64/pat.exe" \
             PAT_SOURCE="$go/pkg/mod/github.com/la5nta/pat@$PAT_VERSION" \
             QT_SOURCE="$PWD/qt-win/source/qt6-base $PWD/qt-win/source/qt6-svg" \
-            FOR_SIGNING=unsigned tools/build-desktop-windows.sh unsigned/app
+            NAME="${TAG#v}" FOR_SIGNING=unsigned tools/build-desktop-windows.sh unsigned/app
 
       # The setup program in here is unsigned. On a tag, the next job makes a new one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,7 +233,7 @@ jobs:
           $version = $name -replace '-.*'   # Windows wants only numbers.
           $root = $env:GITHUB_WORKSPACE
           New-Item -ItemType Directory dist | Out-Null
-          & C:\msys64\ucrt64\bin\makensis.exe -V2 "-DVERSION=$version" "-DFILES=$root\unsigned\app" `
+          & C:\msys64\ucrt64\bin\makensis.exe -V2 "-DVERSION=$version" "-DNAME=$name" "-DFILES=$root\unsigned\app" `
             "-DOUTFILE=$root\dist\post73-$name-setup.exe" `
             "-DUNINSTALL_LIST=$root\unsigned\uninstall.nsh" `
             "-DSIGNED_UNINSTALLER=$root\unsigned\uninstall.exe" desktop\windows\installer.nsi

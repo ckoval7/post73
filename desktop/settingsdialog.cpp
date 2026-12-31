@@ -148,6 +148,9 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_record = new QCheckBox(tr("Record received audio for troubleshooting"));
 	m_record->setToolTip(tr("About 85 MB an hour, in the recordings folder."));
 	m_record->setChecked(s.record);
+	m_debugLog = new QCheckBox(tr("Write a debug log for troubleshooting"));
+	m_debugLog->setToolTip(tr("Adds details to modem.log, such as which receiver read each frame."));
+	m_debugLog->setChecked(s.debugLog);
 
 	m_address = new QWidget;
 	auto *address = new QHBoxLayout(m_address);
@@ -158,7 +161,8 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	addressLabel->setBuddy(m_host);
 
 	/* One form for everything, so that the fields line up. */
-	auto *form = m_form = new FormLayout;
+	auto *form = new FormLayout;
+	m_form = form;
 	form->setHorizontalSpacing(16);
 	form->setVerticalSpacing(8);
 	form->addRow(heading(tr("You")));
@@ -192,8 +196,13 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
 	form->addRow(m_record);
-	for (int i = 0; i < form->rows(); i++)
-		(i < radioRow ? m_youRows : i < otherRow ? m_radioRows : m_otherRows) << i;
+	form->addRow(m_debugLog);
+	for (int i = 0; i < radioRow; i++)
+		m_youRows << i;
+	for (int i = radioRow; i < otherRow; i++)
+		m_radioRows << i;
+	for (int i = otherRow; i < form->rows(); i++)
+		m_otherRows << i;
 
 	m_checkPage = new QWidget;
 	auto *checks = new FormLayout(m_checkPage);
@@ -269,8 +278,11 @@ void SettingsDialog::radioChanged()
 	m_host->setText(radio() == Settings::Radio::Flrig ? m_base.flrigHost : m_base.tciHost);
 	m_port->setValue(radio() == Settings::Radio::Flrig ? m_base.flrigPort : m_base.tciPort);
 	if (radio() != m_base.radio) {       /* The usual speed for each make. */
-		const int usual = radio() == Settings::Radio::Icom ? 115200
-				: radio() == Settings::Radio::Yaesu ? 38400 : 9600;
+		int usual = 9600;
+		if (radio() == Settings::Radio::Icom)
+			usual = 115200;
+		else if (radio() == Settings::Radio::Yaesu)
+			usual = 38400;
 		m_baud->setCurrentIndex(m_baud->findData(usual));
 	} else {
 		m_baud->setCurrentIndex(qMax(0, m_baud->findData(m_base.baud)));
@@ -281,7 +293,7 @@ void SettingsDialog::radioChanged()
 QWidget *SettingsDialog::callingPage()
 {
 	const Settings &s = m_base;
-	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer, call the &next one"));
+	m_tryNext = new QCheckBox(tr("If a gateway doesn't answer or the link fails, call the &next one"));
 	m_tryNext->setChecked(s.tryNext);
 	m_anyBand = new QComboBox;
 	m_anyBand->addItems({tr("Stay on the same band"), tr("Step through bands")});
@@ -326,8 +338,8 @@ QWidget *SettingsDialog::callingPage()
 	f->addRow(tr("&Calls per gateway"), m_tryCalls);
 	auto *about = hint(tr("Post73 tries your favorites first, then ranks other gateways by "
 			      "distance, time of day and past replies. It skips gateways off the air "
-			      "at this hour and channels that stay busy. It stops when a gateway "
-			      "answers, it runs out of gateways or you choose Stop calling."));
+			      "at this hour and channels that stay busy. It stops when a session "
+			      "goes through, it runs out of gateways or you choose Stop calling."));
 	about->setMinimumHeight(76);
 	f->addRow(about);
 	auto *antenna = hint(tr("The radio retunes and transmits automatically on each band you "
@@ -368,7 +380,10 @@ void SettingsDialog::showStep(Step step)
 	showRows(step);
 	m_back->setVisible(step == Radio || step == Check);
 	m_cancel->setVisible(step != Check);
-	m_ok->setText(step == Everything ? tr("Save") : step == Check ? tr("Finish") : tr("Next"));
+	if (step == Everything)
+		m_ok->setText(tr("Save"));
+	else
+		m_ok->setText(step == Check ? tr("Finish") : tr("Next"));
 	if (step != Everything)
 		setWindowTitle(tr("Set up your station, step %1 of 3").arg(int(step)));
 	if (step == Everything || step == Radio)
@@ -437,15 +452,18 @@ void SettingsDialog::next()
 void SettingsDialog::showModem(bool up, const QString &problem)
 {
 	m_up = up;
-	m_stateText->setText(up ? tr("Connected") : problem.isEmpty() ? tr("Connecting\u2026") : problem);
-	if (!up) {
-		showFrequency(0);
-		showLevel(QString());
+	if (up) {
+		m_stateText->setText(tr("Connected"));
+		m_checkHint->setText(
+			tr("Turn the dial and check that the frequency here follows. Adjust the receive level "
+			   "until it's good. If it's too loud, turn down your radio's audio output first, "
+			   "then your computer's input. Post73 won't transmit."));
+		return;
 	}
-	m_checkHint->setText(
-		up ? tr("Turn the dial and check that the frequency here follows. Adjust the receive level on "
-			"your radio or computer until the level is good. Post73 won't transmit.")
-		: problem.isEmpty() ? QString()
+	m_stateText->setText(problem.isEmpty() ? tr("Connecting\u2026") : problem);
+	showFrequency(0);
+	showLevel(QString());
+	m_checkHint->setText(problem.isEmpty() ? QString()
 		: tr("Post73 will keep trying. Go back to change your radio "
 		     "settings or finish and use File > Settings later."));
 }
@@ -453,8 +471,10 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
 void SettingsDialog::showLevel(const QString &words)
 {
-	m_levelText->setText(modem() != Settings::Modem::Ardop ? tr("Not shown with %1").arg(settings().modemName())
-			     : words.isEmpty() ? tr("Nothing heard yet") : words);
+	if (modem() != Settings::Modem::Ardop)
+		m_levelText->setText(tr("Not shown with %1").arg(settings().modemName()));
+	else
+		m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words);
 }
 
 void SettingsDialog::showModemChoice()
@@ -465,6 +485,7 @@ void SettingsDialog::showModemChoice()
 	m_form->setRowVisible(m_modemHint, all && !ardop);
 	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
 	m_form->setRowVisible(m_record, all && ardop);
+	m_form->setRowVisible(m_debugLog, all && ardop);
 	const QString common = radio() == Settings::Radio::Thetis
 		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
 	if (runsMercury())
@@ -558,6 +579,7 @@ Settings SettingsDialog::settings() const
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.debugLog = m_debugLog->isChecked();
 	s.modem = modem();
 	s.runMercury = m_mercury->currentIndex() == 0;
 	s.modemHost = m_modemHost->text().trimmed();

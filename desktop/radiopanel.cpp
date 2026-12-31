@@ -65,12 +65,21 @@ protected:
 		p.setRenderHint(QPainter::Antialiasing);
 		p.setPen(Qt::NoPen);
 		const double each = std::min(double(width()) / m_steps.size(), 64.0);
-		const double gap = each >= 8 ? 3 : each >= 4 ? 1 : 0;
+		double gap = 0;
+		if (each >= 8)
+			gap = 3;
+		else if (each >= 4)
+			gap = 1;
 		for (int i = 0; i < m_steps.size(); i++) {
 			using A = RadioPanel::Activity;
-			p.setBrush(m_steps[i] == A::Tried ? QColor(0x7d, 0x8a, 0x96)
-				   : m_steps[i] == A::Ahead ? QColor(0xbf, 0xcf, 0xe0)
-				   : m_connected ? QColor(0x2f, 0x8a, 0x57) : QColor(0x1b, 0x5a, 0x9e));
+			QColor color(0x1b, 0x5a, 0x9e);
+			if (m_steps[i] == A::Tried)
+				color = QColor(0x7d, 0x8a, 0x96);
+			else if (m_steps[i] == A::Ahead)
+				color = QColor(0xbf, 0xcf, 0xe0);
+			else if (m_connected)
+				color = QColor(0x2f, 0x8a, 0x57);
+			p.setBrush(color);
 			/* This one stands out by its height too, not only by color. */
 			const double inset = m_steps[i] == A::Now ? 0 : 2;
 			p.drawRoundedRect(QRectF(i * each, inset, std::max(each - gap, 1.0), height() - 2 * inset), 2, 2);
@@ -213,6 +222,10 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	m_connect->setMinimumWidth(116);
 	m_find = new QPushButton(tr("Find a gateway"));
 	m_find->setProperty("big", true);
+	m_skip = new QPushButton(tr("Skip this gateway"));
+	m_skip->setProperty("big", true);
+	m_skip->setToolTip(tr("Go on to the next gateway"));
+	m_skip->hide();
 	m_note = new QLabel;
 	m_note->setProperty("role", "caption");
 	m_note->setWordWrap(true);
@@ -220,6 +233,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	buttons->setSpacing(12);
 	buttons->addWidget(m_connect);
 	buttons->addWidget(m_find);
+	buttons->addWidget(m_skip);
 	buttons->addWidget(m_note, 1);
 
 	auto *right = new QVBoxLayout;
@@ -242,6 +256,7 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 			emit stopPressed();
 	});
 	connect(m_find, &QPushButton::clicked, this, &RadioPanel::findPressed);
+	connect(m_skip, &QPushButton::clicked, this, &RadioPanel::skipPressed);
 	connect(m_gateway, &QComboBox::activated, this, [this](int i) {
 		if (i == m_gateways.size()) {
 			m_gateway->setCurrentIndex(m_gateways.isEmpty() ? -1 : 0);
@@ -270,6 +285,8 @@ void RadioPanel::clearLevel()
 	m_shown = -90;
 	static_cast<LevelBar *>(m_bar)->set(0, Qt::transparent);
 	m_levelText->clear();
+	m_levelText->setToolTip({});
+	m_bar->setToolTip({});
 	m_lastText = 0;
 }
 
@@ -282,18 +299,33 @@ void RadioPanel::setLevel(float, float peak)
 	const qint64 now = QDateTime::currentMSecsSinceEpoch();
 	if (now - m_lastText >= 700) {
 		m_lastText = now;
-		const bool quiet = m_shown < kQuietDb, loud = m_shown > kLoudDb;
-		m_barColour = QColor(quiet ? "#8a6100" : loud ? "#b3261e" : "#2f8a57");
-		m_levelText->setText(quiet ? tr("Too quiet") : loud ? tr("Too loud") : tr("Level is good"));
-		m_levelText->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600; color: %1")
-						   .arg(quiet ? "#7a5600" : loud ? "#b3261e" : "#1f6b41"));
+		QString words = tr("Level is good"), tip;
+		const char *bar = "#2f8a57";
+		const char *text = "#1f6b41";
+		if (m_shown < kQuietDb) {
+			words = tr("Too quiet");
+			bar = "#8a6100";
+			text = "#7a5600";
+		} else if (m_shown > kLoudDb) {
+			words = tr("Too loud. Turn down radio audio.");
+			tip = tr("Turn down the audio output level on your radio first. If it's still "
+				 "too loud, turn down the input level on your computer.");
+			bar = "#b3261e";
+			text = "#b3261e";
+		}
+		m_barColour = QColor(bar);
+		m_levelText->setText(words);
+		m_levelText->setToolTip(tip);
+		m_bar->setToolTip(tip);
+		m_levelText->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600; color: %1").arg(text));
 	}
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
 }
 
 void RadioPanel::setGateways(const GatewayLog &log, const QString &modem)
 {
-	const QList<Gateway> list = m_gateways = log.choices(modem);
+	const QList<Gateway> list = log.choices(modem);
+	m_gateways = list;
 	m_gateway->clear();
 	for (const Gateway &g : list)
 		m_gateway->addItem(log.isFavorite(g) ? QStringLiteral("\u2605 ") + g.label() : g.label());
@@ -317,29 +349,48 @@ void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 {
 	m_session = s;
 	const bool idle = s == Session::None;
-	m_connect->setText(idle ? tr("Connect") : s == Session::Calling ? (internet ? tr("Stop") : tr("Stop calling"))
-			   : s == Session::Ending ? tr("Stop now") : tr("Disconnect"));
+	QString button = tr("Disconnect");
+	if (idle)
+		button = tr("Connect");
+	else if (s == Session::Ending)
+		button = tr("Stop now");
+	else if (s == Session::Calling)
+		button = internet ? tr("Stop") : tr("Stop calling");
+	m_connect->setText(button);
 	m_connect->setEnabled(!idle || canConnect);
 	m_gateway->setEnabled(idle);
 	m_what->setEnabled(idle);
 	m_find->setEnabled(idle);
 }
 
+/* In the place of Find a gateway, which can't be used during a call. */
+void RadioPanel::setSkip(bool shown, bool on)
+{
+	m_find->setVisible(!shown);
+	m_skip->setVisible(shown);
+	m_skip->setEnabled(on);
+}
+
 void RadioPanel::setSignals(const QString &received, const QString &reported, bool talking)
 {
 	const QString unknown = QStringLiteral("\u2013");
-	const bool any = talking || !received.isEmpty();
-	m_receivedName->setText(!any ? QString() : talking ? tr("You hear them") : tr("Signal heard"));
-	m_received->setText(received.isEmpty() && any ? unknown : received);
-	m_reportedName->setText(talking ? tr("They hear you") : QString());
-	m_reported->setText(!talking ? QString() : reported.isEmpty() ? unknown : reported);
-	const QString here = !any ? QString()
-		: tr("This shows how far the signal is above the noise in a 3 kHz channel and how well "
-		     "the modem decoded the last data.\nOther programs measure this differently. "
-		     "You can't compare this dB reading with an FT8 report.");
-	const QString there = !talking ? QString()
-		: tr("The other station reports how well it decoded your last data frame.\n"
-		     "You'll see its report after you send some mail.");
+	QString hereName, here, thereName, there, theirs;
+	if (talking || !received.isEmpty()) {
+		hereName = talking ? tr("You hear them") : tr("Signal heard");
+		here = tr("This shows how far the signal is above the noise in a 3 kHz channel and how well "
+			  "the modem decoded the last data.\nOther programs measure this differently. "
+			  "You can't compare this dB reading with an FT8 report.");
+	}
+	if (talking) {
+		thereName = tr("They hear you");
+		theirs = reported.isEmpty() ? unknown : reported;
+		there = tr("The other station reports how well it decoded your last data frame.\n"
+			   "You'll see its report after you send some mail.");
+	}
+	m_receivedName->setText(hereName);
+	m_received->setText(received.isEmpty() && talking ? unknown : received);
+	m_reportedName->setText(thereName);
+	m_reported->setText(theirs);
 	for (QLabel *l : {m_receivedName, m_received})
 		l->setToolTip(here);
 	for (QLabel *l : {m_reportedName, m_reported})

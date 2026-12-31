@@ -23,10 +23,10 @@ size_t ardop_tlm_encode_hello(uint8_t *out)
 
 	put_u32(&p, ARDOP_TLM_MAGIC);
 	put_u16(&p, (uint16_t)ARDOP_TLM_VERSION);
-	put_u16(&p, (uint16_t)ARDOP_BUSY_MAG_BINS);
-	put_u16(&p, (uint16_t)ARDOP_BUSY_FIRST_BIN);
+	put_u16(&p, (uint16_t)ARDOP_SPECTRUM_BINS);
+	put_u16(&p, (uint16_t)ARDOP_SPECTRUM_FIRST_BIN);
 	put_u16(&p, 0);   /* reserved, keeps the float 4-byte aligned in the file. */
-	put_f32(&p, ARDOP_BUSY_BIN_HZ);
+	put_f32(&p, ARDOP_SPECTRUM_BIN_HZ);
 	return (size_t)(p - out);
 }
 
@@ -58,49 +58,55 @@ static void put_call(uint8_t **p, const char *call)
 	*p += ARDOP_TLM_CALL_LEN;
 }
 
+/* False if it does not fit in what is left, or there are no points. */
+static bool put_constellation(uint8_t **p, size_t left, const ardop_telemetry *t)
+{
+	uint16_t n = t->n_points;
+	if (n > ARDOP_TLM_MAX_POINTS)
+		n = ARDOP_TLM_MAX_POINTS;
+	if (left < 6u + (size_t)n * 4u || t->phase_mrad == NULL
+	    || t->point_mag == NULL)
+		return false;
+	put_u8(p, t->frame_type);
+	put_u8(p, t->modulation);
+	put_u16(p, n);
+	put_i16(p, t->mag_threshold);
+	for (uint16_t i = 0; i < n; i++)
+		put_i16(p, t->phase_mrad[i]);
+	for (uint16_t i = 0; i < n; i++)
+		put_i16(p, t->point_mag[i]);
+	return true;
+}
+
 size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 {
+	if (cap < ARDOP_TLM_HEADER_LEN)
+		return 0;
 	uint8_t *p = out + ARDOP_TLM_HEADER_LEN;   /* header filled in last. */
-	size_t need;
+	const size_t left = cap - ARDOP_TLM_HEADER_LEN;
 
 	switch (t->kind) {
 	case ARDOP_TLM_SPECTRUM:
-		need = ARDOP_TLM_HEADER_LEN + ARDOP_BUSY_MAG_BINS * 4u;
-		if (cap < need || t->mag == NULL)
+		if (left < ARDOP_SPECTRUM_BINS * 4u || t->mag == NULL)
 			return 0;
-		for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 			put_f32(&p, t->mag[i]);
 		break;
 
-	case ARDOP_TLM_CONSTELLATION: {
-		uint16_t n = t->n_points;
-		if (n > ARDOP_TLM_MAX_POINTS)
-			n = ARDOP_TLM_MAX_POINTS;
-		need = ARDOP_TLM_HEADER_LEN + 6u + (size_t)n * 4u;
-		if (cap < need || t->phase_mrad == NULL || t->point_mag == NULL)
+	case ARDOP_TLM_CONSTELLATION:
+		if (!put_constellation(&p, left, t))
 			return 0;
-		put_u8(&p, t->frame_type);
-		put_u8(&p, t->modulation);
-		put_u16(&p, n);
-		put_i16(&p, t->mag_threshold);
-		for (uint16_t i = 0; i < n; i++)
-			put_i16(&p, t->phase_mrad[i]);
-		for (uint16_t i = 0; i < n; i++)
-			put_i16(&p, t->point_mag[i]);
 		break;
-	}
 
 	case ARDOP_TLM_AUDIO:
-		need = ARDOP_TLM_HEADER_LEN + 8u;
-		if (cap < need)
+		if (left < 8u)
 			return 0;
 		put_f32(&p, t->rms);
 		put_f32(&p, t->peak);
 		break;
 
 	case ARDOP_TLM_STATUS:
-		need = ARDOP_TLM_HEADER_LEN + 14u;
-		if (cap < need)
+		if (left < 14u)
 			return 0;
 		put_u8(&p, t->state);
 		put_u8(&p, t->mode);
@@ -113,8 +119,7 @@ size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 		break;
 
 	case ARDOP_TLM_FRAME:
-		need = ARDOP_TLM_HEADER_LEN + 14u;
-		if (cap < need)
+		if (left < 14u)
 			return 0;
 		put_u32(&p, (uint32_t)(t->frame_at >> 32));
 		put_u32(&p, (uint32_t)(t->frame_at & 0xffffffffu));
@@ -125,8 +130,7 @@ size_t ardop_tlm_encode(const ardop_telemetry *t, uint8_t *out, size_t cap)
 		break;
 
 	case ARDOP_TLM_HEARD:
-		need = ARDOP_TLM_HEADER_LEN + 4u + 2u * ARDOP_TLM_CALL_LEN;
-		if (cap < need || t->from == NULL || t->to == NULL)
+		if (left < 4u + 2u * ARDOP_TLM_CALL_LEN || t->from == NULL || t->to == NULL)
 			return 0;
 		put_u8(&p, t->frame_type);
 		put_u8(&p, t->session);
@@ -166,9 +170,9 @@ bool ardop_tlm_parse(const uint8_t *buf, size_t avail, ardop_tlm_decoded *out,
 
 	switch (kind) {
 	case ARDOP_TLM_SPECTRUM: {
-		if (payload != ARDOP_BUSY_MAG_BINS * 4u)
+		if (payload != ARDOP_SPECTRUM_BINS * 4u)
 			return false;
-		for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		for (int i = 0; i < ARDOP_SPECTRUM_BINS; i++)
 			out->mag[i] = get_f32(b + (size_t)i * 4u);
 		out->rec.kind = ARDOP_TLM_SPECTRUM;
 		out->rec.mag = out->mag;
@@ -241,7 +245,8 @@ bool ardop_tlm_parse(const uint8_t *buf, size_t avail, ardop_tlm_decoded *out,
 		out->rec.sn = get_i16(b + 2);
 		memcpy(out->from, b + 4, ARDOP_TLM_CALL_LEN);
 		memcpy(out->to, b + 4 + ARDOP_TLM_CALL_LEN, ARDOP_TLM_CALL_LEN);
-		out->from[ARDOP_TLM_CALL_LEN] = out->to[ARDOP_TLM_CALL_LEN] = '\0';
+		out->from[ARDOP_TLM_CALL_LEN] = '\0';
+		out->to[ARDOP_TLM_CALL_LEN] = '\0';
 		out->rec.from = out->from;
 		out->rec.to = out->to;
 		return true;

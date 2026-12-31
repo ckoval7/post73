@@ -15,6 +15,9 @@
 # PAT_SOURCE and QT_SOURCE are the source each was built from. The licenses of
 # all that is shipped are gathered from there.
 #
+# NAME=0.6.0-rc.1 names a release. Without it the app is a development build and says
+# so, with the commit.
+#
 # With FOR_SIGNING=DIR it also saves what .github/workflows/release.yml needs to
 # pack the installer again around signed programs.
 #
@@ -47,6 +50,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 T
 
 cmake -S "$ROOT/desktop" -B "$WORK/desktop" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+	-DVERSION_NAME="${NAME:-}" \
 	-DCMAKE_TOOLCHAIN_FILE="$WORK/toolchain.cmake" -DCMAKE_PREFIX_PATH="$QT_WIN" \
 	-DQT_HOST_PATH=/usr -DQT_HOST_PATH_CMAKE_DIR="/usr/lib/$(uname -m)-linux-gnu/cmake"
 cmake --build "$WORK/desktop"
@@ -56,13 +60,14 @@ git -C "$ROOT" diff HEAD --binary | git -C "$WORK/modem" apply --allow-empty
 make -C "$WORK/modem" -j"$(nproc)" ardopb.exe \
 	CC="$HOST-gcc -D_POSIX_THREAD_SAFE_FUNCTIONS=200112L"
 
-mkdir -p "$OUT/platforms" "$OUT/iconengines" "$OUT/imageformats"
+mkdir -p "$OUT/platforms" "$OUT/iconengines" "$OUT/imageformats" "$OUT/tls"
 cp "$WORK/desktop/post73.exe" "$WORK/modem/ardopb.exe" "$OUT/"
 cp "$PAT_EXE" "$OUT/pat.exe"
 cp "$QT_WIN"/bin/Qt6{Core,Gui,Widgets,Network,Svg,PrintSupport}.dll "$OUT/"
 cp "$QT_WIN/plugins/platforms/qwindows.dll" "$OUT/platforms/"
 cp "$QT_WIN/plugins/iconengines/qsvgicon.dll" "$OUT/iconengines/"
 cp "$QT_WIN"/plugins/imageformats/{qsvg,qjpeg}.dll "$OUT/imageformats/"
+cp "$QT_WIN/plugins/tls/qschannelbackend.dll" "$OUT/tls/"   # For https, in updates.cpp.
 for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
 	cp "$($HOST-g++-posix -print-file-name=$dll)" "$OUT/"
 done
@@ -83,7 +88,7 @@ grep -q "GCC RUNTIME LIBRARY EXCEPTION" "$OUT/licenses/gcc.txt"
 cat > "$OUT/licenses/README.txt" <<'T'
 post73.exe, ardopb.exe,        licenses.txt, which also credits everyone whose work
 pat.exe                        is inside them.
-Qt6*.dll, qwindows, qsvg*, qjpeg  Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
+Qt6*.dll, qwindows, qsvg*, qjpeg, qschannel*  Qt, under the LGPL version 3: qt-lgpl-3.txt and gpl-3.txt.
                                Work by others inside Qt is listed in licenses.txt.
                                Built from Ubuntu's source packages, unchanged:
                                https://launchpad.net/ubuntu/+source/qt6-base/6.4.2+dfsg-21.1build5
@@ -98,14 +103,14 @@ echo "Ready in $OUT"
 # The installer goes beside the folder. The uninstaller removes exactly the
 # files that were packed, so the list is made here.
 if command -v makensis >/dev/null; then
-	VERSION=$(sed -n 's/^project(post73 VERSION \([0-9.]*\).*/\1/p' "$ROOT/desktop/CMakeLists.txt")
-	SETUP="$(dirname "$OUT")/post73-$VERSION-setup.exe"
+	NAME=$(cat "$WORK/desktop/version.txt")
+	SETUP="$(dirname "$OUT")/post73-$NAME-setup.exe"
 	(cd "$OUT"
 	 find . -type f | sed 's|^\./||; s|/|\\|g; s|.*|Delete "$INSTDIR\\&"|'
 	 find . -mindepth 1 -depth -type d | sed 's|^\./||; s|/|\\|g; s|.*|RMDir "$INSTDIR\\&"|'
 	) > "$WORK/uninstall.nsh"
 	(cd "$ROOT/desktop/windows"
-	 makensis -V2 -DVERSION="$VERSION" -DFILES="$OUT" -DOUTFILE="$SETUP" \
+	 makensis -V2 -DVERSION="${NAME%%-*}" -DNAME="$NAME" -DFILES="$OUT" -DOUTFILE="$SETUP" \
 		-DUNINSTALL_LIST="$WORK/uninstall.nsh" \
 		-DKEEP_UNINSTALLER="$WORK/uninstall.exe" installer.nsi)
 	# The release workflow signs the uninstaller and packs the installer again.

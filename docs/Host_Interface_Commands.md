@@ -158,6 +158,30 @@ the standard ARDOP behavior (never disconnect an active link on its own).
 - `IDLETIMEOUT 0` returns `IDLETIMEOUT now 0`
 
 
+#### POORTIMEOUT
+
+**This command is not part of the ARDOP host interface** -- like `IDLETIMEOUT`,
+it exists only in `ardopb`. `IDLETIMEOUT` starts over with every good data frame,
+so a link that gets one 32-byte frame through each minute never trips it. This is
+the number of seconds the link may stay that poor before the modem disconnects.
+
+The link counts as poor when, over that whole time, fewer than 128 bytes of new
+data got through, at least 6 data frames failed, and more failed than got
+through. Quiet spells don't count, because no frames fail in them. Data frames
+that were sent but never answered count as failed.
+
+The modem tells the host `STATUS POOR LINK, ENDING SESSION`, then sends a real
+`DISC`, as for a host `DISCONNECT`.
+
+Valid arguments are an integer between 0 and 600. 0 turns it off. Turning it on
+takes effect with the next session.
+
+- Mode: ARQ
+- Arguments: An integer of seconds, or 0 to disable
+- `POORTIMEOUT` returns `POORTIMEOUT 120` (the default)
+- `POORTIMEOUT 0` returns `POORTIMEOUT now 0`
+
+
 #### AUTOBREAK
 
 Setting this to `TRUE` (default) will allow ardopcf ARQ session to automatically handle the ARQ flow control. Disabling this requires that the host application on each side implement application level flow control with the `BREAK` command. Not recommended to set to `FALSE`

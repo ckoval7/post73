@@ -107,12 +107,15 @@ CORE_OBJS = \
 	core/codec/packed6.o \
 	core/codec/rs.o \
 	core/codec/stationid.o \
+	core/modem/acquire.o \
 	core/modem/busy.o \
+	core/modem/spectrum.o \
 	core/modem/demodulate.o \
 	core/modem/fft.o \
 	core/modem/goertzel.o \
 	core/modem/modulate.o \
 	core/modem/rxquality.o \
+	core/modem/softdecode.o \
 	core/link/session.o \
 	core/link/quality.o \
 	core/link/bandwidth.o \
@@ -332,6 +335,7 @@ CORE_TESTS = \
 	test/core/test_ptt$(EXE) \
 	test/core/test_usbtopo$(EXE) \
 	test/core/test_memarq$(EXE) \
+	test/core/test_weak$(EXE) \
 	test/core/test_busy$(EXE) \
 	test/core/test_backend_ma$(EXE) \
 	test/core/test_tci$(EXE)

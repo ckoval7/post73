@@ -37,62 +37,81 @@ struct ardop_rigctl_tcp {
 	struct client *keyer;   /**< Who keyed the radio, while it is keyed. */
 };
 
+/* Whether a command has this one-letter name or this long one. */
+static bool is_command(const char *name, const char *letter, const char *word)
+{
+	return !strcmp(name, letter) || !strcmp(name, word);
+}
+
+static const char *answer_get_freq(const ardop_rigctl_ops *ops, char *text,
+				   size_t cap)
+{
+	uint64_t hz = ops->get_freq(ops->ctx);
+	if (hz == 0)
+		return RPRT_EIO;
+	snprintf(text, cap, "%" PRIu64 "\n", hz);
+	return text;
+}
+
+static const char *answer_set_freq(const ardop_rigctl_ops *ops, const char *arg)
+{
+	/* Hamlib's own clients send a decimal fraction of a hertz. */
+	char *end = NULL;
+	double hz = strtod(arg, &end);
+	if (end == arg || *end || !(hz >= 1.0 && hz < 1e12))
+		return RPRT_EINVAL;
+	return ops->set_freq(ops->ctx, (uint64_t)(hz + 0.5)) ? RPRT_OK : RPRT_EIO;
+}
+
+static const char *answer_set_ptt(const ardop_rigctl_ops *ops, const char *arg)
+{
+	/* 2 and 3 choose the microphone or data input. Which one the
+	 * radio transmits is a setting of its own here. */
+	if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '3')
+		return RPRT_EINVAL;
+	return ops->set_ptt(ops->ctx, arg[0] != '0') ? RPRT_OK : RPRT_EIO;
+}
+
+/* text is room for an answer that has to be put together. */
+static const char *answer_command(const ardop_rigctl_ops *ops, const char *name,
+				  const char *arg, char *text, size_t cap)
+{
+	if (is_command(name, "f", "\\get_freq"))
+		return answer_get_freq(ops, text, cap);
+	if (is_command(name, "F", "\\set_freq"))
+		return answer_set_freq(ops, arg);
+	if (is_command(name, "t", "\\get_ptt"))
+		return ops->get_ptt(ops->ctx) ? "1\n" : "0\n";
+	if (ops->set_ptt && is_command(name, "T", "\\set_ptt"))
+		return answer_set_ptt(ops, arg);
+	if (is_command(name, "v", "\\get_vfo"))
+		return "VFOA\n";
+	if (!strcmp(name, "\\chk_vfo"))
+		return "0\n";
+	if (is_command(name, "dump_caps", "\\dump_caps"))
+		return "Model name: ardopb\n";
+	return RPRT_ENAVAIL;
+}
+
 size_t ardop_rigctl_answer(const ardop_rigctl_ops *ops, const char *line,
 			   char *out, size_t cap)
 {
 	char name[32];
-	char arg[64] = "";
-	const char *reply = RPRT_ENAVAIL;
+	char arg[64];
 	char text[64];
+	const char *reply = RPRT_EINVAL;
 
 	while (*line == ' ')
 		line++;
 	size_t n = strcspn(line, " ");
-	if (n == 0 || n >= sizeof name) {
-		reply = RPRT_EINVAL;
-		n = 0;
-	}
-	memcpy(name, line, n);
-	name[n] = '\0';
-	line += n;
-	while (*line == ' ')
-		line++;
-	snprintf(arg, sizeof arg, "%.63s", line);
-
-	if (!strcmp(name, "f") || !strcmp(name, "\\get_freq")) {
-		uint64_t hz = ops->get_freq(ops->ctx);
-		if (hz == 0) {
-			reply = RPRT_EIO;
-		} else {
-			snprintf(text, sizeof text, "%" PRIu64 "\n", hz);
-			reply = text;
-		}
-	} else if (!strcmp(name, "F") || !strcmp(name, "\\set_freq")) {
-		/* Hamlib's own clients send a decimal fraction of a hertz. */
-		char *end = NULL;
-		double hz = strtod(arg, &end);
-		if (end == arg || *end || !(hz >= 1.0 && hz < 1e12))
-			reply = RPRT_EINVAL;
-		else
-			reply = ops->set_freq(ops->ctx, (uint64_t)(hz + 0.5))
-				? RPRT_OK : RPRT_EIO;
-	} else if (!strcmp(name, "t") || !strcmp(name, "\\get_ptt")) {
-		reply = ops->get_ptt(ops->ctx) ? "1\n" : "0\n";
-	} else if (ops->set_ptt
-		   && (!strcmp(name, "T") || !strcmp(name, "\\set_ptt"))) {
-		/* 2 and 3 choose the microphone or data input. Which one the
-		 * radio transmits is a setting of its own here. */
-		if (strlen(arg) != 1 || arg[0] < '0' || arg[0] > '3')
-			reply = RPRT_EINVAL;
-		else
-			reply = ops->set_ptt(ops->ctx, arg[0] != '0')
-				? RPRT_OK : RPRT_EIO;
-	} else if (!strcmp(name, "v") || !strcmp(name, "\\get_vfo")) {
-		reply = "VFOA\n";
-	} else if (!strcmp(name, "\\chk_vfo")) {
-		reply = "0\n";
-	} else if (!strcmp(name, "dump_caps") || !strcmp(name, "\\dump_caps")) {
-		reply = "Model name: ardopb\n";
+	if (n > 0 && n < sizeof name) {
+		memcpy(name, line, n);
+		name[n] = '\0';
+		line += n;
+		while (*line == ' ')
+			line++;
+		snprintf(arg, sizeof arg, "%.63s", line);
+		reply = answer_command(ops, name, arg, text, sizeof text);
 	}
 
 	int w = snprintf(out, cap, "%s", reply);

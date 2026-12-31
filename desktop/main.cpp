@@ -16,8 +16,8 @@ int main(int argc, char **argv)
 	QApplication app(argc, argv);
 	QCoreApplication::setApplicationName("post73");
 	QGuiApplication::setDesktopFileName("post73");
-	app.setWindowIcon(QIcon(":/icons/app.svg"));
-	app.setQuitOnLastWindowClosed(false);   /* The main window decides. */
+	QApplication::setWindowIcon(QIcon(":/icons/app.svg"));
+	QApplication::setQuitOnLastWindowClosed(false);   /* The main window decides. */
 
 	QCommandLineParser args;
 	args.addHelpOption();
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
 
 	/* The same look on Windows and Linux: Qt's own style, a light palette,
 	 * and style.qss on top. */
-	app.setStyle(QStyleFactory::create("Fusion"));
+	QApplication::setStyle(QStyleFactory::create("Fusion"));
 	QPalette p;
 	p.setColor(QPalette::Window, QColor(0xf4, 0xf6, 0xf8));
 	p.setColor(QPalette::WindowText, QColor(0x1d, 0x23, 0x29));
@@ -47,9 +47,9 @@ int main(int argc, char **argv)
 	p.setColor(QPalette::Highlight, QColor(0x1b, 0x5a, 0x9e));
 	p.setColor(QPalette::HighlightedText, Qt::white);
 	p.setColor(QPalette::Link, QColor(0x1b, 0x5a, 0x9e));
-	app.setPalette(p);
+	QApplication::setPalette(p);
 #ifdef Q_OS_WIN
-	app.setFont(QFont("Segoe UI", 10));
+	QApplication::setFont(QFont("Segoe UI", 10));
 #endif
 	QFile style(":/style.qss");
 	if (style.open(QIODevice::ReadOnly))
@@ -76,5 +76,5 @@ int main(int argc, char **argv)
 	MainWindow window;
 	window.show();
 	QMetaObject::invokeMethod(&window, &MainWindow::begin, Qt::QueuedConnection);
-	return app.exec();
+	return QApplication::exec();
 }

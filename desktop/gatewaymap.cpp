@@ -2,24 +2,17 @@
  * SPDX-License-Identifier: MIT */
 #include "gatewaymap.h"
 
-#include <QDataStream>
-#include <QFile>
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QToolButton>
 #include <QSet>
 #include <QToolTip>
-#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 #include <functional>
 
 namespace {
-const QColor kSea("#e8eff7"), kLand("#fbfaf6"), kCoast("#8b9cab"), kBorder("#a3a9ae"), kState("#d3d4d2"),
-	kRing("#a9bccf"), kText("#1d2329"), kQuiet("#4a5560"), kChosen("#1b5a9e");
-constexpr double kNearest = 60;       /* Zoomed in no further than this many km across half of it. */
-constexpr int kLegend = 28;           /* Its height, along the bottom. */
+const QColor kRing("#a9bccf"), kText("#1d2329"), kQuiet("#4a5560"), kChosen("#1b5a9e");
 constexpr double kMilesPerKm = 0.621371;
 
 /* The words in Propagation::words(), as marks. The color gets darker with the
@@ -27,7 +20,9 @@ constexpr double kMilesPerKm = 0.621371;
 enum class Mark { Good, Fair, Poor };
 Mark markFor(double chance)
 {
-	return chance >= 0.6 ? Mark::Good : chance >= 0.25 ? Mark::Fair : Mark::Poor;
+	if (chance >= 0.6)
+		return Mark::Good;
+	return chance >= 0.25 ? Mark::Fair : Mark::Poor;
 }
 
 void drawMark(QPainter &p, const QPointF &at, Mark mark, bool favorite)
@@ -83,14 +78,6 @@ void drawResult(QPainter &p, const QPointF &at, MapCall::State state)
 	}
 }
 
-/* Text that can be read on top of lines. */
-void drawText(QPainter &p, const QPointF &baseline, const QString &text, const QColor &color)
-{
-	QPainterPath path;
-	path.addText(baseline, p.font(), text);
-	p.strokePath(path, QPen(QColor(255, 255, 255, 220), 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-	p.fillPath(path, color);
-}
 }
 
 QString placeOf(const Gateway &g) { return g.call + ' ' + g.grid; }
@@ -133,7 +120,7 @@ QList<MapStation> mapStations(const QList<ListedGateway> &list, const GatewayLog
 	return all;
 }
 
-GatewayMap::GatewayMap(QWidget *parent) : QWidget(parent)
+GatewayMap::GatewayMap(QWidget *parent) : WorldMap(parent)
 {
 	setAccessibleName(tr("Map of the gateways in the list"));
 	m_tick.setInterval(80);
@@ -142,26 +129,6 @@ GatewayMap::GatewayMap(QWidget *parent) : QWidget(parent)
 		if (isVisible())
 			update();
 	});
-
-	auto button = [this](const QString &text, const QString &what) {
-		auto *b = new QToolButton(this);
-		b->setObjectName("mapButton");
-		b->setText(text);
-		b->setToolTip(what);
-		b->setAccessibleName(what);
-		b->setCursor(Qt::ArrowCursor);
-		b->setFixedHeight(30);
-		return b;
-	};
-	m_in = button("+", tr("Zoom in"));
-	m_out = button("\u2212", tr("Zoom out"));
-	m_all = button(tr("Reset"), tr("Show the whole area again"));
-	m_in->setFixedWidth(30);
-	m_out->setFixedWidth(30);
-	connect(m_in, &QToolButton::clicked, this, [this] { zoom(1.6, area().center()); });
-	connect(m_out, &QToolButton::clicked, this, [this] { zoom(1 / 1.6, area().center()); });
-	connect(m_all, &QToolButton::clicked, this, [this] { fit(); });
-	m_all->hide();
 }
 
 void GatewayMap::setHome(const QString &call, const QString &locator, bool miles)
@@ -170,114 +137,9 @@ void GatewayMap::setHome(const QString &call, const QString &locator, bool miles
 	m_miles = miles;
 	if (locator != m_locator) {
 		m_locator = locator;
-		m_land.clear();
-		m_lakes.clear();
-		m_coast.clear();
-		m_seams.clear();
-		m_borders.clear();
-		m_states.clear();
-		const Propagation::Place home = Propagation::fromLocator(locator);
-		m_projection = Projection(home);
-		if (home.valid)
-			loadOutlines(home);
+		setMiddle(Propagation::fromLocator(locator));
 	}
 	moved();
-}
-
-/* In short pieces, so that only those in view need drawing. */
-void GatewayMap::addLine(QList<Line> &to, const QPolygonF &points)
-{
-	constexpr int kPiece = 60;
-	for (int i = 0; i + 1 < points.size(); i += kPiece) {
-		const QPolygonF piece = points.mid(i, kPiece + 1);
-		to << Line {piece, piece.boundingRect()};
-	}
-}
-
-/* See tools/build-map-data.py for the file. */
-void GatewayMap::loadOutlines(const Propagation::Place &home)
-{
-	QFile f(":/map/world.bin");
-	if (!f.open(QIODevice::ReadOnly))
-		return;
-	const QByteArray all = f.readAll();
-	QDataStream in(all);
-	const Propagation::Place far {-home.lat, home.lon > 0 ? home.lon - 180 : home.lon + 180};
-
-	for (int layer = 0; layer < 4; layer++) {
-		const bool filled = layer < 2;
-		QList<QPainterPath> &shapes = layer == 0 ? m_land : m_lakes;
-		QList<Line> &outline = filled ? m_coast : layer == 2 ? m_borders : m_states;
-		quint32 lines = 0;
-		in >> lines;
-		for (quint32 n = 0; n < lines && in.status() == QDataStream::Ok; n++) {
-			quint8 first = 0;
-			quint16 count = 0;
-			in >> first >> count;
-			bool aroundFar = false;
-			const QPolygonF points = loadLine(in, count, filled, far, outline, &aroundFar);
-			if (!filled)
-				continue;
-			if (first || shapes.isEmpty())
-				shapes << QPainterPath();
-			QPainterPath &path = shapes.last();
-			path.setFillRule(Qt::OddEvenFill);
-			path.addPolygon(points);
-			path.closeSubpath();
-			/* The point opposite the station becomes the whole edge of the map, so
-			 * land around it is what is outside the line, not inside. */
-			if (aroundFar)
-				path.addEllipse(QPointF(0, 0), Projection::kFarthest, Projection::kFarthest);
-		}
-	}
-}
-
-QPolygonF GatewayMap::loadLine(QDataStream &in, int count, bool filled, const Propagation::Place &far,
-			       QList<Line> &outline, bool *aroundFar)
-{
-	QPolygonF points, run;
-	bool runIsSeam = false;
-	auto endRun = [&] {
-		addLine(runIsSeam ? m_seams : outline, run);
-		run.clear();
-	};
-	quint16 x = 0, y = 0;
-	double lat = 0, lon = 0;
-	for (int i = 0; i < count; i++) {
-		quint16 dx = 0, dy = 0;
-		in >> dx >> dy;
-		x += dx;
-		y += dy;
-		const double lon1 = lon, lat1 = lat;
-		lon = qint16(x) / 180.0;
-		lat = qint16(y) / 180.0;
-		if (i == 0) {
-			points << m_projection(lat, lon);
-			run = points;
-			continue;
-		}
-		/* The data is cut at 180 degrees and along the south pole.
-		 * Those edges are not coast. */
-		const bool seam = filled && ((std::abs(lon) == 180 && lon == lon1)
-					     || (lat < -89.9 && lat1 < -89.9));
-		if (seam != runIsSeam) {
-			endRun();
-			run << points.last();
-			runIsSeam = seam;
-		}
-		/* A long edge follows its parallel or meridian, which is a curve here. */
-		const int steps = 1 + int(std::max(std::abs(lon - lon1), std::abs(lat - lat1)) / 2);
-		for (int s = 1; s <= steps; s++) {
-			const double t = double(s) / steps;
-			points << m_projection(lat1 + t * (lat - lat1), lon1 + t * (lon - lon1));
-			run << points.last();
-		}
-		if ((lat > far.lat) != (lat1 > far.lat)
-		    && far.lon < lon1 + (far.lat - lat1) / (lat - lat1) * (lon - lon1))
-			*aroundFar = !*aroundFar;
-	}
-	endRun();
-	return points;
 }
 
 void GatewayMap::setStations(const QList<MapStation> &l, double km)
@@ -313,11 +175,7 @@ void GatewayMap::updateReach()
 	/* A call always fits in, also to a gateway that is farther away. */
 	for (const MapCall &c : m_calls)
 		reach = std::max(reach, std::hypot(c.at.x(), c.at.y()));
-	/* A view that someone has chosen stays while the same area is asked for. */
-	if (reach > 0 && std::abs(reach - m_reach) > 1) {
-		m_reach = reach;
-		fit();
-	}
+	setReach(reach);
 }
 
 void GatewayMap::select(int id)
@@ -326,104 +184,15 @@ void GatewayMap::select(int id)
 		return;
 	m_selected = id;
 	for (const MapStation &s : m_stations)
-		if (s.id == id && !area().adjusted(20, 20, -20, -20).contains(toScreen(s.at))) {
-			m_center = s.at;
-			m_fitted = false;
-			moved();
-		}
+		if (s.id == id && !area().adjusted(20, 20, -20, -20).contains(toScreen(s.at)))
+			lookAt(s.at);
 	update();
 }
 
-QRectF GatewayMap::area() const { return {0, 0, double(width()), double(std::max(1, height() - kLegend))}; }
-
-QPointF GatewayMap::toScreen(const QPointF &km) const
-{
-	return (km - m_center) * m_scale + area().center();
-}
-
-void GatewayMap::fit()
-{
-	const double reach = std::clamp(m_reach > 0 ? m_reach : 1600.0, kNearest, Projection::kFarthest);
-	m_scale = std::min(area().width(), area().height()) / 2 / (reach * 1.08);
-	m_center = {};
-	m_fitted = true;
-	moved();
-}
-
-void GatewayMap::zoom(double factor, const QPointF &around)
-{
-	const double half = std::min(area().width(), area().height()) / 2;
-	const double scale = std::clamp(m_scale * factor, half / (Projection::kFarthest * 1.08), half / kNearest);
-	const QPointF offset = around - area().center();
-	m_center += offset / m_scale - offset / scale;
-	m_scale = scale;
-	m_fitted = false;
-	moved();
-}
-
-void GatewayMap::moved()
-{
-	const double away = std::hypot(m_center.x(), m_center.y());
-	if (away > Projection::kFarthest)
-		m_center *= Projection::kFarthest / away;
-	m_background = {};
-	m_all->setVisible(!m_fitted);
-	update();
-}
-
-void GatewayMap::resizeEvent(QResizeEvent *)
-{
-	m_in->move(width() - 40, 10);
-	m_out->move(width() - 40, 44);
-	m_all->adjustSize();
-	m_all->move(width() - 46 - m_all->width(), 10);
-	if (m_fitted)
-		fit();
-	else
-		moved();
-}
-
-void GatewayMap::drawOutlines(QPainter &p) const
-{
-	QTransform t;
-	t.translate(area().center().x(), area().center().y());
-	t.scale(m_scale, m_scale);
-	t.translate(-m_center.x(), -m_center.y());
-	const QRectF view = t.inverted().mapRect(QRectF(rect()));
-	auto shapes = [&](const QList<QPainterPath> &l, const QColor &c) {
-		for (const QPainterPath &s : l)
-			if (s.boundingRect().intersects(view))
-				p.fillPath(s, c);
-	};
-	auto lines = [&](const QList<Line> &l, const QColor &c, double width, Qt::PenStyle style = Qt::SolidLine) {
-		QPen pen(c, width, style);
-		pen.setCosmetic(true);
-		p.setPen(pen);
-		/* One that runs straight up or across has bounds without an area. */
-		for (const Line &line : l)
-			if (line.bounds.adjusted(-1, -1, 1, 1).intersects(view))
-				p.drawPolyline(line.points);
-	};
-	p.save();
-	p.setTransform(t, true);
-	QPainterPath world;
-	world.addEllipse(QPointF(0, 0), Projection::kFarthest, Projection::kFarthest);
-	p.fillPath(world, kSea);
-	shapes(m_land, kLand);
-	lines(m_seams, kLand, 1.5);
-	shapes(m_lakes, kSea);
-	/* From far away the states are only clutter. */
-	if (view.width() < 12000)
-		lines(m_states, kState, 1);
-	lines(m_borders, kBorder, 1);
-	lines(m_coast, kCoast, 1);
-	p.restore();
-}
-
-void GatewayMap::drawRings(QPainter &p) const
+void GatewayMap::drawBehind(QPainter &p) const
 {
 	const double unit = m_miles ? 1 / kMilesPerKm : 1;
-	const double shown = std::min(area().width(), area().height()) / 2 / m_scale / unit;
+	const double shown = std::min(area().width(), area().height()) / 2 / scale() / unit;
 	double step = 25;
 	for (double s : {50, 125, 250, 500, 1000, 2000, 5000})
 		if (s <= shown / 1.9)
@@ -433,8 +202,10 @@ void GatewayMap::drawRings(QPainter &p) const
 	f.setPixelSize(11);
 	p.setFont(f);
 	const double corner = std::hypot(width(), height()) + std::hypot(home.x(), home.y());
-	for (double d = step; d * unit < Projection::kFarthest && d * unit * m_scale < corner; d += step) {
-		const double r = d * unit * m_scale;
+	const double farthest = std::min(Projection::kFarthest, corner / scale());
+	for (int n = 1; n * step * unit < farthest; n++) {
+		const double d = n * step;
+		const double r = d * unit * scale();
 		p.setPen(QPen(kRing, 1, Qt::DashLine));
 		p.setBrush(Qt::NoBrush);
 		p.drawEllipse(home, r, r);
@@ -514,9 +285,7 @@ void GatewayMap::drawNames(QPainter &p, QList<QPointF> at, const MapStation *cho
 	p.setFont(f);
 	const QFontMetricsF m(f);
 	QList<QRectF> taken {QRectF(home.x() - 7, home.y() - 7, 14, 14)};
-	for (const QWidget *b : {m_in, m_out, m_all})
-		if (!b->isHidden())
-			taken << b->geometry();
+	taken << buttons();
 	for (const MapCall &c : m_calls)
 		at << toScreen(c.at);
 	auto label = [&](const QPointF &c, const QString &text, const QColor &color, double gap, bool must) {
@@ -625,27 +394,10 @@ void GatewayMap::drawLegend(QPainter &p) const
 	}
 }
 
-void GatewayMap::paintEvent(QPaintEvent *)
+void GatewayMap::drawMarks(QPainter &p) const
 {
-	const double dpr = devicePixelRatioF();
-	if (m_background.isNull() || m_background.devicePixelRatio() != dpr) {
-		m_background = QPixmap(size() * dpr);
-		m_background.setDevicePixelRatio(dpr);
-		m_background.fill(QColor("#f4f6f8"));
-		QPainter p(&m_background);
-		p.setRenderHint(QPainter::Antialiasing);
-		drawOutlines(p);
-		drawRings(p);
-	}
-	QPainter p(this);
-	p.drawPixmap(0, 0, m_background);
-	p.setRenderHint(QPainter::Antialiasing);
 	drawStations(p);
 	drawLegend(p);
-	p.setRenderHint(QPainter::Antialiasing, false);
-	p.setPen(QColor("#c3ccd4"));
-	p.setBrush(Qt::NoBrush);
-	p.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
 /* The nearest first. */
@@ -664,45 +416,9 @@ QList<int> GatewayMap::under(const QPointF &pos) const
 	return out;
 }
 
-void GatewayMap::wheelEvent(QWheelEvent *e)
+void GatewayMap::clicked(const QPointF &pos)
 {
-	if (e->angleDelta().y())
-		zoom(std::pow(1.0015, e->angleDelta().y()), e->position());
-	e->accept();
-}
-
-void GatewayMap::mousePressEvent(QMouseEvent *e)
-{
-	if (e->button() != Qt::LeftButton)
-		return;
-	m_pressed = m_last = e->position();
-	m_dragging = false;
-}
-
-void GatewayMap::mouseMoveEvent(QMouseEvent *e)
-{
-	if (!(e->buttons() & Qt::LeftButton))
-		return;
-	if (!m_dragging && (e->position() - m_pressed).manhattanLength() < 6)
-		return;
-	m_dragging = true;
-	setCursor(Qt::ClosedHandCursor);
-	m_center -= (e->position() - m_last) / m_scale;
-	m_last = e->position();
-	m_fitted = false;
-	moved();
-}
-
-void GatewayMap::mouseReleaseEvent(QMouseEvent *e)
-{
-	if (e->button() != Qt::LeftButton)
-		return;
-	unsetCursor();
-	if (m_dragging) {
-		m_dragging = false;
-		return;
-	}
-	const QList<int> hit = under(e->position());
+	const QList<int> hit = under(pos);
 	if (hit.isEmpty())
 		return;
 	/* Several can share a place. Another click goes to the next one. */
@@ -716,7 +432,7 @@ void GatewayMap::mouseReleaseEvent(QMouseEvent *e)
 void GatewayMap::mouseDoubleClickEvent(QMouseEvent *e)
 {
 	/* The first click has chosen it. The release after this must not choose another. */
-	m_dragging = true;
+	ignoreRelease();
 	for (int i : under(e->position()))
 		if (m_stations[i].id == m_selected) {
 			emit opened(m_selected);
@@ -727,7 +443,7 @@ void GatewayMap::mouseDoubleClickEvent(QMouseEvent *e)
 bool GatewayMap::event(QEvent *e)
 {
 	if (e->type() != QEvent::ToolTip)
-		return QWidget::event(e);
+		return WorldMap::event(e);
 	auto *help = static_cast<QHelpEvent *>(e);
 	QStringList tips;
 	for (const MapCall &c : m_calls)

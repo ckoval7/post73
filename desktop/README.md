@@ -45,6 +45,12 @@ File > Print is available only if your Qt build includes PrintSupport.
 
 All take their version from `desktop/CMakeLists.txt`.
 
+Only the release workflow makes a build that calls itself a release, such as 0.6.0 or
+0.6.0-rc.1. It passes the name of the tag to CMake as `VERSION_NAME`. Every other build
+says it's a development build and names its commit, such as 0.6.0-dev+1a2b3c4. You can see
+which one you have in the title of the main window, in Help > About and at the top of a
+saved log. The title of a finished release is just Post73.
+
 ## Radios
 
 `settingsdialog.*` lists Thetis over TCI, Icom, Kenwood and Yaesu over CAT,
@@ -59,9 +65,13 @@ Post73 uses ARDOP during initial setup. After setup, you can switch modems
 in File > Settings > Modem.
 
 - Install [Mercury](https://github.com/Rhizomatica/mercury) separately. Post73 can
-  start the console version in the background with the sound devices you chose
-  in Settings. Each time it does, Post73 rewrites `mercury.ini` in its own data
-  folder. You can also connect to a copy of Mercury that's already running.
+  start it with the sound devices you chose in Settings. Mercury's own window
+  opens so you can see what it's doing. If you only have the console version,
+  Post73 runs that in the background. Post73 closes Mercury when it exits, and
+  opens it again if you close it, so minimize the window if it's in the way.
+  Choose the sound devices in Post73, because it passes them to Mercury every
+  time. Other changes you make in Mercury's window are saved in `mercury.ini` in
+  Post73's data folder. You can also connect to a copy of Mercury that's already running.
 - Start VARA HF yourself before you connect. We haven't tested VARA HF with
   Post73 and don't support it.
 
@@ -77,7 +87,8 @@ Here's how Mercury and VARA HF differ from ARDOP.
 - With Mercury, Post73 handles tuning (`Station::tune()`). It waits for Mercury
   to send its closing station ID before retuning. Pat would retune too soon.
 - Mercury controls how often it calls and spends about two minutes per gateway.
-- With either Mercury or VARA HF, you won't see a waterfall or receive level.
+- Post73 doesn't show a waterfall or receive level with Mercury or VARA HF. Look
+  for them in the modem's own window.
 
 ## The radio panel
 
@@ -94,6 +105,19 @@ Post73 calls the gateway you choose first. If it doesn't answer, Post73
 automatically tries other gateways. By default, it stays on the same band,
 searches within 1000 miles and makes up to 3 calls per gateway. You can
 change these settings in File > Settings > Calling.
+
+Post73 also moves on when a gateway answers but the link is lost before the
+session finishes. With ARDOP, it doesn't wait for a poor link to die. The modem
+hangs up when fewer than 128 bytes got through in the last 2
+minutes and most data frames failed (`POORTIMEOUT` in
+`docs/Host_Interface_Commands.md`). Mail that didn't get through stays in the
+outbox for the next gateway. If you called a gateway by typing in its callsign,
+Post73 hangs up but doesn't call anyone else.
+
+While Post73 is calling gateways in turn, press Skip this gateway (Ctrl+K) to go
+straight to the next one. It works while Post73 is calling, while it waits for a
+clear channel, and after a gateway answers. Skipping doesn't count against the
+gateway the next time Post73 picks who to call.
 
 In `gateways.cpp`, `gatewaysToTry()` sorts the remaining gateways in this order.
 
@@ -117,7 +141,7 @@ If you use Radio > Enter a station, Post73 calls only the station you enter.
 ## The map
 
 In Find a gateway, the same filters apply to the map and the list.
-You can use the map offline because `gatewaymap.*` draws the outlines included
+You can use the map offline because `worldmap.*` draws the outlines included
 with Post73. The azimuthal equidistant projection preserves distances and
 bearings from your station. Each dot represents one gateway. Click it to
 select the most promising frequency for that gateway from the filtered list.
@@ -130,6 +154,12 @@ a green line while you're connected, and then a check mark or a cross for how it
 The marks stay until the next time you connect. If a station that calls you isn't on the
 gateway list, the window says so, because Post73 doesn't know where it is.
 
+The window shows the gateways on your radio's band, and it changes bands when your radio
+does. If you pick a band yourself, or "All bands", it stays on your pick until you choose
+"Radio's band" again. If Post73 loses the radio, the map stays on the last band. Until
+Post73 knows the frequency, or when it's outside the ham bands, "Radio's band" shows every
+band.
+
 `map/world.bin` is made by `tools/build-map-data.py` from
 [Natural Earth](https://www.naturalearthdata.com)'s 1:50 million data, which is in the
 public domain.
@@ -140,6 +170,29 @@ Choose Radio > Get mail over the internet to connect to Winlink's servers
 through Pat over telnet. You don't need a radio or modem. To use a different
 server, change `cms` in `settings.json`. As on the air, the connection isn't
 encrypted. Pat uses your account password only to answer a challenge.
+
+## Checking for updates
+
+When Post73 starts, it asks <https://post73.fieldday.tools/api/v1/update> for the newest
+version. If there is one, you can open its download page, wait until later or ignore that
+version. Post73 doesn't mention an ignored version again at startup, but it does tell you about
+the next one. If the check fails, you won't see a message, only a line in Tools > Live log.
+Help > Check for updates always tells you how the check went, and shows a version you ignored.
+
+Post73 sends its own version number with the request and nothing about you or your station.
+It doesn't download or install updates by itself.
+
+If you have a release candidate or a development build of 0.6.0, Post73 tells you when the
+finished 0.6.0 is out. It doesn't tell you about newer release candidates.
+
+The server answers with JSON. `summary` is optional plain text, and Post73 ignores fields it
+doesn't know. The server only names finished releases, so `version` has only numbers and dots, and `url` has to start with `https`.
+
+    {"version": "0.6.0",
+     "url": "https://github.com/ckoval7/post73/releases/tag/v0.6.0",
+     "summary": "One or two sentences about what's new."}
+
+To test with another server, change `update_url` in `settings.json`.
 
 ## Station ID
 
@@ -180,6 +233,18 @@ reply form, you can choose that when you click Reply.
 Tools > Request weather and bulletins writes a message to Saildocs (GRIB files) or
 to Winlink's `INQUIRY` address (the catalog). Only a few catalog names are built in.
 Asking for `LIST` gets the rest, and any name can be added. The answers come as mail.
+
+When a GRIB file arrives, "Show the weather map" in the message opens it in a window of
+its own (`weatherwindow.*`). You'll see a map with the wind, pressure and whatever else you
+asked for, and a table with the forecast for your station. Click the map to see the forecast
+for another place. You can still save the file and open it in another program. The map uses the
+outlines that come with Post73, so you don't need the internet.
+
+Tools > Open a weather file opens a GRIB file from your computer in the same window.
+
+`grib.*` reads the files Saildocs sends: GRIB 1, on a latitude and longitude grid,
+with simple packing. It doesn't read GRIB 2. It shows wind, pressure, rain, temperature,
+clouds and wave height, and leaves out anything else in the file.
 
 Tools > Send position report writes to `QTH`. You can give your grid square, or
 your latitude and longitude if you want to be more exact. Post73 shows you the
@@ -244,21 +309,31 @@ replace with their own build.
 |---|---|
 | `station.*` | Starts, configures and stops the modem and Pat |
 | `patclient.*`, `websocket.*` | Pat's HTTP and WebSocket interfaces |
-| `mainwindow.*` | The window, and the course of a session |
+| `mainwindow.*` | The main window: menus, toolbar and status bar, and how the parts below work together |
+| `mailview.*`, `mailreader.*` | The folders, the list of messages and the reading pane |
+| `mailactions.*` | What you can do with messages and folders: write, reply, move, save, print |
+| `session.*` | Calling gateways and answering stations |
+| `sessionwords.*`, `sessionreport.*` | What the app says during a session, and how it went |
+| `resultstrip.*`, `stationstatus.*` | The line under the toolbar that says how a session went, and the status bar |
 | `radiopanel.*`, `waterfall.*` | The strip along the bottom |
 | `devices.*` | The serial ports and sound devices to choose from |
 | `gateways.*`, `gatewaydialog.*` | Gateways, favorites, who answered, and who to call next |
 | `gatewaymap.*`, `projection.h` | The map itself |
 | `mapwindow.*` | The map in its own window, with live calls |
+| `worldmap.*` | The coasts and borders under both maps, with zoom and drag |
+| `grib.*` | Reads weather files |
+| `weathermap.*`, `weatherwindow.*` | The weather map, and its window with the forecast |
 | `propagation.*` | Whether a path is likely to work now |
 | `mailfolders.*` | Folders Pat doesn't list |
-| `formsdialog.*` | Winlink forms |
+| `mailforms.*`, `formsdialog.*` | Winlink forms, requests and position reports |
 | `livelog.*`, `redact.h` | Tools > Live log: the modem, Pat and the app, without passwords |
 | `heard.*`, `signalreport.*` | Other stations on the frequency, and how well each end hears the other |
 | `positions.*` | Reading coordinates, and the position reports in the mail |
 | `requestdialog.*`, `logdialog.*`, `photodialog.*` | Requests and position, the ICS-309 log, smaller photos |
+| `patprompts.*`, `promptdialog.*`, `about.*` | Pat's questions, such as which messages to download, and Help > About |
+| `updates.*` | Checking for a newer version |
 | `composewindow.*`, `addressbook.*`, `settingsdialog.*` | The other windows |
-| `test/` | Checks without a window: `-DBUILD_TESTING=ON`, then `ctest` |
+| `test/` | Checks that run without a screen: `-DBUILD_TESTING=ON`, then `QT_QPA_PLATFORM=offscreen ctest` |
 | `style.qss` | Colors and sizes |
 
 Levels, spectrum and channel state come from the modem's telemetry port, using

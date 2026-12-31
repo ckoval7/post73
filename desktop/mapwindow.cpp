@@ -9,6 +9,9 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+/* The choice in the band list that follows the radio. */
+static const QString FollowRadio = QStringLiteral("radio");
+
 MapWindow::MapWindow(PatClient *pat, const GatewayLog *log) : m_pat(pat), m_log(log)
 {
 	setObjectName("mapWindow");
@@ -28,6 +31,10 @@ MapWindow::MapWindow(PatClient *pat, const GatewayLog *log) : m_pat(pat), m_log(
 
 	m_band = new QComboBox;
 	m_band->setAccessibleName(tr("Band"));
+	m_band->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	m_band->setToolTip(tr("Choose \"Radio's band\" and the map changes bands when your radio does"));
+	m_band->addItem(QString(), FollowRadio);
+	nameRadioBand();
 	m_band->addItem(tr("All bands"), QString());
 	for (const char *b : {"160", "80", "60", "40", "30", "20", "17", "15", "10"})
 		m_band->addItem(tr("%1 meters").arg(b), QString(b));
@@ -54,7 +61,7 @@ MapWindow::MapWindow(PatClient *pat, const GatewayLog *log) : m_pat(pat), m_log(
 
 	const QSettings saved(Files::path("window.ini"), QSettings::IniFormat);
 	restoreGeometry(saved.value("map").toByteArray());
-	m_band->setCurrentIndex(std::max(0, m_band->findData(saved.value("mapBand").toString())));
+	m_band->setCurrentIndex(std::max(0, m_band->findData(saved.value("mapBandChoice", FollowRadio).toString())));
 	m_top->setChecked(saved.value("mapOnTop").toBool());
 	setWindowFlag(Qt::WindowStaysOnTopHint, m_top->isChecked());
 
@@ -109,6 +116,27 @@ void MapWindow::useSettings(const Settings &s)
 		reload();
 }
 
+void MapWindow::nameRadioBand()
+{
+	m_band->setItemText(m_band->findData(FollowRadio),
+			    m_radioBand.isEmpty() ? tr("Radio's band") : tr("Radio's band (%1 meters)").arg(m_radioBand));
+}
+
+void MapWindow::setFrequency(quint64 hz)
+{
+	if (!hz)
+		return;                      /* Out of touch with the radio. It's likely where it was. */
+	Gateway here;
+	here.dialKhz = double(hz) / 1000;
+	const QString band = here.band();
+	if (band == m_radioBand)
+		return;
+	m_radioBand = band;
+	nameRadioBand();
+	if (m_band->currentData().toString() == FollowRadio)
+		showStations();
+}
+
 void MapWindow::reload()
 {
 	if (!isVisible() || !m_pat->ready())
@@ -128,7 +156,9 @@ void MapWindow::showStations()
 {
 	if (!isVisible())
 		return;
-	const QString band = m_band->currentData().toString();
+	QString band = m_band->currentData().toString();
+	if (band == FollowRadio)
+		band = m_radioBand;
 	const double within = m_within->currentData().toDouble();
 	const QDateTime now = QDateTime::currentDateTime();
 	QList<ListedGateway> shown;
@@ -193,9 +223,11 @@ QString MapWindow::summary() const
 	case Result::Failed: return tr("Couldn't start the call to %1 at %2").arg(last.gateway.call, time);
 	default: break;
 	}
-	return m_calls.size() > 1 ? tr("None of the %1 gateways answered, as of %2").arg(m_calls.size()).arg(time)
-	       : last.result == Result::Busy ? tr("Skipped %1 at %2 because the channel stayed busy").arg(last.gateway.call, time)
-					     : tr("%1 didn't answer at %2").arg(last.gateway.call, time);
+	if (m_calls.size() > 1)
+		return tr("None of the %1 gateways answered, as of %2").arg(m_calls.size()).arg(time);
+	if (last.result == Result::Busy)
+		return tr("Skipped %1 at %2 because the channel stayed busy").arg(last.gateway.call, time);
+	return tr("%1 didn't answer at %2").arg(last.gateway.call, time);
 }
 
 void MapWindow::showCalls()
@@ -225,14 +257,17 @@ void MapWindow::showCalls()
 	}
 	bool placed = true;
 	if (m_phase != Phase::Idle && !m_with.call.isEmpty()) {
-		const MapCall::State state = m_phase == Phase::Calling ? MapCall::Calling
-			: m_phase == Phase::Connected ? MapCall::Connected : MapCall::Next;
+		MapCall::State state = MapCall::Next;
+		if (m_phase == Phase::Calling)
+			state = MapCall::Calling;
+		else if (m_phase == Phase::Connected)
+			state = MapCall::Connected;
 		placed = add(m_with, state, m_text);
 	}
 	m_map->setCalls(marks);
 
 	const bool idle = m_phase == Phase::Idle;
-	m_status->setText(idle ? m_text.isEmpty() ? summary() : m_text : m_text);
+	m_status->setText(idle && m_text.isEmpty() ? summary() : m_text);
 	QStringList detail;
 	if (!idle && m_with.dialKhz > 0)
 		detail << m_with.frequency();
@@ -277,7 +312,7 @@ void MapWindow::remember() const
 {
 	QSettings saved(Files::path("window.ini"), QSettings::IniFormat);
 	saved.setValue("map", saveGeometry());
-	saved.setValue("mapBand", m_band->currentData());
+	saved.setValue("mapBandChoice", m_band->currentData());
 	saved.setValue("mapWithin", m_within->currentIndex());
 	saved.setValue("mapOnTop", m_top->isChecked());
 }

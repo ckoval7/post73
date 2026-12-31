@@ -42,11 +42,61 @@ static void test_widest_search_covers_its_edge(void **state)
 	assert_true(run(mag, 10));
 }
 
+#define FILTER_LOW 60     /* About 1000 to 2000 Hz. */
+#define FILTER_HIGH 146
+
+/* What a radio with a 1 kHz receive filter sends: @p noise in the filter, and
+ * outside it what rounding to 16 bits leaves, or 80 dB less than inside. */
+static void fill_filtered(float *mag, float noise)
+{
+	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		mag[i] = i >= FILTER_LOW && i <= FILTER_HIGH ? noise : 22.0f + noise * 1e-8f;
+}
+
+/* Noise is clear however narrow the filter and however loud the noise. */
+static void test_filtered_noise_is_clear(void **state)
+{
+	(void)state;
+	float mag[ARDOP_BUSY_MAG_BINS];
+	const float noise[] = {1e3f, 1e6f, 1e10f};
+	for (size_t i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) {
+		fill_filtered(mag, noise[i]);
+		assert_false(run(mag, 10));
+	}
+}
+
+/* A signal inside the filter is still busy. */
+static void test_signal_in_filter_is_busy(void **state)
+{
+	(void)state;
+	float mag[ARDOP_BUSY_MAG_BINS];
+	fill_filtered(mag, 1e6f);
+	for (int i = 100; i < 108; i++)
+		mag[i] = 1e9f;
+	assert_true(run(mag, 10));
+}
+
+/* Quiet edges that aren't silent stay in: they may be the noise beside a
+ * signal that takes up much of the channel. */
+static void test_wide_signal_over_quiet_noise_is_busy(void **state)
+{
+	(void)state;
+	float mag[ARDOP_BUSY_MAG_BINS];
+	fill_filtered(mag, 1e6f);
+	for (int i = 0; i < ARDOP_BUSY_MAG_BINS; i++)
+		if (i < FILTER_LOW || i > FILTER_HIGH)
+			mag[i] = 300.0f;
+	assert_true(run(mag, 10));
+}
+
 int main(void)
 {
 	ardop_test_setup();
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_widest_search_covers_its_edge),
+		cmocka_unit_test(test_filtered_noise_is_clear),
+		cmocka_unit_test(test_signal_in_filter_is_busy),
+		cmocka_unit_test(test_wide_signal_over_quiet_noise_is_busy),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
