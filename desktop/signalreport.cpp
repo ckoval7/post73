@@ -9,15 +9,16 @@ extern "C" {
 void SignalReport::Tally::add(bool read)
 {
 	frames.append(read);
-	if (frames.size() > kFrames)
+	if (frames.size() > 10)
 		frames.removeFirst();
 }
 
 QString SignalReport::Tally::text() const
 {
-	if (frames.isEmpty())
-		return {};
-	return tr("%1 of %2 read").arg(frames.count(true)).arg(frames.size());
+	const auto read = frames.count(true);
+	if (frames.size() < 5)          /* Too few to call it not readable. */
+		return read ? tr("readable") : QString();
+	return 3 * read >= frames.size() ? tr("readable") : tr("not readable");
 }
 
 void SignalReport::add(const FrameRecord &f, const QDateTime &now)
@@ -56,7 +57,8 @@ QString SignalReport::received() const
 	if (!m_at.isValid())
 		return {};
 	const QString db = tr("%1 dB").arg(m_sn);
-	return m_here.frames.isEmpty() ? db : tr("%1, %2").arg(db, m_here.text());
+	const QString state = m_here.text();
+	return state.isEmpty() ? db : tr("%1, %2").arg(db, state);
 }
 
 QString SignalReport::reported() const { return m_there.text(); }

@@ -167,27 +167,42 @@ static void testSignalReport()
 	auto add = [&s, &now](int type, FrameRecord::Direction d, int sn = 0) {
 		s.add(FrameRecord {quint8(type), d, qint16(sn), -1}, now);
 	};
+	auto here = [&add](int read, int missed) {
+		for (int i = 0; i < read + missed; i++)
+			add(0x50, i < read ? FrameRecord::Received : FrameRecord::Unreadable, 9);
+	};
+	auto there = [&add](int answer, int times) {
+		for (int i = 0; i < times; i++) {
+			add(0x50, FrameRecord::Sent);
+			if (answer >= 0)
+				add(answer, FrameRecord::Received, 9);
+		}
+	};
 	CHECK(s.received().isEmpty() && s.reported().isEmpty() && s.old(now));
-	add(0x50, FrameRecord::Received, 12);
-	CHECK(s.received() == "12 dB, 1 of 1 read");
-	add(0x51, FrameRecord::Unreadable, -3);
-	CHECK(s.received() == "-3 dB, 1 of 2 read");
+	here(0, 4);
+	CHECK(s.received() == "9 dB");                  /* Too early to tell. */
+	here(0, 1);
+	CHECK(s.received() == "9 dB, not readable");
+	here(3, 0);
+	CHECK(s.received() == "9 dB, readable");
+	here(10, 6);
+	CHECK(s.received() == "9 dB, readable");
+	here(0, 1);
+	CHECK(s.received() == "9 dB, not readable");
 	add(0x24, FrameRecord::Sent);
 	add(0xFF, FrameRecord::Received, 9);
-	CHECK(s.received() == "9 dB, 1 of 2 read" && s.reported().isEmpty());   /* Not about data. */
-	add(0x51, FrameRecord::Sent);
-	add(0xF4, FrameRecord::Received, 9);
-	CHECK(s.reported() == "1 of 1 read");
+	CHECK(s.reported().isEmpty());                  /* Not about data. */
+	there(0xF4, 1);
+	CHECK(s.reported() == "readable");
+	there(0x00, 3);
+	CHECK(s.reported() == "readable");
+	there(0x00, 1);
+	CHECK(s.reported() == "not readable");
+	there(0xF4, 10);
+	there(-1, 7);                                   /* Nothing comes back. */
+	CHECK(s.reported() == "readable");
 	add(0x50, FrameRecord::Sent);
-	add(0x00, FrameRecord::Received, 9);
-	CHECK(s.reported() == "1 of 2 read");
-	add(0x50, FrameRecord::Sent);
-	add(0x50, FrameRecord::Sent);           /* Nothing came back. */
-	add(0xF4, FrameRecord::Received, 9);
-	CHECK(s.reported() == "2 of 4 read");
-	for (int i = 0; i < SignalReport::kFrames; i++)
-		add(0x50, FrameRecord::Received, 9);
-	CHECK(s.received() == "9 dB, 10 of 10 read");
+	CHECK(s.reported() == "not readable");
 	CHECK(!s.old(now.addSecs(59)) && s.old(now.addSecs(61)));
 	s.add(HeardFrame {0x50, 7, 4, {}, {}}, now);
 	CHECK(s.received() == "4 dB" && s.reported().isEmpty());

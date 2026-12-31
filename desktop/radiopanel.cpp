@@ -12,8 +12,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "signalreport.h"
-
 namespace {
 /* Peak, dB below full scale. The modem works in 16-bit samples, so a peak under
  * about -62 dB is only a couple of dozen steps high. Audio arriving over TCI has no
@@ -383,12 +381,12 @@ void RadioPanel::setSignals(const QString &received, const QString &reported, bo
 			  "Other programs measure this differently, so you can't compare it with an FT8 report.");
 	}
 	if (talking) {
-		here += tr("\nIt also shows how many of the last %1 data frames the modem could read. The other "
-			   "station sends a missed frame again.").arg(SignalReport::kFrames);
+		here += tr("\nIt says \"not readable\" when the modem has missed most of the recent data. "
+			   "The other station sends missed data again.");
 		thereName = tr("They hear you");
 		theirs = reported.isEmpty() ? unknown : reported;
-		there = tr("This shows how many of your last %1 data frames the other station said it could read. "
-			   "Post73 sends a missed frame again.\nYou'll see this after you send some mail.").arg(SignalReport::kFrames);
+		there = tr("This says \"not readable\" when the other station has missed most of the data you sent "
+			   "recently. Post73 sends missed data again.\nYou'll see this after you send some mail.");
 	}
 	m_receivedName->setText(hereName);
 	m_received->setText(received.isEmpty() && talking ? unknown : received);
