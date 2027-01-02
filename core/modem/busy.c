@@ -81,6 +81,16 @@ void ardop_busy_clear(ardop_busy_detector *b, uint32_t now_ms)
 	b->last_stop = 0;
 }
 
+void ardop_busy_heard(ardop_busy_detector *b, uint32_t now_ms)
+{
+	b->last_trip = now_ms;
+	if (b->last_busy)
+		return;
+	b->prior_last_busy_trip = b->last_busy_trip;
+	b->last_busy_trip = now_ms;
+	b->last_busy = true;
+}
+
 bool ardop_busy_detect(ardop_busy_detector *b, const float *mag, int start,
 		       int stop, ardop_bandwidth bw, int busy_det,
 		       uint32_t now_ms)

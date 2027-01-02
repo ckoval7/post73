@@ -319,6 +319,80 @@ static void test_runtime_busy(void **state)
 	assert_true(cap.busy_changes >= 2);   /* at least one set and one clear. */
 }
 
+/* Puts a connect request at -2 dB in 3 kHz, in the noise of hear_weakly(). */
+#define WEAK_LEVEL 0.047
+
+/* Noise of the given RMS, the same on every run. */
+static double noise(double rms)
+{
+	static uint32_t r = 1;
+	double sum = 0;
+	for (int i = 0; i < 12; i++) {
+		r = r * 1664525u + 1013904223u;
+		sum += (double)r / 4294967296.0;
+	}
+	return rms * (sum - 6.0);
+}
+
+/* @p rx hears @p tx at @p level of full scale for @p seconds, in noise. */
+static void hear_weakly(ardop_runtime *tx, ardop_runtime *rx, double level,
+			int seconds)
+{
+	int16_t buf[1200];
+	for (int i = 0; i < seconds * 10; i++) {
+		memset(buf, 0, sizeof(buf));
+		if (ardop_runtime_tx_active(tx))
+			(void)ardop_runtime_pull_tx(tx, buf, 1200);
+		for (int k = 0; k < 1200; k++)
+			buf[k] = (int16_t)(level * buf[k] + noise(1400));
+		ardop_runtime_rx(rx, buf, 1200, g_now);
+		g_now += 1200;
+	}
+}
+
+/*
+ * A station calling another one makes the channel busy even when it is too weak
+ * to stand out of the noise (about -2 dB in 3 kHz). Busy lasts from one connect
+ * request to the next, and ends after the last.
+ */
+static void test_runtime_weak_frame_is_busy(void **state)
+{
+	(void)state;
+
+	static ardop_runtime a, c;
+	struct capture ca, cc;
+	setup(&a, &ca, "N0AAA", false);
+	setup(&c, &cc, "N0CCC", true);
+	a.link.bw_setting = ARDOP_ARQ_BW_500_MAX;
+	c.link.bw_setting = ARDOP_ARQ_BW_500_MAX;
+
+	/* Nobody there: not busy. */
+	hear_weakly(&a, &c, 0, 10);
+	assert_int_equal(cc.busy_changes, 0);
+
+	for (int i = 0; i < 2; i++) {
+		ardop_host_cmd call = cmd_connect("N0BBB");
+		ardop_runtime_host(&a, &call, g_now);
+		hear_weakly(&a, &c, WEAK_LEVEL, 4);
+		assert_string_equal(cc.host, "CANCELPENDING");
+		assert_true(cc.busy);
+		ardop_host_cmd stop = {.kind = ARDOP_CMD_ABORT};
+		ardop_runtime_host(&a, &stop, g_now);
+	}
+	assert_int_equal(cc.busy_changes, 1);
+
+	hear_weakly(&a, &c, 0, 7);
+	assert_false(cc.busy);
+	assert_int_equal(cc.busy_changes, 2);
+
+	/* BUSYDET 0 turns it all off. */
+	c.busy_det = 0;
+	ardop_host_cmd call = cmd_connect("N0BBB");
+	ardop_runtime_host(&a, &call, g_now);
+	hear_weakly(&a, &c, WEAK_LEVEL, 4);
+	assert_int_equal(cc.busy_changes, 2);
+}
+
 /* --- telemetry ------------------------------------------------------------ */
 
 struct tlm_capture {
@@ -442,6 +516,7 @@ int main(void)
 		cmocka_unit_test(test_runtime_other_peoples_sessions),
 		cmocka_unit_test(test_runtime_fec_broadcast),
 		cmocka_unit_test(test_runtime_busy),
+		cmocka_unit_test(test_runtime_weak_frame_is_busy),
 		cmocka_unit_test(test_runtime_telemetry),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);

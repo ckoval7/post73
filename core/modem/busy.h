@@ -79,6 +79,18 @@ typedef struct {
 void ardop_busy_clear(ardop_busy_detector *b, uint32_t now_ms);
 
 /**
+ * @brief Report the channel busy because a frame was heard on it.
+ *
+ * The demodulator finds frames about 5 dB below the weakest signal the spectrum
+ * shows as busy. Busy then lasts as long as after any other signal (5 s), which
+ * is longer than the gap between two connect requests.
+ *
+ * @param b       Detector state.
+ * @param now_ms  Time the frame ended, on ardop_busy_detect()'s clock.
+ */
+void ardop_busy_heard(ardop_busy_detector *b, uint32_t now_ms);
+
+/**
  * @brief Decide whether the channel is busy from a magnitude spectrum.
  *
  * Ported from `BusyDetect3`. Sorts the bins in [@p start, @p stop] to separate

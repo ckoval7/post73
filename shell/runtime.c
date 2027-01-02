@@ -352,6 +352,27 @@ static void busy_bandwidth(const ardop_link *l, int *hz, ardop_bandwidth *bw)
 	*bw = kBw[idx];
 }
 
+static void set_busy(ardop_runtime *rt, bool busy)
+{
+	if (busy == rt->busy_state)
+		return;
+	rt->busy_state = busy;
+	emit(rt, &(ardop_obs){.kind = ARDOP_OBS_BUSY, .busy = busy});
+}
+
+/* A frame came in, readable or not. If it left us idle it was somebody else's,
+ * so the channel is in use, however weak the signal. Not while our closing ID is
+ * due: what is heard then is the end of our own session, and the ID would wait
+ * for it. */
+static void frame_makes_busy(ardop_runtime *rt, uint64_t now_samples)
+{
+	if (rt->link.state != ARDOP_LINK_DISC || rt->link.final_id_deadline
+	    || rt->busy_det == 0)
+		return;
+	ardop_busy_heard(&rt->busy, (uint32_t)(now_samples / 12));
+	set_busy(rt, true);
+}
+
 /* Accumulate captured samples into 1024-sample windows and, while idle, run the
  * busy detector on each; emit ARDOP_OBS_BUSY when the state changes. Busy is a
  * DISC-state signal (the original only checks it while looking for a leader).
@@ -382,16 +403,11 @@ static void feed_busy(ardop_runtime *rt, const int16_t *samples, size_t n,
 		int hz;
 		ardop_bandwidth bw;
 		busy_bandwidth(&rt->link, &hz, &bw);
-		bool busy = ardop_busy_analyze(&rt->busy, rt->busy_window,
-					       rt->busy_accum, hz, bw,
-					       rt->demod.tuning_range,
-					       rt->busy_det,
-					       (uint32_t)(now_samples / 12));
-		if (busy != rt->busy_state) {
-			rt->busy_state = busy;
-			emit(rt, &(ardop_obs){.kind = ARDOP_OBS_BUSY,
-					      .busy = busy});
-		}
+		set_busy(rt, ardop_busy_analyze(&rt->busy, rt->busy_window,
+						rt->busy_accum, hz, bw,
+						rt->demod.tuning_range,
+						rt->busy_det,
+						(uint32_t)(now_samples / 12)));
 	}
 }
 
@@ -637,6 +653,7 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 
 		if (ev->kind == ARDOP_EV_OVERHEARD) {
 			emit_heard(rt, ev, ev->session_id);
+			frame_makes_busy(rt, now_samples);
 			continue;   /* Not ours: the link must not see it. */
 		}
 
@@ -681,6 +698,7 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 		in.kind = ARDOP_IN_RX;
 		in.as.rx = *ev;
 		step_and_perform(rt, &in, now_samples);
+		frame_makes_busy(rt, now_samples);
 	}
 }
 
