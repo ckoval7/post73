@@ -61,8 +61,14 @@ Post73 then checks whether it can connect to your radio.
 
 ## Other modems
 
-Post73 uses ARDOP during initial setup. After setup, you can switch modems
-in File > Settings > Modem.
+Post73 uses ARDOP during initial setup. After setup, open File > Settings > Modems.
+Check each modem you want to use, and click its name to set it up. Each one keeps its
+own settings, even while it's turned off.
+
+To switch, click the button next to the radio's name in the radio panel, or use
+Radio > Modem. Only the modems you've turned on are listed. You can't switch during a
+session. If you switch just after one, Post73 waits up to 12 seconds so that your
+station ID can go out first.
 
 - Install [Mercury](https://github.com/Rhizomatica/mercury) separately. Post73 can
   start it with the sound devices you chose in Settings. Mercury's own window
@@ -106,13 +112,15 @@ folder, Downloads or Program Files. If Post73 doesn't find it, click Find next t
 Program in Settings.
 
 1. Connect an FM radio to your computer with a sound interface.
-2. In File > Settings > Modem, choose Packet and pick the radio's sound devices.
+2. In File > Settings > Modems, check Packet, click its name and pick the radio's sound
+   devices.
 3. Choose what keys the radio. VOX is for an interface that does it by itself, such as a
    SignaLink. Otherwise, choose RTS or DTR and the serial port. On Linux, you can also
    choose CM108 for a USB sound device with its own keying pin, such as a Digirig Lite.
 4. Choose the speed. Most gateways use 1200 baud, which works through the radio's
    microphone and speaker connections. 9600 baud needs a radio with a data port.
-5. Click Find a gateway and choose one. Post73 tells you which frequency to tune to.
+5. Save, and switch to Packet.
+6. Click Find a gateway and choose one. Post73 tells you which frequency to tune to.
    Tune the radio, then connect.
 
 Post73 writes `direwolf.conf` in its data folder each time it starts Dire Wolf, so changes

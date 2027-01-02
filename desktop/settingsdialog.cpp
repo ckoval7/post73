@@ -13,9 +13,9 @@
 #include <QMessageBox>
 #include <QTabBar>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 #include <functional>
-#include <utility>
 
 namespace {
 QLabel *heading(const QString &t)
@@ -79,8 +79,10 @@ public:
 }
 
 SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided, QWidget *parent)
-	: QDialog(parent), m_base(s)
+	: QDialog(parent), m_base(s), m_guided(guided)
 {
+	m_modem->setVisible(!guided);
+	m_modemList->setVisible(!guided);
 	setWindowTitle(guided ? tr("Set up your station") : tr("Settings"));
 	setMinimumWidth(520);
 
@@ -105,22 +107,18 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	auto *serial = new PortBox;
 	serial->refresh = [this] { fillPorts(m_serial, m_base.serialPort); };
 	m_serial = serial;
-	auto *packetSerial = new PortBox;
-	packetSerial->refresh = [this] { fillPorts(m_packetSerial, m_base.packetSerial); };
-	m_packetSerial = packetSerial;
-	for (QComboBox *b : {m_serial, m_packetSerial}) {
-		b->setEditable(true);        /* For a port that no list has. */
-		b->setInsertPolicy(QComboBox::NoInsert);
-		b->setToolTip(tr("Choose a port, or type its name"));
-	}
 	m_baud = new QComboBox;
 	for (int b : {4800, 9600, 19200, 38400, 57600, 115200})
 		m_baud->addItem(QString::number(b), b);
 	m_baud->setCurrentIndex(qMax(0, m_baud->findData(s.baud)));
 	m_in = new QComboBox;
 	m_out = new QComboBox;
-	m_packetIn = new QComboBox;
-	m_packetOut = new QComboBox;
+	makeModemFields();
+	for (QComboBox *b : {m_serial, m_packetSerial}) {
+		b->setEditable(true);        /* For a port that no list has. */
+		b->setInsertPolicy(QComboBox::NoInsert);
+		b->setToolTip(tr("Choose a port, or type its name"));
+	}
 	for (QComboBox *b : {m_serial, m_in, m_out, m_packetSerial, m_packetIn, m_packetOut}) {
 		/* Sound device names can be very long. */
 		b->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -131,62 +129,9 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	for (QComboBox *b : {m_in, m_out, m_packetIn, m_packetOut})
 		b->addItem(tr("Looking\u2026"));
 
-	m_drive = new QSpinBox;
-	m_drive->setRange(1, 100);
-	m_drive->setSuffix(" %");
-	m_drive->setButtonSymbols(QAbstractSpinBox::NoButtons);
-	m_drive->setValue(s.drive);
-	m_modem = new QComboBox;             /* In the order of Settings::Modem. */
-	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("Data2G"), tr("VARA HF (untested, not supported)"),
-			   tr("Packet (AX.25), through Dire Wolf")});
-	m_modem->setCurrentIndex(int(s.modem));
-	m_mercury = new QComboBox;
-	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
-	m_mercury->setCurrentIndex(s.runMercury ? 0 : 1);
-	m_direwolf = new QComboBox;
-	m_direwolf->addItems({tr("Let Post73 start it"), tr("Already running")});
-	m_direwolf->setCurrentIndex(s.runDirewolf ? 0 : 1);
-	m_packetPtt = new QComboBox;         /* In the order of Settings::PacketPtt. */
-	m_packetPtt->addItems({tr("By sound (VOX or SignaLink)"), tr("Serial port, RTS (Digirig and others)"),
-			       tr("Serial port, DTR")});
-#ifndef Q_OS_WIN
-	/* On Windows, ending Dire Wolf in the middle of a packet would leave such a radio keyed. */
-	m_packetPtt->addItem(tr("USB sound device (CM108)"));
-#endif
-	m_packetPtt->setCurrentIndex(qMin(int(s.packetPtt), m_packetPtt->count() - 1));
-	m_packetBaud = new QComboBox;
-	for (int b : {1200, 9600})
-		m_packetBaud->addItem(tr("%1 baud").arg(b), b);
-	m_packetBaud->setCurrentIndex(qMax(0, m_packetBaud->findData(s.packetBaud)));
-	m_packetDelay = new QSpinBox;
-	m_packetDelay->setRange(50, 2000);
-	m_packetDelay->setSingleStep(50);
-	m_packetDelay->setSuffix(tr(" ms"));
-	m_packetDelay->setButtonSymbols(QAbstractSpinBox::NoButtons);
-	m_packetDelay->setToolTip(tr("How long Dire Wolf waits after it keys the radio. Try 500 if the gateway "
-				     "doesn't answer, because handhelds and VOX can be slow to start sending."));
-	m_packetDelay->setValue(s.packetDelay);
-	m_modemHost = new QLineEdit(s.modemHost);
-	m_modemPort = new QSpinBox;
-	m_modemPort->setRange(1, 65534);
-	m_modemPort->setValue(s.modemPort);
-	m_modemPort->setButtonSymbols(QAbstractSpinBox::NoButtons);
-	m_modemAddress = new QWidget;
-	auto *modemAddress = new QHBoxLayout(m_modemAddress);
-	modemAddress->setContentsMargins(0, 0, 0, 0);
-	modemAddress->addWidget(m_modemHost, 3);
-	modemAddress->addWidget(m_modemPort, 1);
-	m_modemAddress->setMinimumHeight(m_modemHost->sizeHint().height());
 	m_units = new QComboBox;
 	m_units->addItems({tr("Miles"), tr("Kilometers")});
 	m_units->setCurrentIndex(s.miles ? 0 : 1);
-	m_record = new QCheckBox(tr("Record received audio for troubleshooting"));
-	m_record->setToolTip(tr("About 85 MB an hour, in the recordings folder."));
-	m_record->setChecked(s.record);
-	m_debugLog = new QCheckBox(tr("Write a debug log for troubleshooting"));
-	m_debugLog->setToolTip(tr("Adds details to modem.log, such as which receiver read each frame."));
-	m_debugLog->setChecked(s.debugLog);
-
 	m_address = new QWidget;
 	auto *address = new QHBoxLayout(m_address);
 	address->setContentsMargins(0, 0, 0, 0);
@@ -212,35 +157,18 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(tr("CAT &speed"), m_baud);
 	form->addRow(tr("Sound from the radio"), m_in);
 	form->addRow(tr("Sound to the radio"), m_out);
-	form->addRow(tr("&Transmit audio"), m_drive);
+	if (guided && modem() == Settings::Modem::Ardop)             /* Otherwise it's with the modem. */
+		form->addRow(tr("&Transmit audio"), m_drive);
 	m_hint = hint(QString());
 	m_hint->setMinimumHeight(56);
 	m_hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 	m_address->setMinimumHeight(m_host->sizeHint().height());
 	form->addRow(m_hint);
+	if (guided && packet())
+		form->addRow(packetPage());
 	const int otherRow = form->rows();
-	form->addRow(heading(tr("Modem")));
-	form->addRow(tr("&Modem"), m_modem);
-	form->addRow(tr("Mercury"), m_mercury);
-	form->addRow(tr("Dire &Wolf"), m_direwolf);
-	form->addRow(tr("Program"), programBox());
-	form->addRow(tr("Sound from the radio"), m_packetIn);
-	form->addRow(tr("Sound to the radio"), m_packetOut);
-	form->addRow(tr("&Key the radio"), m_packetPtt);
-	form->addRow(tr("Port that keys the radio"), m_packetSerial);
-	form->addRow(tr("Packet &speed"), m_packetBaud);
-	form->addRow(tr("Transmit &delay"), m_packetDelay);
-	m_packetRows = {m_direwolf, m_programBox, m_packetIn, m_packetOut, m_packetPtt, m_packetSerial, m_packetBaud, m_packetDelay};
-	form->addRow(tr("Modem's address and port"), m_modemAddress);
-	m_modemHint = hint(QString());
-	m_modemHint->setMinimumHeight(72);
-	m_modemHint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-	m_modemHint->setOpenExternalLinks(true);
-	form->addRow(m_modemHint);
 	form->addRow(heading(tr("Other")));
 	form->addRow(tr("&Distances in"), m_units);
-	form->addRow(m_record);
-	form->addRow(m_debugLog);
 	for (int i = 0; i < radioRow; i++)
 		m_youRows << i;
 	for (int i = radioRow; i < otherRow; i++)
@@ -291,6 +219,8 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 		calling->setParent(this);
 		calling->hide();
 	} else {
+		m_modemPage = modemsPage();
+		m_tabs->addTab(m_modemPage, tr("Modems"));
 		m_tabs->addTab(calling, tr("Calling"));
 	}
 	m_tabs->setDocumentMode(true);
@@ -301,19 +231,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	all->addLayout(buttons);
 
 	connect(m_radio, &QComboBox::currentIndexChanged, this, &SettingsDialog::radioChanged);
-	connect(m_modem, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(m_mercury, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
-	connect(m_modem, &QComboBox::currentIndexChanged, this, [this, before = packet()]() mutable {
-		/* Dire Wolf is at another address than the modems with VARA's interface. */
-		if (std::exchange(before, packet()) == packet())
-			return;
-		m_modemHost->setText(packet() ? m_base.packetHost : m_base.modemHost);
-		m_modemPort->setValue(packet() ? m_base.packetPort : m_base.modemPort);
-	});
-	if (packet()) {
-		m_modemHost->setText(s.packetHost);
-		m_modemPort->setValue(s.packetPort);
-	}
 	connect(m_direwolf, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(m_packetPtt, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(&m_list, &QProcess::finished, this, [this] {
@@ -332,6 +250,225 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	if (guided)
 		m_guidedHeight = tallestRadio();
 	showStep(guided ? You : Everything);
+}
+
+void SettingsDialog::makeModemFields()
+{
+	m_drive = new QSpinBox;
+	m_drive->setRange(1, 100);
+	m_drive->setSuffix(" %");
+	m_drive->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	m_drive->setValue(m_base.drive);
+	m_record = new QCheckBox(tr("Record received audio for troubleshooting"));
+	m_record->setToolTip(tr("About 85 MB an hour, in the recordings folder."));
+	m_record->setChecked(m_base.record);
+	m_debugLog = new QCheckBox(tr("Write a debug log for troubleshooting"));
+	m_debugLog->setToolTip(tr("Adds details to modem.log, such as which receiver read each frame."));
+	m_debugLog->setChecked(m_base.debugLog);
+	m_mercury = new QComboBox;
+	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
+	m_mercury->setCurrentIndex(m_base.runMercury ? 0 : 1);
+	m_direwolf = new QComboBox;
+	m_direwolf->addItems({tr("Let Post73 start it"), tr("Already running")});
+	m_direwolf->setCurrentIndex(m_base.runDirewolf ? 0 : 1);
+	m_packetPtt = new QComboBox;         /* In the order of Settings::PacketPtt. */
+	m_packetPtt->addItems({tr("By sound (VOX or SignaLink)"), tr("Serial port, RTS (Digirig and others)"),
+			       tr("Serial port, DTR")});
+#ifndef Q_OS_WIN
+	/* On Windows, ending Dire Wolf in the middle of a packet would leave such a radio keyed. */
+	m_packetPtt->addItem(tr("USB sound device (CM108)"));
+#endif
+	m_packetPtt->setCurrentIndex(qMin(int(m_base.packetPtt), m_packetPtt->count() - 1));
+	m_packetBaud = new QComboBox;
+	for (int b : {1200, 9600})
+		m_packetBaud->addItem(tr("%1 baud").arg(b), b);
+	m_packetBaud->setCurrentIndex(qMax(0, m_packetBaud->findData(m_base.packetBaud)));
+	m_packetDelay = new QSpinBox;
+	m_packetDelay->setRange(50, 2000);
+	m_packetDelay->setSingleStep(50);
+	m_packetDelay->setSuffix(tr(" ms"));
+	m_packetDelay->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	m_packetDelay->setToolTip(tr("How long Dire Wolf waits after it keys the radio. Try 500 if the gateway "
+				     "doesn't answer, because handhelds and VOX can be slow to start sending."));
+	m_packetDelay->setValue(m_base.packetDelay);
+	m_packetIn = new QComboBox;
+	m_packetOut = new QComboBox;
+	auto *serial = new PortBox;
+	serial->refresh = [this] { fillPorts(m_packetSerial, m_base.packetSerial); };
+	m_packetSerial = serial;
+	m_mercuryAt = address(m_base.mercuryAt);
+	m_data2gAt = address(m_base.data2gAt);
+	m_varaAt = address(m_base.varaAt);
+	m_packetAt = address(m_base.packetAt);
+	/* The guided setup shows few of these. The rest must not float about on their own. */
+	for (QWidget *w : {static_cast<QWidget *>(m_drive), static_cast<QWidget *>(m_record), static_cast<QWidget *>(m_debugLog),
+			   static_cast<QWidget *>(m_mercury), static_cast<QWidget *>(m_direwolf), static_cast<QWidget *>(m_packetPtt),
+			   static_cast<QWidget *>(m_packetBaud), static_cast<QWidget *>(m_packetDelay), static_cast<QWidget *>(m_packetIn),
+			   static_cast<QWidget *>(m_packetOut), static_cast<QWidget *>(m_packetSerial), programBox(),
+			   m_mercuryAt.box, m_data2gAt.box, m_varaAt.box, m_packetAt.box}) {
+		w->setParent(this);
+		w->hide();
+	}
+}
+
+SettingsDialog::Address SettingsDialog::address(const Settings::Address &a)
+{
+	Address f {new QWidget, new QLineEdit(a.host), new QSpinBox};
+	f.port->setRange(1, 65534);
+	f.port->setValue(a.port);
+	f.port->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	auto *l = new QHBoxLayout(f.box);
+	l->setContentsMargins(0, 0, 0, 0);
+	l->addWidget(f.host, 3);
+	l->addWidget(f.port, 2);
+	f.box->setMinimumHeight(f.host->sizeHint().height());
+	return f;
+}
+
+/* One modem's page. Add rows with add(), which also shows the field. */
+static FormLayout *modemForm(const QString &name)
+{
+	auto *f = new FormLayout(new QWidget);
+	f->setContentsMargins(0, 0, 0, 0);
+	f->setHorizontalSpacing(16);
+	f->setVerticalSpacing(8);
+	if (!name.isEmpty())
+		f->addRow(heading(name));
+	return f;
+}
+
+static void add(FormLayout *f, const QString &label, QWidget *field)
+{
+	if (label.isEmpty())
+		f->addRow(field);
+	else
+		f->addRow(label, field);
+	field->show();
+}
+
+static QLabel *addHint(FormLayout *f, const QString &text = {})
+{
+	QLabel *l = hint(text);
+	l->setMinimumHeight(112);            /* The text changes, the window should not. */
+	l->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+	l->setOpenExternalLinks(true);
+	f->addRow(l);
+	f->setRowStretch(f->rows(), 1);
+	return l;
+}
+
+QWidget *SettingsDialog::modemsPage()
+{
+	using Modem = Settings::Modem;
+	m_modemList->setObjectName("modems");
+	m_modemList->setAccessibleName(tr("Modems"));
+	m_modemList->setFixedWidth(150);
+	m_pages = new QStackedWidget;
+	for (Modem m : {Modem::Ardop, Modem::Mercury, Modem::Data2G, Modem::Vara, Modem::Packet}) {
+		auto *i = new QListWidgetItem(Settings::modemTitle(m), m_modemList);
+		i->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+		i->setCheckState(m_base.modems.contains(m) ? Qt::Checked : Qt::Unchecked);
+	}
+	m_pages->addWidget(ardopPage());
+	m_pages->addWidget(mercuryPage());
+	m_pages->addWidget(plainPage(Modem::Data2G, m_data2gAt, &m_data2gHint));
+	m_pages->addWidget(plainPage(Modem::Vara, m_varaAt, &m_varaHint));
+	m_pages->addWidget(packetPage());
+
+	auto *page = new QWidget;
+	auto *all = new QGridLayout(page);
+	all->setHorizontalSpacing(20);
+	all->setVerticalSpacing(10);
+	all->setColumnStretch(1, 1);
+	all->setRowStretch(2, 1);
+	all->addWidget(hint(tr("Check each modem you want to use, and click its name to set it up. You can switch between "
+			       "them in the main window, next to the radio's name.")), 0, 0, 1, 2);
+	auto *label = new QLabel(tr("&Modem to use now"));
+	label->setBuddy(m_modem);
+	all->addWidget(label, 1, 0);
+	all->addWidget(m_modem, 1, 1);
+	all->addWidget(m_modemList, 2, 0);
+	all->addWidget(m_pages, 2, 1);
+
+	connect(m_modemList, &QListWidget::currentRowChanged, this, [this](int row) {
+		m_pages->setCurrentIndex(row);
+		findDevices();
+	});
+	connect(m_modemList, &QListWidget::itemChanged, this, &SettingsDialog::modemsChanged);
+	modemsChanged();
+	m_modem->setCurrentIndex(m_modem->findData(int(m_base.modem)));
+	showModemPage(m_base.modem);
+	return page;
+}
+
+QList<Settings::Modem> SettingsDialog::modems() const
+{
+	if (m_guided)
+		return {m_base.modem};
+	QList<Settings::Modem> on;
+	for (int i = 0; i < m_modemList->count(); i++)
+		if (m_modemList->item(i)->checkState() == Qt::Checked)
+			on << Settings::Modem(i);
+	return on;
+}
+
+/* Only a modem that is turned on can be the one in use. */
+void SettingsDialog::modemsChanged()
+{
+	const QVariant before = m_modem->currentData();
+	m_modem->clear();
+	for (Settings::Modem m : modems())
+		m_modem->addItem(Settings::modemTitle(m), int(m));
+	m_modem->setCurrentIndex(qMax(0, m_modem->findData(before)));
+	if (isVisible())
+		showRadio();                 /* Some need the radio's sound devices, and packet no radio. */
+}
+
+QWidget *SettingsDialog::ardopPage()
+{
+	FormLayout *f = modemForm(tr("ARDOP"));
+	add(f, tr("&Transmit audio"), m_drive);
+	add(f, {}, m_record);
+	add(f, {}, m_debugLog);
+	addHint(f, tr("ARDOP comes with Post73, so you don't have to install anything else. It uses the radio you "
+		      "chose on the Station tab."));
+	return f->parentWidget();
+}
+
+QWidget *SettingsDialog::mercuryPage()
+{
+	m_mercuryForm = modemForm(tr("Mercury"));
+	add(m_mercuryForm, tr("Mercury program"), m_mercury);
+	add(m_mercuryForm, tr("Address and port"), m_mercuryAt.box);
+	m_mercuryHint = addHint(m_mercuryForm);
+	return m_mercuryForm->parentWidget();
+}
+
+QWidget *SettingsDialog::plainPage(Settings::Modem m, const Address &a, QLabel **hint)
+{
+	FormLayout *f = modemForm(m == Settings::Modem::Vara ? tr("VARA HF (untested, not supported)") : Settings::modemTitle(m));
+	add(f, tr("Address and port"), a.box);
+	*hint = addHint(f);
+	return f->parentWidget();
+}
+
+/* The guided setup has this one too, under its own heading. */
+QWidget *SettingsDialog::packetPage()
+{
+	m_packetForm = modemForm(m_guided ? QString() : tr("Packet (AX.25), through Dire Wolf"));
+	add(m_packetForm, tr("Dire &Wolf"), m_direwolf);
+	add(m_packetForm, tr("Program"), m_programBox);
+	add(m_packetForm, tr("Sound from the radio"), m_packetIn);
+	add(m_packetForm, tr("Sound to the radio"), m_packetOut);
+	add(m_packetForm, tr("&Key the radio"), m_packetPtt);
+	add(m_packetForm, tr("Port that keys the radio"), m_packetSerial);
+	add(m_packetForm, tr("Packet &speed"), m_packetBaud);
+	add(m_packetForm, tr("Transmit &delay"), m_packetDelay);
+	m_packetRows = {m_programBox, m_packetIn, m_packetOut, m_packetPtt, m_packetSerial, m_packetDelay};
+	add(m_packetForm, tr("Address and port"), m_packetAt.box);
+	m_packetHint = addHint(m_packetForm);
+	m_packetPage = m_packetForm->parentWidget();
+	return m_packetPage;
 }
 
 void SettingsDialog::radioChanged()
@@ -550,80 +687,85 @@ void SettingsDialog::showLevel(const QString &words)
 
 void SettingsDialog::showPacketRows()
 {
-	const bool shown = packet() && (m_step == Everything || m_step == Radio);
 	for (QWidget *w : m_packetRows)
-		m_form->setRowVisible(w, shown && runsDirewolf());
-	m_form->setRowVisible(m_direwolf, shown);
-	m_form->setRowVisible(m_packetBaud, shown);       /* The gateway list goes by it too. */
-	m_form->setRowVisible(m_packetSerial, shown && runsDirewolf()
+		m_packetForm->setRowVisible(w, runsDirewolf());
+	m_packetForm->setRowVisible(m_packetSerial, runsDirewolf()
 			      && (packetPtt() == Settings::PacketPtt::Rts || packetPtt() == Settings::PacketPtt::Dtr));
+	m_packetForm->setRowVisible(m_packetAt.box, !runsDirewolf());
+	const QString get = tr("<a href='https://github.com/wb2osz/direwolf/releases'>Download Dire Wolf</a>");
+	if (runsDirewolf() && Station::direwolf(settings()).isEmpty())
+		m_packetHint->setText(tr("Post73 couldn't find Dire Wolf. %1. If you already have it, choose Find "
+					 "and show Post73 where it is.").arg(get));
+	else if (runsDirewolf())
+		m_packetHint->setText(tr("Packet is for local VHF and UHF gateways. Connect an FM radio through a "
+					 "sound interface and tune it yourself. The gateway list only shows "
+					 "gateways at the speed you choose."));
+	else
+		m_packetHint->setText(tr("In Dire Wolf, set up the radio's sound devices, PTT and speed. Its AGW "
+					 "port is usually 8000. You tune the radio yourself."));
 }
 
-void SettingsDialog::showModemChoice()
+void SettingsDialog::showMercuryRows()
 {
-	showPacketRows();
-	const bool all = m_step == Everything, ardop = modem() == Settings::Modem::Ardop;
-	m_form->setRowVisible(m_mercury, all && modem() == Settings::Modem::Mercury);
-	m_form->setRowVisible(m_modemAddress, all && !ardop && !runsMercury() && !runsDirewolf());
-	m_form->setRowVisible(m_modemHint, all && !ardop);
-	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
-	m_form->setRowVisible(m_record, all && ardop);
-	m_form->setRowVisible(m_debugLog, all && ardop);
-	const QString common = radio() == Settings::Radio::Thetis
+	m_mercuryForm->setRowVisible(m_mercuryAt.box, !runsMercury());
+	QString text = tr("In Mercury, select the radio's sound devices. "
+			  "Set PTT to None. Post73 keys the radio.");
+	if (runsMercury() && Station::mercury().isEmpty())
+		text = tr("Mercury isn't installed. "
+			  "<a href='https://github.com/Rhizomatica/mercury/releases'>Download Mercury</a>.");
+	else if (runsMercury())
+		text = tr("Mercury uses the sound devices on the Station tab. You can only call stations that also use Mercury.");
+	m_mercuryHint->setText(text + vacHint());
+}
+
+/* For the modems with VARA's interface. */
+QString SettingsDialog::vacHint() const
+{
+	return radio() == Settings::Radio::Thetis
 		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
-	if (packet()) {
-		const QString get = tr("<a href='https://github.com/wb2osz/direwolf/releases'>Download Dire Wolf</a>");
-		if (runsDirewolf() && Station::direwolf(settings()).isEmpty())
-			m_modemHint->setText(tr("Post73 couldn't find Dire Wolf. %1. If you already have it, choose Find "
-						"and show Post73 where it is.").arg(get));
-		else if (runsDirewolf())
-			m_modemHint->setText(tr("Packet is for local VHF and UHF gateways. Connect an FM radio through a "
-						"sound interface and tune it yourself. The gateway list only shows "
-						"gateways at the speed you choose."));
-		else
-			m_modemHint->setText(tr("In Dire Wolf, set up the radio's sound devices, PTT and speed. Its AGW "
-						"port is usually 8000. You tune the radio yourself."));
-	} else if (runsMercury())
-		m_modemHint->setText((Station::mercury().isEmpty()
-			? tr("Mercury isn't installed. "
-			     "<a href='https://github.com/Rhizomatica/mercury/releases'>Download Mercury</a>.")
-			: tr("Mercury uses the devices above. You can only call stations that also use Mercury."))
-			+ common);
-	else if (modem() == Settings::Modem::Mercury)
-		m_modemHint->setText(tr("In Mercury, select the radio's sound devices. "
-					"Set PTT to None. Post73 keys the radio.") + common);
-	else if (modem() == Settings::Modem::Data2G)
-		m_modemHint->setText(tr("Start <a href='https://github.com/arodland/Data2G/releases'>Data2G</a> "
-					"yourself and select the radio's sound devices. Set its Radio and "
-					"Keyed by to None, because Post73 keys the radio. You can only call "
-					"other Data2G stations.")
-			/* Data2G can use TCI itself, but then both programs would key Thetis. */
-			+ (radio() == Settings::Radio::Thetis
-				? tr(" For its audio, turn on VAC 1 in Thetis instead of using TCI.") : QString()));
-	else if (!ardop)
-		m_modemHint->setText(tr("VARA HF is untested. Start it yourself and select the radio's "
-					"sound devices. Leave PTT off because Post73 keys the radio.") + common);
+}
+
+void SettingsDialog::showModemHints()
+{
+	if (m_packetForm)
+		showPacketRows();
+	if (m_guided)
+		return;
+	showMercuryRows();
+	m_data2gHint->setText(tr("Start <a href='https://github.com/arodland/Data2G/releases'>Data2G</a> "
+				 "yourself and select the radio's sound devices. Set its Radio and "
+				 "Keyed by to None, because Post73 keys the radio. You can only call "
+				 "other Data2G stations.")
+		/* Data2G can use TCI itself, but then both programs would key Thetis. */
+		+ (radio() == Settings::Radio::Thetis
+			? tr(" For its audio, turn on VAC 1 in Thetis instead of using TCI.") : QString()));
+	m_varaHint->setText(tr("VARA HF is untested. Start it yourself and select the radio's "
+			       "sound devices. Leave PTT off because Post73 keys the radio.") + vacHint());
 }
 
 void SettingsDialog::showRadio()
 {
 	showRadioRows();
-	if (m_form->isRowVisible(m_in) || m_form->isRowVisible(m_packetIn))
-		findDevices();
+	findDevices();
 	fit();
 }
 
 void SettingsDialog::showRadioRows()
 {
+	showModemHints();
 	/* A packet radio has nothing to do with the one chosen here. */
+	const QList<Settings::Modem> on = modems();
+	const bool hf = on != QList {Settings::Modem::Packet};
 	for (int i : m_radioRows)
-		m_form->setRowVisible(i, !packet() && (m_step == Everything || m_step == Radio));
+		m_form->setRowVisible(i, hf && (m_step == Everything || m_step == Radio));
 	if (m_step == Radio)
 		m_form->setRowVisible(m_radioRows.first(), true);
-	showModemChoice();
-	if (packet())
+	if (m_guided && m_packetPage)
+		m_form->setRowVisible(m_packetPage, m_step == Radio);
+	if (!hf || (m_step != Everything && m_step != Radio))
 		return;
-	const bool sound = modem() == Settings::Modem::Ardop ? radio() != Settings::Radio::Thetis : runsMercury();
+	const Settings s = settings();
+	const bool sound = std::any_of(on.begin(), on.end(), [&s](Settings::Modem m) { return s.usesSound(m); });
 	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
 	m_form->setRowVisible(m_address, thetis || flrig);
 	m_form->setRowVisible(m_serial, !thetis && !flrig);
@@ -651,17 +793,23 @@ void SettingsDialog::showRadioRows()
 	}
 }
 
+/* Looks once, and only for what is on show. */
 void SettingsDialog::findDevices()
 {
-#ifndef Q_OS_WIN
-	if (packet()) {
+	const bool packets = m_guided ? m_step == Radio && packet()
+				      : m_modemList->currentRow() == int(Settings::Modem::Packet)
+						|| modems().contains(Settings::Modem::Packet);
+	bool ask = m_form->isRowVisible(m_in) && m_in->currentData().isNull();
+	if (packets && m_packetIn->currentData().isNull()) {
+#ifdef Q_OS_WIN
+		ask = true;
+#else
 		const Devices::Audio d = Devices::forDirewolf({});
 		fill(m_packetIn, d.inputs, m_base.packetIn, m_base.packetInName);
 		fill(m_packetOut, d.outputs, m_base.packetOut, m_base.packetOutName);
-		return;
-	}
 #endif
-	if (m_list.state() == QProcess::NotRunning && m_in->currentData().isNull())
+	}
+	if (ask && m_list.state() == QProcess::NotRunning)
 		m_list.start(Station::program("ardopb"), {"--list-devices"});
 }
 
@@ -737,11 +885,17 @@ Settings SettingsDialog::settings() const
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
 	s.debugLog = m_debugLog->isChecked();
-	s.modem = modem();
-	s.runMercury = m_mercury->currentIndex() == 0;
-	(packet() ? s.packetHost : s.modemHost) = m_modemHost->text().trimmed();
-	(packet() ? s.packetPort : s.modemPort) = m_modemPort->value();
-	s.runDirewolf = m_direwolf->currentIndex() == 0;
+	if (!m_guided) {
+		s.modem = modem();
+		s.modems = modems();
+		s.checkModems();
+	}
+	s.runMercury = runsMercury();
+	s.mercuryAt = m_mercuryAt.value();
+	s.data2gAt = m_data2gAt.value();
+	s.varaAt = m_varaAt.value();
+	s.packetAt = m_packetAt.value();
+	s.runDirewolf = runsDirewolf();
 	s.direwolfPath = direwolfProgram();
 	s.packetPtt = packetPtt();
 	s.packetSerial = serialPort(m_packetSerial);
@@ -796,18 +950,26 @@ QString SettingsDialog::stationProblem(const Settings &s, QWidget **where) const
 	return {};
 }
 
+static bool isHost(const QString &s) { return !s.isEmpty() && !s.contains(' '); }
+
+static QString hostWanted(const QString &program)
+{
+	return SettingsDialog::tr("Enter the address of the computer running "
+				  "%1. If it's this one, use 127.0.0.1.").arg(program);
+}
+
 QString SettingsDialog::packetProblem(const Settings &s, QWidget **where) const
 {
-	if (!s.startsDirewolf()) {
-		if (!s.packetHost.isEmpty() && !s.packetHost.contains(' '))
+	if (!s.runDirewolf) {
+		if (isHost(s.packetAt.host))
 			return {};
-		*where = m_form->isRowVisible(m_modemAddress) ? m_modemHost : static_cast<QWidget *>(m_direwolf);
-		return tr("Enter the address of the computer running Dire Wolf. If it's this one, use 127.0.0.1.");
+		*where = m_packetAt.host;
+		return hostWanted("Dire Wolf");
 	}
 	if (Station::direwolf(s).isEmpty()) {
 		*where = m_programBox;
 		return tr("Post73 couldn't find Dire Wolf. Install it, choose Find to show Post73 where it is, "
-			  "or choose ARDOP.");
+			  "or turn off Packet.");
 	}
 	if (s.packetIn.isEmpty()) {
 		*where = m_packetIn;
@@ -824,37 +986,63 @@ QString SettingsDialog::packetProblem(const Settings &s, QWidget **where) const
 	return {};
 }
 
+QString SettingsDialog::modemProblem(const Settings &s, Settings::Modem m, QWidget **where) const
+{
+	using Modem = Settings::Modem;
+	if (m == Modem::Packet)
+		return packetProblem(s, where);
+	if (m == Modem::Mercury && s.runMercury) {
+		if (!Station::mercury().isEmpty())
+			return {};
+		*where = m_guided ? static_cast<QWidget *>(m_radio) : m_mercury;
+		return m_guided ? tr("Mercury isn't installed. Install it, or choose another modem in File > Settings.")
+				: tr("Mercury isn't installed. Install it or turn off Mercury.");
+	}
+	const Address *at = nullptr;
+	if (m == Modem::Mercury)
+		at = &m_mercuryAt;
+	else if (m == Modem::Data2G)
+		at = &m_data2gAt;
+	else if (m == Modem::Vara)
+		at = &m_varaAt;
+	if (!at || isHost(at->value().host))
+		return {};
+	*where = at->host;
+	return hostWanted(Settings::modemTitle(m));
+}
+
 QString SettingsDialog::radioProblem(const Settings &s, QWidget **where) const
 {
-	if (s.packet())
-		return packetProblem(s, where);
-	const QString address = tr("Enter the address of the computer running "
-				   "%1. If it's this one, use 127.0.0.1.");
-	const QString host = m_host->text().trimmed();
-	if (m_form->isRowVisible(m_address) && (host.isEmpty() || host.contains(' '))) {
-		*where = m_host;
-		return address.arg(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
+	const QList<Settings::Modem> on = modems();
+	if (on.isEmpty()) {
+		*where = m_modemList;
+		return tr("Check at least one modem.");
 	}
-	if (s.usesSerial() && s.serialPort.isEmpty()) {
+	const bool hf = on != QList {Settings::Modem::Packet};
+	const bool sound = std::any_of(on.begin(), on.end(), [&s](Settings::Modem m) { return s.usesSound(m); });
+	if (hf && !s.usesSerial() && !isHost(m_host->text().trimmed())) {
+		*where = m_host;
+		return hostWanted(s.radio == Settings::Radio::Flrig ? "flrig" : "Thetis");
+	}
+	if (hf && s.usesSerial() && s.serialPort.isEmpty()) {
 		*where = m_serial;
 		return tr("Choose the CAT port the radio is connected to.");
 	}
-	if (s.usesSound() && s.audioIn.isEmpty()) {
+	/* ARDOP has its audio over TCI. */
+	const bool thetis = s.radio == Settings::Radio::Thetis;
+	const QString forMercury = tr("Mercury needs to know which sound devices carry your radio's audio. Choose them, or turn off "
+				"Mercury on the Modems tab.");
+	if (sound && s.audioIn.isEmpty()) {
 		*where = m_in;
-		return tr("Choose the input device for audio from your radio.");
+		return thetis ? forMercury : tr("Choose the input device for audio from your radio.");
 	}
-	if (s.usesSound() && s.audioOut.isEmpty()) {
+	if (sound && s.audioOut.isEmpty()) {
 		*where = m_out;
-		return tr("Choose the output device for audio to your radio.");
+		return thetis ? forMercury : tr("Choose the output device for audio to your radio.");
 	}
-	if (m_form->isRowVisible(m_modemAddress) && (s.modemHost.isEmpty() || s.modemHost.contains(' '))) {
-		*where = m_modemHost;
-		return address.arg(s.modemName());
-	}
-	if (s.startsMercury() && Station::mercury().isEmpty()) {
-		*where = m_modem;
-		return tr("Mercury isn't installed. Install it or choose ARDOP.");
-	}
+	for (Settings::Modem m : on)
+		if (const QString wrong = modemProblem(s, m, where); !wrong.isEmpty())
+			return wrong;
 	return {};
 }
 
@@ -865,16 +1053,22 @@ bool SettingsDialog::check()
 	QWidget *where = nullptr;
 	if (m_step == Everything || m_step == You)
 		wrong = stationProblem(s, &where);
-	if (!where && (m_step == Everything || m_step == Radio))
+	if (wrong.isEmpty() && (m_step == Everything || m_step == Radio))
 		wrong = radioProblem(s, &where);
-	if (!where && m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
+	if (wrong.isEmpty() && m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
 		wrong = tr("Choose at least one band to step through.");
 		where = m_bandBox;
 	}
-	if (!where)
+	if (wrong.isEmpty())
 		return true;
-	m_tabs->setCurrentIndex(where == m_bandBox ? 1 : 0);
+	for (int i = 0; i < m_tabs->count(); i++)
+		if (m_tabs->widget(i)->isAncestorOf(where))
+			m_tabs->setCurrentIndex(i);
+	for (int i = 0; m_pages && i < m_pages->count(); i++)
+		if (m_pages->widget(i)->isAncestorOf(where))
+			showModemPage(Settings::Modem(i));
 	QMessageBox::information(this, windowTitle(), wrong);
-	where->setFocus();
+	if (where)
+		where->setFocus();
 	return false;
 }

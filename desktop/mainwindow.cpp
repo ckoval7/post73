@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT */
 #include "mainwindow.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDesktopServices>
@@ -68,6 +69,15 @@ MainWindow::MainWindow() : m_settings(Settings::load())
 	connectStation();
 	connectTelemetry();
 
+	m_applyTimer.setSingleShot(true);
+	connect(&m_applyTimer, &QTimer::timeout, this, [this] {
+		if (m_session->state().idle())
+			applySettings();
+		else
+			m_applyLater = true;
+	});
+
+	m_panel->setModemMenu(m_modemMenu);
 	m_panel->setHeadersFirst(m_settings.headersFirst);
 	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, tr("Starting the modem"));
@@ -172,6 +182,8 @@ void MainWindow::buildRadioMenu()
 	m_enterAct = add(radio, tr("&Enter a station\u2026"), [this] { enterGateway(); });
 
 	radio->addSeparator();
+	m_modemMenu = radio->addMenu(tr("&Modem"));
+	m_modemChoice = new QActionGroup(this);
 	m_answerAct = radio->addAction(tr("&Answer calls from other stations"));
 	m_answerAct->setCheckable(true);
 	connect(m_answerAct, &QAction::toggled, this, [this](bool on) {
@@ -356,7 +368,7 @@ void MainWindow::begin()
 	m_updates->checkQuietly();   /* Last, so that it doesn't come up under the guided setup. */
 }
 
-void MainWindow::editSettings(bool guided)
+void MainWindow::editSettings(bool guided, bool modems)
 {
 	SettingsDialog d(m_settings, m_station->hasPassword(), guided, m_finder ? static_cast<QWidget *>(m_finder) : this);
 	connect(&d, &SettingsDialog::tryRadio, this, [this, &d] { useSettings(d); });
@@ -365,6 +377,8 @@ void MainWindow::editSettings(bool guided)
 	connect(m_station, &Station::frequency, &d, &SettingsDialog::showFrequency);
 	connect(m_telemetry, &PanelSource::audioLevel, &d, [this, &d] { d.showLevel(m_panel->levelText()); });
 	connect(m_station, &Station::packetLevel, &d, [this, &d] { d.showLevel(m_panel->levelText()); });
+	if (modems)
+		d.showModems();
 	if (d.exec() == QDialog::Accepted && !guided)
 		useSettings(d);              /* The guided setup has used them already. */
 }
@@ -376,23 +390,66 @@ void MainWindow::useSettings(const SettingsDialog &d)
 	/* Another station may have called while the window was open. */
 	m_applyLater = !m_session->state().idle();
 	if (!m_applyLater)
-		applySettings();
+		applyWhenQuiet();
 	if (!d.newPassword().isEmpty()) {
 		m_station->setPassword(d.newPassword());
 		reloadPat();
 	}
 }
 
-void MainWindow::applySettings()
+/* The modems that are turned on. The radio panel has the same menu. */
+void MainWindow::fillModemMenu()
 {
-	setWindowTitle(tr("%1: %2").arg(AppVersion::own().title(), m_settings.callsign));
-	m_map->useSettings(m_settings);
+	m_modemMenu->clear();
+	for (Settings::Modem m : std::as_const(m_settings.modems)) {
+		QAction *a = add(m_modemMenu, Settings::modemTitle(m), [this, m] { switchModem(m); });
+		a->setCheckable(true);
+		a->setChecked(m == m_settings.modem);
+		m_modemChoice->addAction(a);
+	}
+	m_modemMenu->addSeparator();
+	add(m_modemMenu, tr("&Set up modems\u2026"), [this] { editSettings(false, true); });
+}
+
+void MainWindow::switchModem(Settings::Modem m)
+{
+	if (m == m_settings.modem || !m_session->state().idle())
+		return;
+	m_station->note(QStringLiteral("Switching to %1").arg(Settings::modemTitle(m)));
+	m_settings.modem = m;
+	m_settings.save();
+	applyWhenQuiet();
+}
+
+void MainWindow::applyWhenQuiet()
+{
+	if (m_idUntil.hasExpired()) {
+		applySettings();
+		return;
+	}
+	const QString why = tr("Waiting for your station ID to go out");
+	setModem(false, why);
+	m_status->setRadio(false, why);
+	showRadioNames();
+	m_applyTimer.start(int(m_idUntil.remainingTime()));
+}
+
+void MainWindow::showRadioNames()
+{
 	QString radio = m_settings.radioName();
 	if (m_settings.packet())
-		radio = tr("Packet, %1 baud").arg(m_settings.packetBaud);
-	else if (m_settings.modem != Settings::Modem::Ardop)
-		radio = tr("%1, %2").arg(m_settings.modemName(), radio);
-	m_panel->setRadio(radio);
+		radio = tr("%1 baud").arg(m_settings.packetBaud);
+	m_panel->setRadio(Settings::modemTitle(m_settings.modem), radio);
+}
+
+void MainWindow::applySettings()
+{
+	m_applyTimer.stop();
+	/* Later, because this may be running from that menu. */
+	QTimer::singleShot(0, this, &MainWindow::fillModemMenu);
+	setWindowTitle(tr("%1: %2").arg(AppVersion::own().title(), m_settings.callsign));
+	m_map->useSettings(m_settings);
+	showRadioNames();
 	m_panel->setGateways(m_log, m_settings.modemKey());
 	setModem(false, m_settings.packet() ? tr("Starting Dire Wolf") : tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
@@ -524,17 +581,12 @@ bool MainWindow::tunedByHand(const Gateway &g)
 void MainWindow::sessionOver()
 {
 	const bool reload = std::exchange(m_reloadLater, false);
-	if (std::exchange(m_applyLater, false)) {
-		/* This restarts the modem, which may still have its ID to send. */
-		QTimer::singleShot(Station::kIdMs, this, [this] {
-			if (m_session->state().idle())
-				applySettings();
-			else
-				m_applyLater = true;
-		});
-	} else if (reload) {
+	if (!m_session->state().internet)
+		m_idUntil.setRemainingTime(Station::kIdMs);
+	if (std::exchange(m_applyLater, false))
+		applyWhenQuiet();
+	else if (reload)
 		reloadPat();
-	}
 	m_mail->refresh();
 	updateSession();
 }
@@ -697,6 +749,7 @@ void MainWindow::enableActions()
 	m_enterAct->setEnabled(idle);
 	m_settingsAct->setEnabled(idle);
 	m_guideAct->setEnabled(idle);
+	m_modemMenu->setEnabled(idle);
 	m_answerAct->setEnabled(m_pat->ready() && (idle || m_session->state().incoming));
 }
 

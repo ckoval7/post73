@@ -312,14 +312,14 @@ QString Station::externalHost() const
 {
 	if (startsExternal())
 		return QStringLiteral("127.0.0.1");
-	return m_settings.packet() ? m_settings.packetHost : m_settings.modemHost;
+	return m_settings.modemAddress().host;
 }
 
 quint16 Station::modemPort() const
 {
 	if (startsExternal())
 		return quint16(m_basePort + 5);
-	return quint16(m_settings.packet() ? m_settings.packetPort : m_settings.modemPort);
+	return quint16(m_settings.modemAddress().port);
 }
 
 void Station::tune(quint64 hz, std::function<void(bool)> done)

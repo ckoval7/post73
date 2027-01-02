@@ -49,16 +49,17 @@ PACTOR, radio-only mail, scheduled connections or spell checking.
 | Icom (including the IC-7300 and IC-7300MK2), Kenwood, Yaesu | USB or serial, and a sound device |
 | Most others | Through [flrig](http://www.w1hkj.com), and a sound device |
 
-Post73 uses ARDOP by default. You can switch to [Mercury](https://github.com/Rhizomatica/mercury)
-or [Data2G](https://github.com/arodland/Data2G) if you've installed it. Both only reach
+Post73 uses ARDOP by default. If you've installed [Mercury](https://github.com/Rhizomatica/mercury)
+or [Data2G](https://github.com/arodland/Data2G), turn it on in File > Settings > Modems. You
+can then switch modems from the button next to the radio's name. Both only reach
 stations that use the same modem. No Winlink gateways use Data2G yet, so for now it's for
 sending mail directly to another Data2G station. You can also select VARA HF, but we
 haven't tested it and don't support it.
 
 **Packet on VHF and UHF** works through [Dire Wolf](https://github.com/wb2osz/direwolf),
 a free program that you install separately. Connect an FM radio to your computer with a
-sound interface, such as a SignaLink or a Digirig, and choose Packet in File > Settings >
-Modem. Post73 starts Dire Wolf for you and lists the packet gateways near you. You tune the
+sound interface, such as a SignaLink or a Digirig, and turn on Packet in File > Settings >
+Modems. Post73 starts Dire Wolf for you and lists the packet gateways near you. You tune the
 radio yourself. Get Dire Wolf 1.8 or later if you can. Post73 can't connect through
 digipeaters yet. We haven't been able to test packet on the air, so please tell us how it
 goes if you try it. See [how to set up packet](desktop/README.md#packet).
