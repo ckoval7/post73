@@ -36,9 +36,17 @@ Session::Session(const Settings &s, GatewayLog *log, Station *station, PatClient
 	m_hangUp.setInterval(1000);
 	connect(&m_hangUp, &QTimer::timeout, this, [this] {
 		if (m_s.phase == RadioPanel::Session::Ending && !m_s.answered && !m_s.waiting)
-			m_pat->disconnectNow(true);
+			m_pat->disconnectNow(!m_settings.packet());
 		else
 			m_hangUp.stop();
+	});
+	m_freshen.setSingleShot(true);
+	m_freshen.setInterval(8000);
+	connect(&m_freshen, &QTimer::timeout, this, [this] {
+		if (!m_s.idle() || !m_station->staleDirewolf())
+			return;
+		m_station->note(tr("Starting Dire Wolf again, because versions before 1.8 are slow in a second session with the same station."));
+		m_station->restartDirewolf();
 	});
 	connect(m_pat, &PatClient::status, this, &Session::onStatus);
 	connect(m_pat, &PatClient::newMail, this, [this] { m_received++; });
@@ -138,11 +146,12 @@ void Session::call()
 	});
 }
 
-/* Calls the gateway. Pat tunes the radio for ARDOP, and the app for other modems. */
+/* Calls the gateway. Pat tunes the radio for ARDOP, the app does for other modems, and the
+ * person already has for packet. */
 void Session::dial(const PatClient::Reply &done)
 {
 	const QString url = m_s.gateway.url(m_s.trying ? m_settings.tryCalls : 0);
-	if (m_s.gateway.ardop() || m_s.gateway.dialKhz <= 0) {
+	if (m_s.gateway.ardop() || m_s.gateway.packet() || m_s.gateway.dialKhz <= 0) {
 		m_pat->connectTo(url, done);
 		return;
 	}
@@ -173,7 +182,7 @@ void Session::prepareToTry()
 	m_pat->gateways(m_s.gateway.modem, false, [this, from](bool ok, const QByteArray &list) {
 		if (!ok || !m_s.trying || m_s.gateway.key() != from.key())
 			return;
-		m_s.queue = gatewaysToTry(Gateway::listFromPat(list, from.modem), from, m_settings, *m_log,
+		m_s.queue = gatewaysToTry(Gateway::listFromPat(list, m_settings), from, m_settings, *m_log,
 					QDateTime::currentDateTime(), &m_closed);
 		m_s.total = int(m_s.queue.size()) + 1;
 		emit changed();
@@ -255,8 +264,13 @@ void Session::stop()
 
 void Session::hangUp(bool hard)
 {
+	const bool packet = m_settings.packet() && !m_s.internet;
 	if (m_s.waiting)
 		m_prompts->abort();
+	else if (packet && hard && m_s.answered)
+		m_station->restartDirewolf();      /* It would go on sending what it has for a minute or more. */
+	else if (packet)
+		m_pat->disconnectNow(false);       /* The other kind doesn't stop a packet call. */
 	else
 		m_pat->disconnectNow(!m_s.internet && (hard || !m_s.answered));   /* Nobody to say goodbye to before an answer. */
 	m_s.phase = RadioPanel::Session::Ending;
@@ -381,6 +395,7 @@ void Session::incomingOver()
 	m_s.incoming = false;
 	emit called(m_s.gateway, MapWindow::Result::Connected);
 	m_station->sessionEnded();       /* Before it is tuned back. */
+	m_freshen.start();
 	emit callOver();
 	endTrying();
 	m_s.phase = RadioPanel::Session::None;
@@ -437,8 +452,10 @@ void Session::sessionOver(bool ok, const QByteArray &why)
 			return;
 	}
 	const bool triedAll = m_s.trying && canConnect() && ((!answered && (noAnswer || m_busySkip)) || skipped);
-	if (answered && !m_s.internet)
+	if (answered && !m_s.internet) {
 		m_station->sessionEnded();       /* Before it is tuned back. */
+		m_freshen.start();
+	}
 	const QString with = m_s.internet ? tr("Internet mail") : m_s.gateway.call;
 	endTrying();
 	m_s.phase = RadioPanel::Session::None;

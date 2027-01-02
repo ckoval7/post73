@@ -20,13 +20,27 @@ bool write(const QString &file, const QJsonDocument &doc);
 struct Settings {
 	QString callsign;
 	QString locator;
-	/** Ardop is this app's own. The others are separate programs that speak
-	 *  VARA's interface, and have the radio's audio; the app tunes and keys. */
-	enum class Modem { Ardop, Mercury, Data2G, Vara };
+	/** Ardop is this app's own. Mercury, Data2G and Vara are separate programs that
+	 *  speak VARA's interface, and have the radio's audio; the app tunes and keys.
+	 *  Packet is Dire Wolf, which also keys. Its radio is tuned by hand. */
+	enum class Modem { Ardop, Mercury, Data2G, Vara, Packet };
 	Modem modem = Modem::Ardop;
 	bool runMercury = true;             /**< Start it, rather than find it at modemHost. */
 	QString modemHost = QStringLiteral("127.0.0.1");
 	int modemPort = 8300;
+
+	/* Packet has an FM radio of its own, so none of this is shared with the others. */
+	enum class PacketPtt { Vox, Rts, Dtr, Cm108 };
+	bool runDirewolf = true;            /**< Start it, rather than find it at packetHost. */
+	QString direwolfPath;               /**< Empty to look in the usual places. */
+	QString packetHost = QStringLiteral("127.0.0.1");
+	int packetPort = 8000;              /**< Dire Wolf's AGWPORT. */
+	QString packetIn, packetOut;        /**< Sound devices, as Dire Wolf takes them. */
+	QString packetInName, packetOutName;
+	PacketPtt packetPtt = PacketPtt::Vox;
+	QString packetSerial;               /**< For Rts and Dtr. */
+	int packetBaud = 1200;
+	int packetDelay = 300;              /**< From keying to the first data, in ms. */
 	enum class Radio { Thetis, Icom, Kenwood, Yaesu, Flrig };
 	Radio radio = Radio::Thetis;
 	QString audioIn, audioOut;          /**< Sound device ids, unless Thetis. */
@@ -61,11 +75,16 @@ struct Settings {
 	QString distance(double km) const;
 
 	bool usesSerial() const { return radio == Radio::Icom || radio == Radio::Kenwood || radio == Radio::Yaesu; }
+	bool packet() const { return modem == Modem::Packet; }
 	bool startsMercury() const { return modem == Modem::Mercury && runMercury; }
+	bool startsDirewolf() const { return packet() && runDirewolf; }
+	bool packetSerialPtt() const { return packetPtt == PacketPtt::Rts || packetPtt == PacketPtt::Dtr; }
+	/** What Dire Wolf reads when Post73 starts it. @p agwPort is where Pat finds it. */
+	QString direwolfConfig(int agwPort) const;
 	/** A sound card is chosen here, for whichever modem this app starts. */
 	bool usesSound() const { return modem == Modem::Ardop ? radio != Radio::Thetis : startsMercury(); }
 	QString modemName() const;
-	QString modemKey() const;          /**< "ardop", "mercury", "data2g" or "vara". */
+	QString modemKey() const;          /**< "ardop", "mercury", "data2g", "vara" or "packet". */
 	QString radioName() const;          /**< "Icom over USB" and so on. */
 	QStringList radioArgs() const;      /**< The modem's options for it. */
 };

@@ -293,6 +293,7 @@ void MainWindow::connectStation()
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
 	connect(m_station, &Station::frequency, this, &MainWindow::onFrequency);
+	connect(m_station, &Station::packetLevel, m_panel, &RadioPanel::setPacketLevel);
 	connect(m_station, &Station::patFailed, this, [this](const QString &why) {
 		m_mail->reader()->explain(why);
 		if (isVisible())
@@ -359,6 +360,7 @@ void MainWindow::editSettings(bool guided)
 	connect(m_station, &Station::modemDown, &d, [&d](const QString &why) { d.showModem(false, why); });
 	connect(m_station, &Station::frequency, &d, &SettingsDialog::showFrequency);
 	connect(m_telemetry, &PanelSource::audioLevel, &d, [this, &d] { d.showLevel(m_panel->levelText()); });
+	connect(m_station, &Station::packetLevel, &d, [this, &d] { d.showLevel(m_panel->levelText()); });
 	if (d.exec() == QDialog::Accepted && !guided)
 		useSettings(d);              /* The guided setup has used them already. */
 }
@@ -381,11 +383,14 @@ void MainWindow::applySettings()
 {
 	setWindowTitle(tr("%1: %2").arg(AppVersion::own().title(), m_settings.callsign));
 	m_map->useSettings(m_settings);
-	m_panel->setRadio(m_settings.modem == Settings::Modem::Ardop
-				  ? m_settings.radioName()
-				  : tr("%1, %2").arg(m_settings.modemName(), m_settings.radioName()));
+	QString radio = m_settings.radioName();
+	if (m_settings.packet())
+		radio = tr("Packet, %1 baud").arg(m_settings.packetBaud);
+	else if (m_settings.modem != Settings::Modem::Ardop)
+		radio = tr("%1, %2").arg(m_settings.modemName(), radio);
+	m_panel->setRadio(radio);
 	m_panel->setGateways(m_log, m_settings.modemKey());
-	setModem(false, tr("Starting the modem"));
+	setModem(false, m_settings.packet() ? tr("Starting Dire Wolf") : tr("Starting the modem"));
 	QGuiApplication::setOverrideCursor(Qt::WaitCursor);
 	m_station->start(m_settings);
 	QGuiApplication::restoreOverrideCursor();
@@ -468,7 +473,7 @@ void MainWindow::findGateway()
 
 void MainWindow::enterGateway()
 {
-	EnterGatewayDialog d(m_settings.modemKey(), m_hz, this);
+	EnterGatewayDialog d(m_settings, m_hz, this);
 	if (d.exec() != QDialog::Accepted)
 		return;
 	m_log.use(d.gateway());
@@ -480,10 +485,34 @@ void MainWindow::connectNow()
 	if (!m_session->state().idle() || !m_session->canConnect())
 		return;
 	Gateway g;
-	if (m_panel->currentGateway(&g))
-		m_session->start(g);
-	else
+	if (!m_panel->currentGateway(&g))
 		findGateway();
+	else if (!g.packet() || tunedByHand(g))
+		m_session->start(g);
+}
+
+bool MainWindow::tunedByHand(const Gateway &g)
+{
+	if (g.bandwidth != m_settings.packetBaud) {
+		QMessageBox::information(this, windowTitle(),
+			tr("%1 uses %2 baud, and Post73 is set to %3. You can change the packet speed in File > Settings.")
+				.arg(g.call).arg(g.bandwidth).arg(m_settings.packetBaud));
+		return false;
+	}
+	const auto hz = quint64(std::llround(g.dialKhz * 1000));
+	if (hz == m_hz)
+		return true;
+	QMessageBox b(QMessageBox::NoIcon, windowTitle(), tr("Tune your radio to %1 MHz FM.").arg(g.frequency()),
+		      QMessageBox::Cancel, this);
+	b.setInformativeText(tr("Post73 can't tune the radio for packet, so check the frequency before it transmits."));
+	QPushButton *call = b.addButton(tr("It's tuned, call %1").arg(g.call), QMessageBox::AcceptRole);
+	b.setDefaultButton(call);
+	b.exec();
+	/* Something may have happened in the meantime, such as a station calling here. */
+	if (b.clickedButton() != call || !m_session->state().idle() || !m_session->canConnect())
+		return false;
+	m_station->tunedByHand(hz);
+	return true;
 }
 
 void MainWindow::sessionOver()
@@ -566,7 +595,7 @@ void MainWindow::setModem(bool up, const QString &why)
 		m_station->note(why);
 	QString radio = tr("Radio not connected");
 	if (up)
-		radio = tr("Radio connected");
+		radio = m_settings.packet() ? tr("Dire Wolf running") : tr("Radio connected");
 	else if (m_station->radioUp())
 		radio = tr("%1 not running").arg(m_settings.modemName());
 	m_status->setRadio(up, radio);
@@ -577,6 +606,8 @@ void MainWindow::setModem(bool up, const QString &why)
 		message = tr("Waiting for receive audio");
 	else if (m_station->mercuryWindow())
 		message = tr("The waterfall is in Mercury's window");
+	else if (m_settings.packet())
+		message = tr("No waterfall with packet. See what Dire Wolf hears in Tools > Live log");
 	m_panel->waterfall()->setMessage(message);
 	m_panel->clearLevel();
 	updateSession();
@@ -638,7 +669,9 @@ void MainWindow::updateSignals()
 {
 	using P = RadioPanel::Session;
 	const SessionState &s = m_session->state();
-	const bool talking = !s.internet && (s.phase == P::Connected || (s.phase == P::Ending && s.answered));
+	/* Dire Wolf doesn't measure this. */
+	const bool talking = !s.internet && !m_settings.packet()
+			     && (s.phase == P::Connected || (s.phase == P::Ending && s.answered));
 	if (!talking && m_signal.old(QDateTime::currentDateTime()))
 		m_panel->setSignals({}, {}, false);
 	else

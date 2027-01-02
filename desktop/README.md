@@ -97,6 +97,45 @@ Here's how the other modems differ from ARDOP.
 - Post73 doesn't show a waterfall or receive level with Mercury, Data2G or VARA HF. Look
   for them in the modem's own window.
 
+## Packet
+
+Packet uses [Dire Wolf](https://github.com/wb2osz/direwolf), which you install
+separately. On Debian, Ubuntu and Raspberry Pi OS, it's in the `direwolf` package. On
+Windows, download the zip file from Dire Wolf's releases page and unzip it in your user
+folder, Downloads or Program Files. If Post73 doesn't find it, click Find next to
+Program in Settings.
+
+1. Connect an FM radio to your computer with a sound interface.
+2. In File > Settings > Modem, choose Packet and pick the radio's sound devices.
+3. Choose what keys the radio. VOX is for an interface that does it by itself, such as a
+   SignaLink. Otherwise, choose RTS or DTR and the serial port. On Linux, you can also
+   choose CM108 for a USB sound device with its own keying pin, such as a Digirig Lite.
+4. Choose the speed. Most gateways use 1200 baud, which works through the radio's
+   microphone and speaker connections. 9600 baud needs a radio with a data port.
+5. Click Find a gateway and choose one. Post73 tells you which frequency to tune to.
+   Tune the radio, then connect.
+
+Post73 writes `direwolf.conf` in its data folder each time it starts Dire Wolf, so changes
+you make in that file are lost. If you'd rather run Dire Wolf with your own settings,
+choose "Already running" in Settings, and Post73 will connect to its AGW port.
+
+Here's what else to know about packet.
+
+- Post73 doesn't tune the radio. It only calls one gateway after another when they're on
+  the same frequency.
+- Dire Wolf keys the radio and waits for a clear channel, so `ardopb` doesn't run.
+- The receive level comes from Dire Wolf and changes with each packet. Post73 doesn't
+  show a waterfall.
+- Post73 can't connect through digipeaters, so you need to hear the gateway directly.
+- Get Dire Wolf 1.8 or later if you can. Debian and Ubuntu may give you 1.7, which stalls
+  for a minute in a second session with the same station. Post73 gets around that by
+  starting Dire Wolf again after each session. It can't do that if you chose
+  "Already running".
+- Dire Wolf accepts connections from other computers on your network, and it doesn't have
+  a setting to turn that off. Windows may ask whether to let it through the firewall.
+  Post73 doesn't need that, so you can choose Cancel.
+- On Windows, the receive level and Dire Wolf's lines in the live log can show up late.
+
 ## The radio panel
 
 Drag the bar at the top of the radio panel to make it larger. The waterfall,
@@ -272,8 +311,8 @@ using `mailfolders.*`.
 ## Not there yet
 
 If you're coming from Winlink Express, Post73 doesn't yet support tactical
-addresses, multiple callsigns, message receipts, packet, PACTOR, radio-only
-mail, scheduled connections or spell checking.
+addresses, multiple callsigns, message receipts, packet through digipeaters,
+PACTOR, radio-only mail, scheduled connections or spell checking.
 
 ## Files
 

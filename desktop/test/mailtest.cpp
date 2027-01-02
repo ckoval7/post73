@@ -11,6 +11,8 @@
 
 #include "addressbook.h"
 #include "appversion.h"
+#include "devices.h"
+#include "gateways.h"
 #include "grib.h"
 #include "heard.h"
 #include "redact.h"
@@ -398,6 +400,72 @@ static void testUpdates()
 		CHECK(Release::read(json).version.isEmpty());
 }
 
+static void testPacketSettings()
+{
+	Settings s;
+	s.callsign = "N0CALL-7";
+	s.modem = Settings::Modem::Packet;
+	s.packetIn = "Microphone (USB \"Audio\" CODEC";
+	s.packetOut = "plughw:CARD=CODEC,DEV=0";
+	s.packetPtt = Settings::PacketPtt::Rts;
+	s.packetSerial = "COM12";
+	s.packetBaud = 9600;
+	s.packetDelay = 500;
+	const QStringList l = s.direwolfConfig(8010).split('\n');
+	CHECK(l.contains("ADEVICE \"Microphone (USB \"\"Audio\"\" CODEC\" \"plughw:CARD=CODEC,DEV=0\""));
+	CHECK(l.contains("MYCALL N0CALL-7") && l.contains("MODEM 9600") && l.contains("TXDELAY 50"));
+	CHECK(l.contains("PTT \"COM12\" RTS") && l.contains("AGWPORT 8010") && l.contains("KISSPORT 0"));
+	s.packetPtt = Settings::PacketPtt::Vox;
+	CHECK(!s.direwolfConfig(8010).contains("PTT"));
+
+	s.save();
+	const Settings back = Settings::load();
+	CHECK(back.packet() && back.packetSerial == "COM12" && back.packetBaud == 9600 && back.packetDelay == 500);
+	CHECK(back.packetIn == s.packetIn && back.packetPtt == Settings::PacketPtt::Vox && back.startsDirewolf());
+}
+
+/* As Pat lists them. */
+static void testPacketGateways()
+{
+	const QByteArray list = R"([
+		{"callsign":"W1AAA-10","distance":12,"azimuth":90,"modes":"Packet 1200","freq":{"hz":145010000},"url":"ax25:///W1AAA-10?freq=145010"},
+		{"callsign":"W1BBB-10","distance":20,"azimuth":10,"modes":"Packet 1200","freq":{"hz":145010000},"url":"ax25:///W1BBB-10?freq=145010"},
+		{"callsign":"W1CCC-10","distance":5,"azimuth":10,"modes":"Packet 1200","freq":{"hz":145050000},"url":"ax25:///W1CCC-10?freq=145050"},
+		{"callsign":"W1DDD-10","distance":5,"azimuth":10,"modes":"Packet 9600","freq":{"hz":440950000},"url":"ax25:///W1DDD-10?freq=440950"},
+		{"callsign":"W1EEE","distance":5,"azimuth":10,"modes":"Robust Packet","freq":{"hz":10147300},"url":"ax25:///W1EEE?freq=10147.3"}])";
+	Settings s;
+	s.locator = "FN31";
+	s.modem = Settings::Modem::Packet;
+	const QList<Gateway> slow = Gateway::listFromPat(list, s);
+	CHECK(slow.size() == 3);
+	CHECK(slow[0].url(3) == "ax25:///W1AAA-10" && slow[0].band() == "2" && slow[0].bandwidth == 1200);
+	CHECK(slow[0].label() == "W1AAA-10 on 145.010.000, 1200 baud");
+	/* Nobody is there to tune the radio, so only those on the same frequency. */
+	int closed = 0;
+	s.anyBand = true;
+	const QList<Gateway> next = gatewaysToTry(slow, slow[0], s, GatewayLog(), QDateTime::currentDateTime(), &closed);
+	CHECK(next.size() == 1 && next[0].call == "W1BBB-10");
+	s.packetBaud = 9600;
+	const QList<Gateway> fast = Gateway::listFromPat(list, s);
+	CHECK(fast.size() == 1 && fast[0].band() == "70cm");
+}
+
+static void testAlsaDevices()
+{
+	const Devices::Audio a = Devices::parseAlsa(
+		" 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n"
+		"                      HDA Intel PCH at 0xf7210000 irq 130\n"
+		" 2 [CODEC          ]: USB-Audio - USB Audio CODEC\n"
+		"                      Burr-Brown from TI USB Audio CODEC at usb-0000:00:14.0-2, full speed\n",
+		"00-00: ALC892 Analog : ALC892 Analog : playback 1 : capture 1\n"
+		"00-03: HDMI 0 : HDMI 0 : playback 1\n"
+		"02-00: USB Audio : USB Audio : playback 1 : capture 1\n");
+	CHECK(a.inputs.size() == 3 && a.outputs.size() == 4);
+	CHECK(a.inputs[1].id == "plughw:CARD=CODEC,DEV=0" && a.inputs[1].name == "USB Audio CODEC");
+	CHECK(a.outputs[1].id == "plughw:CARD=PCH,DEV=3" && a.outputs[1].name == "HDA Intel PCH, HDMI 0");
+	CHECK(a.inputs.last().id == "default" && Devices::parseAlsa({}, {}).inputs.size() == 1);
+}
+
 int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
@@ -420,6 +488,9 @@ int main(int argc, char **argv)
 	testGrib();
 	testVersion();
 	testUpdates();
+	testPacketSettings();
+	testPacketGateways();
+	testAlsaDevices();
 
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures != 0;

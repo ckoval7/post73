@@ -33,11 +33,7 @@ MapWindow::MapWindow(PatClient *pat, const GatewayLog *log) : m_pat(pat), m_log(
 	m_band->setAccessibleName(tr("Band"));
 	m_band->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	m_band->setToolTip(tr("Choose \"Radio's band\" and the map changes bands when your radio does"));
-	m_band->addItem(QString(), FollowRadio);
-	nameRadioBand();
-	m_band->addItem(tr("All bands"), QString());
-	for (const char *b : {"160", "80", "60", "40", "30", "20", "17", "15", "10"})
-		m_band->addItem(tr("%1 meters").arg(b), QString(b));
+	listBands();
 	m_within = new QComboBox;
 	m_within->setAccessibleName(tr("Within"));
 	m_top = new QCheckBox(tr("&Keep on top"));
@@ -96,6 +92,8 @@ void MapWindow::useSettings(const Settings &s)
 		m_request++;
 	}
 	m_settings = s;
+	if (otherList)
+		listBands();
 	if (otherUnits) {
 		const QSignalBlocker quiet(m_within);
 		const int before = m_haveSettings ? m_within->currentIndex()
@@ -116,15 +114,28 @@ void MapWindow::useSettings(const Settings &s)
 		reload();
 }
 
+void MapWindow::listBands()
+{
+	const QSignalBlocker quiet(m_band);
+	const QString before = m_band->count() ? m_band->currentData().toString() : QString(FollowRadio);
+	m_band->clear();
+	m_band->addItem(QString(), FollowRadio);
+	nameRadioBand();
+	m_band->addItem(tr("All bands"), QString());
+	for (const QString &b : Gateway::bands(m_settings.modemKey()))
+		m_band->addItem(Gateway::bandName(b), b);
+	m_band->setCurrentIndex(std::max(0, m_band->findData(before)));
+}
+
 void MapWindow::nameRadioBand()
 {
 	m_band->setItemText(m_band->findData(FollowRadio),
-			    m_radioBand.isEmpty() ? tr("Radio's band") : tr("Radio's band (%1 meters)").arg(m_radioBand));
+			    m_radioBand.isEmpty() ? tr("Radio's band") : tr("Radio's band (%1)").arg(Gateway::bandName(m_radioBand)));
 }
 
 void MapWindow::setFrequency(quint64 hz)
 {
-	if (!hz)
+	if (!hz && !m_settings.packet())
 		return;                      /* Out of touch with the radio. It's likely where it was. */
 	Gateway here;
 	here.dialKhz = double(hz) / 1000;
@@ -147,7 +158,7 @@ void MapWindow::reload()
 		if (!self || request != self->m_request)
 			return;
 		if (ok)
-			self->m_list = Gateway::listFromPat(list, self->m_settings.modemKey());
+			self->m_list = Gateway::listFromPat(list, self->m_settings);
 		self->showStations();
 	});
 }

@@ -39,7 +39,7 @@ You don't need to install .NET.
 *This forecast came in over HF as a 5 KB file. Choose a time in the table to see it on the map, or click the map for the forecast at another place.*
 
 Post73 doesn't yet support tactical addresses, multiple callsigns, message receipts,
-packet, PACTOR, radio-only mail, scheduled connections or spell checking.
+PACTOR, radio-only mail, scheduled connections or spell checking.
 
 ## Radios
 
@@ -54,6 +54,13 @@ or [Data2G](https://github.com/arodland/Data2G) if you've installed it. Both onl
 stations that use the same modem. No Winlink gateways use Data2G yet, so for now it's for
 sending mail directly to another Data2G station. You can also select VARA HF, but we
 haven't tested it and don't support it.
+
+**Packet on VHF and UHF** works through [Dire Wolf](https://github.com/wb2osz/direwolf),
+a free program that you install separately. Connect an FM radio to your computer with a
+sound interface, such as a SignaLink or a Digirig, and choose Packet in File > Settings >
+Modem. Post73 starts Dire Wolf for you and lists the packet gateways near you. You tune the
+radio yourself. Get Dire Wolf 1.8 or later if you can. Post73 can't connect through
+digipeaters yet. See [how to set up packet](desktop/README.md#packet).
 
 You need an amateur radio license to transmit, and a Winlink account to get your mail.
 
@@ -97,7 +104,8 @@ As of January 2027:
 | Icom IC-7300MK2 over USB, on Linux | Post73 connects to a real radio and receives its audio. We haven't confirmed transmitting with it yet, or tried it on Windows. |
 | Other Icom radios, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
-| Data2G | Simulated radios only, on Linux. We sent mail both ways between two stations. |
+| Packet, with Dire Wolf | Simulated radios only, on Linux, at 1200 baud. We sent mail both ways between two stations. We haven't tried it on a real Windows PC, with a real radio or with a gateway. |
+| Data2G | It connects and keys the radio on Windows. We've only sent mail with simulated radios, on Linux, both ways between two stations. |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
 | Weather map | Wind, pressure and rain worked with a forecast we received over the air. We've tried temperature, clouds and waves only with made-up files. |

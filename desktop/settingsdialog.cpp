@@ -6,6 +6,8 @@
 #include "station.h"
 #include "uppercase.h"
 
+#include <QDir>
+#include <QFileDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QMessageBox>
@@ -13,6 +15,7 @@
 #include <QVBoxLayout>
 #include <cmath>
 #include <functional>
+#include <utility>
 
 namespace {
 QLabel *heading(const QString &t)
@@ -100,24 +103,32 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 			   tr("Yaesu (CAT)"), tr("Any other radio, through flrig")});
 	m_radio->setCurrentIndex(int(s.radio));
 	auto *serial = new PortBox;
-	serial->refresh = [this] { fillPorts(); };
+	serial->refresh = [this] { fillPorts(m_serial, m_base.serialPort); };
 	m_serial = serial;
-	m_serial->setEditable(true);         /* For a port that no list has. */
-	m_serial->setInsertPolicy(QComboBox::NoInsert);
-	m_serial->setToolTip(tr("Choose a port, or type its name"));
+	auto *packetSerial = new PortBox;
+	packetSerial->refresh = [this] { fillPorts(m_packetSerial, m_base.packetSerial); };
+	m_packetSerial = packetSerial;
+	for (QComboBox *b : {m_serial, m_packetSerial}) {
+		b->setEditable(true);        /* For a port that no list has. */
+		b->setInsertPolicy(QComboBox::NoInsert);
+		b->setToolTip(tr("Choose a port, or type its name"));
+	}
 	m_baud = new QComboBox;
 	for (int b : {4800, 9600, 19200, 38400, 57600, 115200})
 		m_baud->addItem(QString::number(b), b);
 	m_baud->setCurrentIndex(qMax(0, m_baud->findData(s.baud)));
 	m_in = new QComboBox;
 	m_out = new QComboBox;
-	for (QComboBox *b : {m_serial, m_in, m_out}) {
+	m_packetIn = new QComboBox;
+	m_packetOut = new QComboBox;
+	for (QComboBox *b : {m_serial, m_in, m_out, m_packetSerial, m_packetIn, m_packetOut}) {
 		/* Sound device names can be very long. */
 		b->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		b->setMinimumContentsLength(20);
 	}
-	fillPorts();
-	for (QComboBox *b : {m_in, m_out})
+	fillPorts(m_serial, m_base.serialPort);
+	fillPorts(m_packetSerial, m_base.packetSerial);
+	for (QComboBox *b : {m_in, m_out, m_packetIn, m_packetOut})
 		b->addItem(tr("Looking\u2026"));
 
 	m_drive = new QSpinBox;
@@ -126,11 +137,35 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_drive->setButtonSymbols(QAbstractSpinBox::NoButtons);
 	m_drive->setValue(s.drive);
 	m_modem = new QComboBox;             /* In the order of Settings::Modem. */
-	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("Data2G"), tr("VARA HF (untested, not supported)")});
+	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("Data2G"), tr("VARA HF (untested, not supported)"),
+			   tr("Packet (AX.25), through Dire Wolf")});
 	m_modem->setCurrentIndex(int(s.modem));
 	m_mercury = new QComboBox;
 	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
 	m_mercury->setCurrentIndex(s.runMercury ? 0 : 1);
+	m_direwolf = new QComboBox;
+	m_direwolf->addItems({tr("Let Post73 start it"), tr("Already running")});
+	m_direwolf->setCurrentIndex(s.runDirewolf ? 0 : 1);
+	m_packetPtt = new QComboBox;         /* In the order of Settings::PacketPtt. */
+	m_packetPtt->addItems({tr("By sound (VOX or SignaLink)"), tr("Serial port, RTS (Digirig and others)"),
+			       tr("Serial port, DTR")});
+#ifndef Q_OS_WIN
+	/* On Windows, ending Dire Wolf in the middle of a packet would leave such a radio keyed. */
+	m_packetPtt->addItem(tr("USB sound device (CM108)"));
+#endif
+	m_packetPtt->setCurrentIndex(qMin(int(s.packetPtt), m_packetPtt->count() - 1));
+	m_packetBaud = new QComboBox;
+	for (int b : {1200, 9600})
+		m_packetBaud->addItem(tr("%1 baud").arg(b), b);
+	m_packetBaud->setCurrentIndex(qMax(0, m_packetBaud->findData(s.packetBaud)));
+	m_packetDelay = new QSpinBox;
+	m_packetDelay->setRange(50, 2000);
+	m_packetDelay->setSingleStep(50);
+	m_packetDelay->setSuffix(tr(" ms"));
+	m_packetDelay->setButtonSymbols(QAbstractSpinBox::NoButtons);
+	m_packetDelay->setToolTip(tr("How long Dire Wolf waits after it keys the radio. Try 500 if the gateway "
+				     "doesn't answer, because handhelds and VOX can be slow to start sending."));
+	m_packetDelay->setValue(s.packetDelay);
 	m_modemHost = new QLineEdit(s.modemHost);
 	m_modemPort = new QSpinBox;
 	m_modemPort->setRange(1, 65534);
@@ -187,6 +222,15 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(heading(tr("Modem")));
 	form->addRow(tr("&Modem"), m_modem);
 	form->addRow(tr("Mercury"), m_mercury);
+	form->addRow(tr("Dire &Wolf"), m_direwolf);
+	form->addRow(tr("Program"), programBox());
+	form->addRow(tr("Sound from the radio"), m_packetIn);
+	form->addRow(tr("Sound to the radio"), m_packetOut);
+	form->addRow(tr("&Key the radio"), m_packetPtt);
+	form->addRow(tr("Port that keys the radio"), m_packetSerial);
+	form->addRow(tr("Packet &speed"), m_packetBaud);
+	form->addRow(tr("Transmit &delay"), m_packetDelay);
+	m_packetRows = {m_direwolf, m_programBox, m_packetIn, m_packetOut, m_packetPtt, m_packetSerial, m_packetBaud, m_packetDelay};
 	form->addRow(tr("Modem's address and port"), m_modemAddress);
 	m_modemHint = hint(QString());
 	m_modemHint->setMinimumHeight(72);
@@ -259,10 +303,28 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	connect(m_radio, &QComboBox::currentIndexChanged, this, &SettingsDialog::radioChanged);
 	connect(m_modem, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(m_mercury, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
+	connect(m_modem, &QComboBox::currentIndexChanged, this, [this, before = packet()]() mutable {
+		/* Dire Wolf is at another address than the modems with VARA's interface. */
+		if (std::exchange(before, packet()) == packet())
+			return;
+		m_modemHost->setText(packet() ? m_base.packetHost : m_base.modemHost);
+		m_modemPort->setValue(packet() ? m_base.packetPort : m_base.modemPort);
+	});
+	if (packet()) {
+		m_modemHost->setText(s.packetHost);
+		m_modemPort->setValue(s.packetPort);
+	}
+	connect(m_direwolf, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
+	connect(m_packetPtt, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(&m_list, &QProcess::finished, this, [this] {
 		const Devices::Audio a = Devices::parseAudio(QString::fromUtf8(m_list.readAllStandardOutput()));
 		fill(m_in, a.inputs, m_base.audioIn, m_base.audioInName);
 		fill(m_out, a.outputs, m_base.audioOut, m_base.audioOutName);
+#ifdef Q_OS_WIN
+		const Devices::Audio d = Devices::forDirewolf(a);
+		fill(m_packetIn, d.inputs, m_base.packetIn, m_base.packetInName);
+		fill(m_packetOut, d.outputs, m_base.packetOut, m_base.packetOutName);
+#endif
 	});
 	connect(m_ok, &QPushButton::clicked, this, &SettingsDialog::next);
 	connect(m_back, &QPushButton::clicked, this, [this] { showStep(Step(m_step - 1)); });
@@ -452,6 +514,15 @@ void SettingsDialog::next()
 void SettingsDialog::showModem(bool up, const QString &problem)
 {
 	m_up = up;
+	if (up && packet()) {
+		m_stateText->setText(tr("Dire Wolf is running"));
+		m_freqText->setText(tr("You tune the radio yourself"));
+		m_checkHint->setText(
+			tr("Tune the radio to a packet frequency near you. Each time Dire Wolf hears a packet, you'll "
+			   "see how loud it was. Adjust the radio's volume or your computer's input until the level "
+			   "is good. Post73 won't transmit."));
+		return;
+	}
 	if (up) {
 		m_stateText->setText(tr("Connected"));
 		m_checkHint->setText(
@@ -471,24 +542,48 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
 void SettingsDialog::showLevel(const QString &words)
 {
-	if (modem() != Settings::Modem::Ardop)
+	if (modem() != Settings::Modem::Ardop && !packet())
 		m_levelText->setText(tr("Not shown with %1").arg(settings().modemName()));
 	else
 		m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words);
 }
 
+void SettingsDialog::showPacketRows()
+{
+	const bool shown = packet() && (m_step == Everything || m_step == Radio);
+	for (QWidget *w : m_packetRows)
+		m_form->setRowVisible(w, shown && runsDirewolf());
+	m_form->setRowVisible(m_direwolf, shown);
+	m_form->setRowVisible(m_packetBaud, shown);       /* The gateway list goes by it too. */
+	m_form->setRowVisible(m_packetSerial, shown && runsDirewolf()
+			      && (packetPtt() == Settings::PacketPtt::Rts || packetPtt() == Settings::PacketPtt::Dtr));
+}
+
 void SettingsDialog::showModemChoice()
 {
+	showPacketRows();
 	const bool all = m_step == Everything, ardop = modem() == Settings::Modem::Ardop;
 	m_form->setRowVisible(m_mercury, all && modem() == Settings::Modem::Mercury);
-	m_form->setRowVisible(m_modemAddress, all && !ardop && !runsMercury());
+	m_form->setRowVisible(m_modemAddress, all && !ardop && !runsMercury() && !runsDirewolf());
 	m_form->setRowVisible(m_modemHint, all && !ardop);
 	m_form->setRowVisible(m_drive, ardop && (all || m_step == Radio));
 	m_form->setRowVisible(m_record, all && ardop);
 	m_form->setRowVisible(m_debugLog, all && ardop);
 	const QString common = radio() == Settings::Radio::Thetis
 		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
-	if (runsMercury())
+	if (packet()) {
+		const QString get = tr("<a href='https://github.com/wb2osz/direwolf/releases'>Download Dire Wolf</a>");
+		if (runsDirewolf() && Station::direwolf(settings()).isEmpty())
+			m_modemHint->setText(tr("Post73 couldn't find Dire Wolf. %1. If you already have it, choose Find "
+						"and show Post73 where it is.").arg(get));
+		else if (runsDirewolf())
+			m_modemHint->setText(tr("Packet is for local VHF and UHF gateways. Connect an FM radio through a "
+						"sound interface and tune it yourself. The gateway list only shows "
+						"gateways at the speed you choose."));
+		else
+			m_modemHint->setText(tr("In Dire Wolf, set up the radio's sound devices, PTT and speed. Its AGW "
+						"port is usually 8000. You tune the radio yourself."));
+	} else if (runsMercury())
 		m_modemHint->setText((Station::mercury().isEmpty()
 			? tr("Mercury isn't installed. "
 			     "<a href='https://github.com/Rhizomatica/mercury/releases'>Download Mercury</a>.")
@@ -513,14 +608,21 @@ void SettingsDialog::showModemChoice()
 void SettingsDialog::showRadio()
 {
 	showRadioRows();
-	if (m_form->isRowVisible(m_in))
+	if (m_form->isRowVisible(m_in) || m_form->isRowVisible(m_packetIn))
 		findDevices();
 	fit();
 }
 
 void SettingsDialog::showRadioRows()
 {
+	/* A packet radio has nothing to do with the one chosen here. */
+	for (int i : m_radioRows)
+		m_form->setRowVisible(i, !packet() && (m_step == Everything || m_step == Radio));
+	if (m_step == Radio)
+		m_form->setRowVisible(m_radioRows.first(), true);
 	showModemChoice();
+	if (packet())
+		return;
 	const bool sound = modem() == Settings::Modem::Ardop ? radio() != Settings::Radio::Thetis : runsMercury();
 	const bool flrig = radio() == Settings::Radio::Flrig, thetis = radio() == Settings::Radio::Thetis;
 	m_form->setRowVisible(m_address, thetis || flrig);
@@ -551,32 +653,78 @@ void SettingsDialog::showRadioRows()
 
 void SettingsDialog::findDevices()
 {
+#ifndef Q_OS_WIN
+	if (packet()) {
+		const Devices::Audio d = Devices::forDirewolf({});
+		fill(m_packetIn, d.inputs, m_base.packetIn, m_base.packetInName);
+		fill(m_packetOut, d.outputs, m_base.packetOut, m_base.packetOutName);
+		return;
+	}
+#endif
 	if (m_list.state() == QProcess::NotRunning && m_in->currentData().isNull())
 		m_list.start(Station::program("ardopb"), {"--list-devices"});
 }
 
 /* What is chosen or typed stays, whether or not it is there now. */
-void SettingsDialog::fillPorts()
+void SettingsDialog::fillPorts(QComboBox *box, const QString &saved)
 {
 	const QList<Devices::Item> ports = Devices::serialPorts();
-	QString keep = m_serial->count() || !m_serial->currentText().isEmpty() ? serialPort() : m_base.serialPort;
+	QString keep = box->count() || !box->currentText().isEmpty() ? serialPort(box) : saved;
 	if (keep.isEmpty() && ports.size() == 1)
 		keep = ports.first().id;
-	m_serial->clear();
+	box->clear();
 	for (const Devices::Item &i : ports)
-		m_serial->addItem(i.name, i.id);
-	m_serial->lineEdit()->setPlaceholderText(ports.isEmpty() ? tr("No ports found. Type a name")
+		box->addItem(i.name, i.id);
+	box->lineEdit()->setPlaceholderText(ports.isEmpty() ? tr("No ports found. Type a name")
 								 : tr("Choose one, or type its name"));
-	const int at = m_serial->findData(keep, Qt::UserRole, Qt::MatchFixedString);
-	m_serial->setCurrentIndex(at);
+	const int at = box->findData(keep, Qt::UserRole, Qt::MatchFixedString);
+	box->setCurrentIndex(at);
 	if (at < 0)
-		m_serial->setEditText(keep);
+		box->setEditText(keep);
 }
 
-QString SettingsDialog::serialPort() const
+QString SettingsDialog::serialPort(const QComboBox *box)
 {
-	const int at = m_serial->findText(m_serial->currentText());
-	return at < 0 ? Devices::typedPort(m_serial->currentText()) : m_serial->itemData(at).toString();
+	const int at = box->findText(box->currentText());
+	return at < 0 ? Devices::typedPort(box->currentText()) : box->itemData(at).toString();
+}
+
+QWidget *SettingsDialog::programBox()
+{
+	m_programBox = new QWidget;
+	m_program = new QLineEdit;
+	m_program->setReadOnly(true);
+	m_program->setPlaceholderText(tr("Not found"));
+	m_program->setText(QDir::toNativeSeparators(Station::direwolf(m_base)));
+	auto *find = new QPushButton(tr("Find\u2026"));
+	find->setAutoDefault(false);
+	auto *l = new QHBoxLayout(m_programBox);
+	l->setContentsMargins(0, 0, 0, 0);
+	l->addWidget(m_program, 1);
+	l->addWidget(find);
+	m_programBox->setMinimumHeight(m_program->sizeHint().height());
+	connect(find, &QPushButton::clicked, this, [this] {
+#ifdef Q_OS_WIN
+		const QString kind = tr("Dire Wolf (direwolf.exe)");
+#else
+		const QString kind;
+#endif
+		const QString file = QFileDialog::getOpenFileName(this, tr("Where is Dire Wolf?"),
+			m_program->text().isEmpty() ? QDir::homePath() : QFileInfo(m_program->text()).path(), kind);
+		if (file.isEmpty())
+			return;
+		m_program->setText(QDir::toNativeSeparators(file));
+		showRadio();
+	});
+	return m_programBox;
+}
+
+/* Empty while it's the one Post73 finds by itself, so that a newer one is found too. */
+QString SettingsDialog::direwolfProgram() const
+{
+	const QString file = QDir::fromNativeSeparators(m_program->text());
+	Settings usual;
+	return file.isEmpty() ? m_base.direwolfPath : file == Station::direwolf(usual) ? QString() : file;
 }
 
 Settings SettingsDialog::settings() const
@@ -590,8 +738,14 @@ Settings SettingsDialog::settings() const
 	s.debugLog = m_debugLog->isChecked();
 	s.modem = modem();
 	s.runMercury = m_mercury->currentIndex() == 0;
-	s.modemHost = m_modemHost->text().trimmed();
-	s.modemPort = m_modemPort->value();
+	(packet() ? s.packetHost : s.modemHost) = m_modemHost->text().trimmed();
+	(packet() ? s.packetPort : s.modemPort) = m_modemPort->value();
+	s.runDirewolf = m_direwolf->currentIndex() == 0;
+	s.direwolfPath = direwolfProgram();
+	s.packetPtt = packetPtt();
+	s.packetSerial = serialPort(m_packetSerial);
+	s.packetBaud = m_packetBaud->currentData().toInt();
+	s.packetDelay = m_packetDelay->value();
 	s.tryNext = m_tryNext->isChecked();
 	s.anyBand = m_anyBand->currentIndex() == 1;
 	s.tryBands.clear();
@@ -611,18 +765,20 @@ Settings SettingsDialog::settings() const
 		s.flrigHost = m_host->text().trimmed();
 		s.flrigPort = m_port->value();
 	} else {
-		s.serialPort = serialPort();
+		s.serialPort = serialPort(m_serial);
 		s.baud = m_baud->currentData().toInt();
 	}
 	/* Kept as they were if the list has not arrived. */
-	if (!m_in->currentData().isNull() && m_in->currentData().toString() != s.audioIn) {
-		s.audioIn = m_in->currentData().toString();
-		s.audioInName = m_in->currentText();
-	}
-	if (!m_out->currentData().isNull() && m_out->currentData().toString() != s.audioOut) {
-		s.audioOut = m_out->currentData().toString();
-		s.audioOutName = m_out->currentText();
-	}
+	const auto keep = [](const QComboBox *box, QString *id, QString *name) {
+		if (box->currentData().isNull() || box->currentData().toString() == *id)
+			return;
+		*id = box->currentData().toString();
+		*name = box->currentText();
+	};
+	keep(m_in, &s.audioIn, &s.audioInName);
+	keep(m_out, &s.audioOut, &s.audioOutName);
+	keep(m_packetIn, &s.packetIn, &s.packetInName);
+	keep(m_packetOut, &s.packetOut, &s.packetOutName);
 	return s;
 }
 
@@ -639,8 +795,38 @@ QString SettingsDialog::stationProblem(const Settings &s, QWidget **where) const
 	return {};
 }
 
+QString SettingsDialog::packetProblem(const Settings &s, QWidget **where) const
+{
+	if (!s.startsDirewolf()) {
+		if (!s.packetHost.isEmpty() && !s.packetHost.contains(' '))
+			return {};
+		*where = m_form->isRowVisible(m_modemAddress) ? m_modemHost : static_cast<QWidget *>(m_direwolf);
+		return tr("Enter the address of the computer running Dire Wolf. If it's this one, use 127.0.0.1.");
+	}
+	if (Station::direwolf(s).isEmpty()) {
+		*where = m_programBox;
+		return tr("Post73 couldn't find Dire Wolf. Install it, choose Find to show Post73 where it is, "
+			  "or choose ARDOP.");
+	}
+	if (s.packetIn.isEmpty()) {
+		*where = m_packetIn;
+		return tr("Choose the input device for audio from your radio.");
+	}
+	if (s.packetOut.isEmpty()) {
+		*where = m_packetOut;
+		return tr("Choose the output device for audio to your radio.");
+	}
+	if (s.packetSerialPtt() && s.packetSerial.isEmpty()) {
+		*where = m_packetSerial;
+		return tr("Choose the port that keys the radio.");
+	}
+	return {};
+}
+
 QString SettingsDialog::radioProblem(const Settings &s, QWidget **where) const
 {
+	if (s.packet())
+		return packetProblem(s, where);
 	const QString address = tr("Enter the address of the computer running "
 				   "%1. If it's this one, use 127.0.0.1.");
 	const QString host = m_host->text().trimmed();
