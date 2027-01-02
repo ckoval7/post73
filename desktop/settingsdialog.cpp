@@ -1041,7 +1041,7 @@ QString SettingsDialog::radioProblem(const Settings &s, QWidget **where) const
 		return thetis ? forMercury : tr("Choose the output device for audio to your radio.");
 	}
 	for (Settings::Modem m : on)
-		if (const QString wrong = modemProblem(s, m, where); *where)
+		if (const QString wrong = modemProblem(s, m, where); !wrong.isEmpty())
 			return wrong;
 	return {};
 }
@@ -1053,13 +1053,13 @@ bool SettingsDialog::check()
 	QWidget *where = nullptr;
 	if (m_step == Everything || m_step == You)
 		wrong = stationProblem(s, &where);
-	if (!where && (m_step == Everything || m_step == Radio))
+	if (wrong.isEmpty() && (m_step == Everything || m_step == Radio))
 		wrong = radioProblem(s, &where);
-	if (!where && m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
+	if (wrong.isEmpty() && m_step == Everything && s.tryNext && s.anyBand && s.tryBands.isEmpty()) {
 		wrong = tr("Choose at least one band to step through.");
 		where = m_bandBox;
 	}
-	if (!where)
+	if (wrong.isEmpty())
 		return true;
 	for (int i = 0; i < m_tabs->count(); i++)
 		if (m_tabs->widget(i)->isAncestorOf(where))
