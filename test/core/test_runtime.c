@@ -334,6 +334,41 @@ static double noise(double rms)
 	return rms * (sum - 6.0);
 }
 
+/* @p rx hears @p seconds of a steady signal @p width Hz wide, centred on
+ * 1500 Hz, in noise. Each of its tones is at @p level. */
+static void hear_steady(ardop_runtime *rx, int width, double level, int seconds)
+{
+	int16_t buf[1200];
+	for (int i = 0; i < seconds * 10; i++) {
+		for (int k = 0; k < 1200; k++) {
+			double t = (double)(i * 1200 + k) / 12000.0;
+			double v = noise(1400);
+			for (int f = -width / 2; f <= width / 2; f += 10)
+				v += level * sin(2 * 3.14159265 * (1500 + f) * t
+						 + 0.01 * f * f);
+			buf[k] = (int16_t)fmax(-32000, fmin(32000, v));
+		}
+		ardop_runtime_rx(rx, buf, 1200, g_now);
+		g_now += 1200;
+	}
+}
+
+/* A signal of another mode, as wide as the bandwidth that is set, is busy. */
+static void test_runtime_signal_as_wide_as_arqbw_is_busy(void **state)
+{
+	(void)state;
+
+	static ardop_runtime rt;
+	struct capture cap;
+	setup(&rt, &cap, "N0AAA", true);
+	rt.link.bw_setting = ARDOP_ARQ_BW_500_MAX;
+
+	hear_steady(&rt, 500, 0, 3);
+	assert_false(cap.busy);
+	hear_steady(&rt, 500, 1100, 3);
+	assert_true(cap.busy);
+}
+
 /* @p rx hears @p tx at @p level of full scale for @p seconds, in noise. */
 static void hear_weakly(ardop_runtime *tx, ardop_runtime *rx, double level,
 			int seconds)
@@ -517,6 +552,7 @@ int main(void)
 		cmocka_unit_test(test_runtime_fec_broadcast),
 		cmocka_unit_test(test_runtime_busy),
 		cmocka_unit_test(test_runtime_weak_frame_is_busy),
+		cmocka_unit_test(test_runtime_signal_as_wide_as_arqbw_is_busy),
 		cmocka_unit_test(test_runtime_telemetry),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);

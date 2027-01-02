@@ -339,18 +339,12 @@ bool ardop_runtime_init(ardop_runtime *rt, const int *rslens, int n_rs)
 	return true;
 }
 
-/* Map the link's ARQ bandwidth setting to the busy detector's Hz + enum. The
- * low two bits of the setting select the width (200/500/1000/2000), FORCED and
- * MAX sharing a width. */
-static void busy_bandwidth(const ardop_link *l, int *hz, ardop_bandwidth *bw)
-{
-	static const int kHz[4] = {200, 500, 1000, 2000};
-	static const ardop_bandwidth kBw[4] = {ARDOP_BW_200, ARDOP_BW_500,
-					       ARDOP_BW_1000, ARDOP_BW_2000};
-	int idx = (int)l->bw_setting & 3;
-	*hz = kHz[idx];
-	*bw = kBw[idx];
-}
+/* The busy detector listens this wide whatever the ARQ bandwidth is set to. Its
+ * idea of the channel's noise is the quietest part of what it listens to, so
+ * across 500 Hz a signal 500 Hz wide has nothing quieter beside it and passes for
+ * noise. And hosts such as Pat set the bandwidth just before they call, too late
+ * to listen any wider. */
+#define BUSY_LISTEN_HZ 2000
 
 static void set_busy(ardop_runtime *rt, bool busy)
 {
@@ -400,11 +394,9 @@ static void feed_busy(ardop_runtime *rt, const int16_t *samples, size_t n,
 			break;
 
 		rt->busy_accum_len = 0;
-		int hz;
-		ardop_bandwidth bw;
-		busy_bandwidth(&rt->link, &hz, &bw);
 		set_busy(rt, ardop_busy_analyze(&rt->busy, rt->busy_window,
-						rt->busy_accum, hz, bw,
+						rt->busy_accum, BUSY_LISTEN_HZ,
+						ARDOP_BW_2000,
 						rt->demod.tuning_range,
 						rt->busy_det,
 						(uint32_t)(now_samples / 12)));
