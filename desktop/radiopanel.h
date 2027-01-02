@@ -5,6 +5,7 @@
 #include <QList>
 #include <QLabel>
 #include <QPushButton>
+#include <QToolButton>
 #include <QWidget>
 
 #include "gateways.h"
@@ -30,7 +31,9 @@ public:
 	explicit RadioPanel(QWidget *parent = nullptr);
 
 	Waterfall *waterfall() const { return m_waterfall; }
-	void setRadio(const QString &text);
+	/** The menu to switch modems with, and what it says: the one in use. */
+	void setModemMenu(QMenu *m) { m_modem->setMenu(m); }
+	void setRadio(const QString &modem, const QString &radio);
 	void setFrequency(quint64 hz);
 	void setLevel(float rms, float peak);
 	void setPacketLevel(int level);    /**< As Dire Wolf gives it, once for each packet. */
@@ -70,6 +73,7 @@ private:
 	int m_leastHeight = 0;      /* Before anything has grown. */
 	double m_scale = 0;
 	QComboBox *m_gateway, *m_what;
+	QToolButton *m_modem;
 	QPushButton *m_connect, *m_find, *m_skip;
 	QList<Gateway> m_gateways;
 	Session m_session = Session::None;

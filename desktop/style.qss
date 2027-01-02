@@ -69,6 +69,12 @@ QSplitter::handle:vertical { height: 1px; }
 #radioPanel { background: #f4f6f8; }
 #panelSplit::handle:vertical { height: 9px; background: #f4f6f8; border-top: 1px solid #c3ccd4; image: url(:/icons/grip.svg); }
 #panelSplit::handle:vertical:hover { background: #d9e6f4; }
+#modem { background: #ffffff; border: 1px solid #aab4be; padding: 3px 22px 3px 8px; font-size: 13px; }
+#modem:hover { background: #f4f8fc; border-color: #7d8a96; }
+#modem:focus { border: 1px solid #1b5a9e; }
+#modem:disabled { background: #f4f6f8; border-color: #cfd6dd; }
+#modem::menu-indicator { image: url(:/icons/down.svg); width: 12px; height: 12px;
+  subcontrol-origin: padding; subcontrol-position: center right; right: 6px; }
 #activity { background: #d9e6f4; border-left: 4px solid #1b5a9e; border-radius: 3px; }
 #activity[connected="true"] { background: #dcefe3; border-left: 4px solid #2f8a57; }
 QStatusBar { background: #e6eaee; border-top: 1px solid #d5dbe1; color: #3a434c; }
@@ -83,6 +89,9 @@ QTreeView { background: #ffffff; border: 1px solid #c3ccd4; outline: 0; color: #
   selection-background-color: #d9e6f4; selection-color: #1d2329; }
 QTreeView::item { min-height: 28px; }
 QTreeView::item:selected { background: #d9e6f4; color: #1d2329; }
+#modems { background: #ffffff; border: 1px solid #c3ccd4; outline: 0; color: #1d2329; }
+#modems::item { min-height: 32px; }
+#modems::item:selected { background: #d9e6f4; color: #1d2329; }
 QDateTimeEdit { min-height: 32px; padding: 0 9px; background: #ffffff; color: #1d2329;
   border: 1px solid #aab4be; border-radius: 4px; }
 QDateTimeEdit::drop-down { border: 0; width: 26px; }

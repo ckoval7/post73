@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
  * SPDX-License-Identifier: MIT */
 #pragma once
+#include <QDeadlineTimer>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
@@ -59,9 +60,14 @@ private:
 	void connectTelemetry();
 
 	/* Settings. */
-	void editSettings(bool guided);
+	void editSettings(bool guided, bool modems = false);
 	void useSettings(const SettingsDialog &d);
 	void applySettings();
+	/** Once the modem has had time to send its ID after a session. */
+	void applyWhenQuiet();
+	void showRadioNames();
+	void fillModemMenu();
+	void switchModem(Settings::Modem m);
 	void reloadPat();
 
 	/* Radio. */
@@ -101,7 +107,7 @@ private:
 	QSplitter *m_split;         /* Mail above, the radio panel below. */
 	ResultStrip *m_strip = new ResultStrip;
 	StationStatus *m_status;
-	QMenu *m_messageMenu, *m_moveMenu;
+	QMenu *m_messageMenu, *m_moveMenu, *m_modemMenu;
 	QAction *m_write, *m_form, *m_book;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
 		*m_printAct = nullptr, *m_addSender;
@@ -119,4 +125,6 @@ private:
 	bool m_reloadLater = false;  /* Pat has settings to read once the session is over. */
 	bool m_reloadWhenQuiet = false;   /* The same, once Pat has answered everything. */
 	bool m_applyLater = false;   /* The settings changed while it ran. */
+	QTimer m_applyTimer;
+	QDeadlineTimer m_idUntil {0};   /* The modem may still have its ID to send. */
 };

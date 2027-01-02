@@ -131,6 +131,11 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	m_freq->setObjectName("frequency");
 	m_radio = new QLabel;
 	m_radio->setProperty("role", "caption");
+	m_modem = new QToolButton;
+	m_modem->setObjectName("modem");
+	m_modem->setPopupMode(QToolButton::InstantPopup);
+	m_modem->setToolTip(tr("Switch to another modem"));
+	m_modem->setFocusPolicy(Qt::TabFocus);
 	m_bar = new LevelBar(this);
 	m_bar->setAccessibleName(tr("Receive level"));
 	m_levelText = new QLabel;
@@ -144,7 +149,11 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	auto *middle = new QVBoxLayout;
 	middle->setSpacing(8);
 	middle->addWidget(m_freq);
-	middle->addWidget(m_radio);
+	auto *radio = new QHBoxLayout;
+	radio->setSpacing(8);
+	radio->addWidget(m_modem);
+	radio->addWidget(m_radio, 1);
+	middle->addLayout(radio);
 	middle->addLayout(level);
 	middle->addWidget(m_levelText);
 	auto *reports = new QGridLayout;
@@ -273,7 +282,12 @@ RadioPanel::RadioPanel(QWidget *parent) : QWidget(parent)
 	setSession(Session::None, false);
 }
 
-void RadioPanel::setRadio(const QString &text) { m_radio->setText(text); }
+void RadioPanel::setRadio(const QString &modem, const QString &radio)
+{
+	m_modem->setText(modem);
+	m_modem->setAccessibleName(tr("Modem: %1").arg(modem));
+	m_radio->setText(radio);
+}
 
 void RadioPanel::setFrequency(quint64 hz)
 {
@@ -369,6 +383,7 @@ void RadioPanel::setSession(Session s, bool canConnect, bool internet)
 	m_connect->setText(button);
 	m_connect->setEnabled(!idle || canConnect);
 	m_gateway->setEnabled(idle);
+	m_modem->setEnabled(idle);
 	m_what->setEnabled(idle);
 	m_find->setEnabled(idle);
 }

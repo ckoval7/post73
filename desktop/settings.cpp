@@ -9,6 +9,8 @@
 #include <QObject>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <algorithm>
+#include <utility>
 
 namespace {
 QString g_dir;
@@ -22,6 +24,18 @@ QString quoted(QString s)
 {
 	s.remove('\r').remove('\n');
 	return '"' + s.replace('"', "\"\"") + '"';
+}
+
+void read(const QJsonObject &o, const QString &key, Settings::Address *a)
+{
+	a->host = o[key + "_host"].toString(a->host);
+	a->port = o[key + "_port"].toInt(a->port);
+}
+
+void write(QJsonObject *o, const QString &key, const Settings::Address &a)
+{
+	(*o)[key + "_host"] = a.host;
+	(*o)[key + "_port"] = a.port;
 }
 }
 
@@ -66,12 +80,23 @@ Settings Settings::load()
 	s.radio = radio < 0 ? Radio::Thetis : Radio(radio);
 	s.modem = Modem(qMax(0, int(kModemKeys.indexOf(o["modem"].toString()))));
 	s.runMercury = o["run_mercury"].toBool(s.runMercury);
-	s.modemHost = o["modem_host"].toString(s.modemHost);
-	s.modemPort = o["modem_port"].toInt(s.modemPort);
+	/* Up to 0.6.0 there was one address for these three, and only one modem to use. */
+	for (auto [key, at] : {std::pair("mercury", &s.mercuryAt), std::pair("data2g", &s.data2gAt), std::pair("vara", &s.varaAt)}) {
+		if (s.modemKey() == key)
+			read(o, "modem", at);
+		read(o, key, at);
+	}
+	if (o.contains("modems"))
+		s.modems.clear();
+	else
+		s.modems << s.modem;
+	for (const QJsonValue &key : o["modems"].toArray())
+		if (const qsizetype i = kModemKeys.indexOf(key.toString()); i >= 0)
+			s.modems << Modem(i);
+	s.checkModems();
 	s.runDirewolf = o["run_direwolf"].toBool(s.runDirewolf);
 	s.direwolfPath = o["direwolf_path"].toString();
-	s.packetHost = o["packet_host"].toString(s.packetHost);
-	s.packetPort = o["packet_port"].toInt(s.packetPort);
+	read(o, "packet", &s.packetAt);
 	s.packetIn = o["packet_in"].toString();
 	s.packetOut = o["packet_out"].toString();
 	s.packetInName = o["packet_in_name"].toString();
@@ -116,12 +141,8 @@ void Settings::save() const
 		{"radio", kRadioKeys[int(radio)]},
 		{"modem", modemKey()},
 		{"run_mercury", runMercury},
-		{"modem_host", modemHost},
-		{"modem_port", modemPort},
 		{"run_direwolf", runDirewolf},
 		{"direwolf_path", direwolfPath},
-		{"packet_host", packetHost},
-		{"packet_port", packetPort},
 		{"packet_in", packetIn},
 		{"packet_out", packetOut},
 		{"packet_in_name", packetInName},
@@ -154,6 +175,14 @@ void Settings::save() const
 		{"try_calls", tryCalls},
 		{"try_km", tryKm},
 	};
+	QJsonArray on;
+	for (Modem m : modems)
+		on << kModemKeys[int(m)];
+	o["modems"] = on;
+	write(&o, "mercury", mercuryAt);
+	write(&o, "data2g", data2gAt);
+	write(&o, "vara", varaAt);
+	write(&o, "packet", packetAt);
 	/* Left out as a rule, so that a later version can use another address. */
 	if (updateUrl != Settings().updateUrl)
 		o["update_url"] = updateUrl;
@@ -174,6 +203,37 @@ bool Settings::validLocator(const QString &s)
 }
 
 QString Settings::modemKey() const { return kModemKeys[int(modem)]; }
+
+void Settings::checkModems()
+{
+	std::sort(modems.begin(), modems.end());
+	modems.erase(std::unique(modems.begin(), modems.end()), modems.end());
+	if (modems.isEmpty())
+		modems << Modem::Ardop;
+	if (!modems.contains(modem))
+		modem = modems.first();
+}
+
+Settings::Address Settings::modemAddress() const
+{
+	switch (modem) {
+	case Modem::Ardop: break;
+	case Modem::Mercury: return mercuryAt;
+	case Modem::Data2G: return data2gAt;
+	case Modem::Vara: return varaAt;
+	case Modem::Packet: return packetAt;
+	}
+	return {};
+}
+
+QString Settings::modemTitle(Modem m)
+{
+	if (m == Modem::Packet)
+		return QObject::tr("Packet");
+	Settings s;
+	s.modem = m;
+	return s.modemName();
+}
 
 QString Settings::modemName() const
 {

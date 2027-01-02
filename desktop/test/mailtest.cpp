@@ -405,6 +405,7 @@ static void testPacketSettings()
 	Settings s;
 	s.callsign = "N0CALL-7";
 	s.modem = Settings::Modem::Packet;
+	s.modems << s.modem;
 	s.packetIn = "Microphone (USB \"Audio\" CODEC";
 	s.packetOut = "plughw:CARD=CODEC,DEV=0";
 	s.packetPtt = Settings::PacketPtt::Rts;
@@ -422,6 +423,34 @@ static void testPacketSettings()
 	const Settings back = Settings::load();
 	CHECK(back.packet() && back.packetSerial == "COM12" && back.packetBaud == 9600 && back.packetDelay == 500);
 	CHECK(back.packetIn == s.packetIn && back.packetPtt == Settings::PacketPtt::Vox && back.startsDirewolf());
+}
+
+static void testModems()
+{
+	using Modem = Settings::Modem;
+	const auto read = [](const char *json) {
+		Files::write(Files::path("settings.json"), QJsonDocument::fromJson(json));
+		return Settings::load();
+	};
+	/* Someone new, and settings from before modems could be turned on and off. */
+	CHECK(read("{}").modem == Modem::Ardop && read("{}").modems == QList {Modem::Ardop});
+	Settings s = read(R"({"modem": "data2g", "modem_host": "10.0.0.2", "modem_port": 8400, "packet_port": 8001})");
+	CHECK(s.modem == Modem::Data2G && s.modems == QList({Modem::Ardop, Modem::Data2G}));
+	CHECK(s.data2gAt.host == "10.0.0.2" && s.data2gAt.port == 8400 && s.modemAddress().port == 8400);
+	CHECK(s.varaAt.host == "127.0.0.1" && s.mercuryAt.port == 8300 && s.packetAt.port == 8001);
+
+	/* Each keeps its own address, and ARDOP can be off. */
+	s.modems = {Modem::Packet, Modem::Vara};
+	s.modem = Modem::Packet;
+	s.varaAt.port = 8500;
+	s.save();
+	s = Settings::load();
+	CHECK(s.modem == Modem::Packet && s.modems == QList({Modem::Vara, Modem::Packet}));
+	CHECK(s.data2gAt.port == 8400 && s.varaAt.port == 8500 && s.modemAddress().port == 8001);
+
+	/* The one in use is always one that is on. */
+	CHECK(read(R"({"modem": "mercury", "modems": ["packet", "nonsense"]})").modem == Modem::Packet);
+	CHECK(read(R"({"modem": "mercury", "modems": []})").modem == Modem::Ardop);
 }
 
 /* As Pat lists them. */
@@ -489,6 +518,7 @@ int main(int argc, char **argv)
 	testVersion();
 	testUpdates();
 	testPacketSettings();
+	testModems();
 	testPacketGateways();
 	testAlsaDevices();
 

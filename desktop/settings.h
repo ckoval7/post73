@@ -3,6 +3,7 @@
 #pragma once
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QList>
 #include <QString>
 #include <QStringList>
 
@@ -24,17 +25,20 @@ struct Settings {
 	 *  speak VARA's interface, and have the radio's audio; the app tunes and keys.
 	 *  Packet is Dire Wolf, which also keys. Its radio is tuned by hand. */
 	enum class Modem { Ardop, Mercury, Data2G, Vara, Packet };
-	Modem modem = Modem::Ardop;
-	bool runMercury = true;             /**< Start it, rather than find it at modemHost. */
-	QString modemHost = QStringLiteral("127.0.0.1");
-	int modemPort = 8300;
+	Modem modem = Modem::Ardop;         /**< In use now. Always one of @ref modems. */
+	QList<Modem> modems {Modem::Ardop}; /**< To switch between. Never empty. */
+	struct Address {
+		QString host = QStringLiteral("127.0.0.1");
+		int port = 8300;
+	};
+	bool runMercury = true;             /**< Start it, rather than find it at mercuryAt. */
+	Address mercuryAt, data2gAt, varaAt;
 
 	/* Packet has an FM radio of its own, so none of this is shared with the others. */
 	enum class PacketPtt { Vox, Rts, Dtr, Cm108 };
-	bool runDirewolf = true;            /**< Start it, rather than find it at packetHost. */
+	bool runDirewolf = true;            /**< Start it, rather than find it at packetAt. */
 	QString direwolfPath;               /**< Empty to look in the usual places. */
-	QString packetHost = QStringLiteral("127.0.0.1");
-	int packetPort = 8000;              /**< Dire Wolf's AGWPORT. */
+	Address packetAt {QStringLiteral("127.0.0.1"), 8000};   /**< Dire Wolf's AGWPORT. */
 	QString packetIn, packetOut;        /**< Sound devices, as Dire Wolf takes them. */
 	QString packetInName, packetOutName;
 	PacketPtt packetPtt = PacketPtt::Vox;
@@ -81,8 +85,14 @@ struct Settings {
 	bool packetSerialPtt() const { return packetPtt == PacketPtt::Rts || packetPtt == PacketPtt::Dtr; }
 	/** What Dire Wolf reads when Post73 starts it. @p agwPort is where Pat finds it. */
 	QString direwolfConfig(int agwPort) const;
-	/** A sound card is chosen here, for whichever modem this app starts. */
-	bool usesSound() const { return modem == Modem::Ardop ? radio != Radio::Thetis : startsMercury(); }
+	/** @p m takes audioIn and audioOut from here. Packet has its own. */
+	bool usesSound(Modem m) const { return m == Modem::Ardop ? radio != Radio::Thetis : m == Modem::Mercury && runMercury; }
+	/** Where the modem in use is, unless this app starts it. */
+	Address modemAddress() const;
+	/** Makes sure that @ref modem is one of @ref modems, and that there is one. */
+	void checkModems();
+	/** What the modem is called in menus, "Packet" for one. modemName() is the program. */
+	static QString modemTitle(Modem m);
 	QString modemName() const;
 	QString modemKey() const;          /**< "ardop", "mercury", "data2g", "vara" or "packet". */
 	QString radioName() const;          /**< "Icom over USB" and so on. */
