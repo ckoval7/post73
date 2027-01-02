@@ -27,7 +27,8 @@
  * @param ops  As ardop_backend_ma_open() filled it in.
  * @return The program's exit status.
  */
-int ardop_monitor_run(uint16_t port, ardop_runtime *rt, ardop_ma_backend *mb,
+int ardop_monitor_run(uint16_t port, ardop_runtime *rt,
+		      const ardop_ma_backend *mb,
 		      const ardop_platform_ops *ops);
 
 #endif /* ARDOP_SHELL_MONITOR_H_ */

@@ -483,7 +483,8 @@ void ardop_backend_ma_close(ardop_ma_backend *b)
 static void set_timing(ardop_ma_backend *b)
 {
 	/* What unkeying waits for is on the playback side. */
-	ma_uint32 period = 0, rate = 0;
+	ma_uint32 period = 0;
+	ma_uint32 rate = 0;
 	if (b->playback_started) {
 		period = b->playback.playback.internalPeriodSizeInFrames;
 		rate = b->playback.playback.internalSampleRate;

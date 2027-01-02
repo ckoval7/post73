@@ -13,7 +13,8 @@
  * @brief Listening beside another modem (see monitor.h).
  */
 
-int ardop_monitor_run(uint16_t port, ardop_runtime *rt, ardop_ma_backend *mb,
+int ardop_monitor_run(uint16_t port, ardop_runtime *rt,
+		      const ardop_ma_backend *mb,
 		      const ardop_platform_ops *ops)
 {
 	ardop_telemetry_tcp *tlm = ardop_telemetry_tcp_open(port);
