@@ -382,9 +382,9 @@ bool GatewayDialog::chosen(Gateway *g) const
 void GatewayDialog::setRadio(bool canConnect, const QString &why)
 {
 	m_canConnect = canConnect;
-	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>")
-				     : (m_settings.packet() ? tr("<b>Dire Wolf isn't running.</b> %1")
-							    : tr("<b>The radio isn't connected.</b> %1")).arg(why.toHtmlEscaped()));
+	const QString down = m_settings.packet() ? tr("<b>Dire Wolf isn't running.</b> %1")
+						 : tr("<b>The radio isn't connected.</b> %1");
+	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>") : down.arg(why.toHtmlEscaped()));
 	m_warning->setVisible(!canConnect);
 	/* A message about the list itself stays. */
 	if (m_model->rowCount() > 0)

@@ -117,5 +117,6 @@ private:
 	QString m_lastState, m_lastHeard;   /* In the log. */
 	int m_waiting = 0;          /* In the outbox. */
 	bool m_reloadLater = false;  /* Pat has settings to read once the session is over. */
+	bool m_reloadWhenQuiet = false;   /* The same, once Pat has answered everything. */
 	bool m_applyLater = false;   /* The settings changed while it ran. */
 };

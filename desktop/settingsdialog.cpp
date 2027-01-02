@@ -723,8 +723,9 @@ QWidget *SettingsDialog::programBox()
 QString SettingsDialog::direwolfProgram() const
 {
 	const QString file = QDir::fromNativeSeparators(m_program->text());
-	Settings usual;
-	return file.isEmpty() ? m_base.direwolfPath : file == Station::direwolf(usual) ? QString() : file;
+	if (file.isEmpty())
+		return m_base.direwolfPath;
+	return file == Station::direwolf(Settings()) ? QString() : file;
 }
 
 Settings SettingsDialog::settings() const

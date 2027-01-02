@@ -127,8 +127,13 @@ void Station::connectPat()
 			emit patFailed(tr("Can't find the mail program (pat). Reinstall Post73."));
 	});
 	connect(&m_pat, &QProcess::finished, this, [this] {
+		const bool again = std::exchange(m_patAgain, false);
 		if (!m_wanted)
 			return;
+		if (again) {
+			startPat();
+			return;
+		}
 		if (++m_patFailures == 3)
 			emit patFailed(tr("Pat keeps stopping. Check the log at %1")
 					       .arg(QDir::toNativeSeparators(Files::path("pat.log"))));
@@ -790,6 +795,19 @@ void Station::startPat()
 		    {"--config", Files::path("pat.json"), "--mbox", m_mailbox,
 		     "--log", Files::path("pat.log"), "--event-log", Files::path("pat-events.json"),
 		     "http"});
+}
+
+void Station::restartPat()
+{
+	if (!m_wanted)
+		return;
+	m_patRetry.stop();
+	if (m_pat.state() == QProcess::NotRunning) {
+		startPat();
+		return;
+	}
+	m_patAgain = true;
+	m_pat.kill();              /* finished() starts it again. */
 }
 
 void Station::stopModem()

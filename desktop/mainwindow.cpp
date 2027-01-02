@@ -289,7 +289,7 @@ void MainWindow::connectStation()
 		/* The modem went away during a session and is back. Pat has not
 		 * noticed and would wait for the rest of it forever. */
 		if (const SessionState &s = m_session->state(); s.answered && !s.internet && !s.idle())
-			m_pat->reload({});
+			m_station->restartPat();
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
 	connect(m_station, &Station::frequency, this, &MainWindow::onFrequency);
@@ -300,6 +300,10 @@ void MainWindow::connectStation()
 			QMessageBox::warning(this, windowTitle(), why);
 	});
 	connect(m_pat, &PatClient::readyChanged, this, &MainWindow::onPatReady);
+	connect(m_pat, &PatClient::becameQuiet, this, [this] {
+		if (std::exchange(m_reloadWhenQuiet, false))
+			reloadPat();
+	});
 	connect(m_pat, &PatClient::mailboxChanged, m_mail, &MailView::refresh);
 }
 
@@ -398,8 +402,8 @@ void MainWindow::applySettings()
 	m_mail->refresh();
 }
 
-/* Pat reads its settings only when told to. It cannot be told while a session
- * is running, because that ends the session. */
+/* Pat reads its settings when it starts. It is not restarted during a session, or
+ * while it is busy with something else such as saving a message. */
 void MainWindow::reloadPat()
 {
 	if (!m_session->state().idle() || !m_settings.complete()) {
@@ -407,7 +411,9 @@ void MainWindow::reloadPat()
 		return;
 	}
 	m_station->writePatConfig(m_settings);
-	m_pat->reload({});
+	m_reloadWhenQuiet = !m_pat->quiet();
+	if (!m_reloadWhenQuiet)
+		m_station->restartPat();
 }
 
 void MainWindow::closeEvent(QCloseEvent *e)

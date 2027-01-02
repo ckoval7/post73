@@ -61,11 +61,17 @@ public:
 	/** The person says they have tuned the radio here. For packet only. */
 	void tunedByHand(quint64 hz) { emit frequency(hz); }
 
-	/** Writes Pat's settings; the caller then asks Pat to reload. */
+	/** Writes Pat's settings. Pat reads them when it starts, so restartPat() follows. */
 	bool writePatConfig(const Settings &s);
 	/** Whether Pat answers other stations. Takes effect with writePatConfig(). */
 	void setAnswering(bool on) { m_answering = on; }
 	bool answering() const { return m_answering; }
+	/**
+	 * Ends Pat and starts it again. Pat can reload its settings by itself, but then it
+	 * may keep a connection to the modem, which takes only one: no call gets through
+	 * until Pat ends.
+	 */
+	void restartPat();
 	void setPassword(const QString &password);
 	bool hasPassword() const;
 
@@ -162,6 +168,7 @@ private:
 	QByteArray m_patLine;        /* Not finished yet. */
 	QStringList m_secrets;       /* Passwords, never to be logged. */
 	quint16 m_basePort = 0, m_patPort = 0;
+	bool m_patAgain = false;     /* Pat was ended to start it again. */
 	bool m_answering = false;    /* Never saved: each start of the app begins without. */
 	bool m_wanted = false, m_up = false;
 	QElapsedTimer m_modemSince;  /* Since it was started. */

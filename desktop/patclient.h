@@ -60,7 +60,8 @@ public:
 	void setRead(const QString &box, const QString &mid, bool read, const Reply &done);
 	void post(const MailMessage &m, const Reply &done);
 	void gateways(const QString &modem, bool download, const Reply &done);
-	void reload(const Reply &done);
+	/** Nothing asked of Pat is waiting for an answer, so it can be restarted. */
+	bool quiet() const { return m_waiting == 0; }
 
 	/* Winlink forms. The browser shows them, as Pat serves them, and Pat keeps
 	 * what was filled in under a key chosen here. */
@@ -81,6 +82,7 @@ public:
 
 signals:
 	void readyChanged(bool ready);
+	void becameQuiet();
 	void mailboxChanged();
 	/** remote is the kind of link and the station, as in "ardop:N0CALL". */
 	void status(bool connected, const QString &remote, bool listening);
@@ -93,11 +95,12 @@ signals:
 private:
 	static QString inBox(const QString &box, const QString &mid = {}, const QString &file = {});
 	QNetworkRequest request(const QString &path) const;
-	void finish(QNetworkReply *r, const Reply &done) const;
+	void finish(QNetworkReply *r, const Reply &done);
 	void onMessage(const QJsonObject &o);
 
 	QNetworkAccessManager m_net;
 	WebSocket m_ws;
 	QTimer m_retry;
 	quint16 m_port = 0;
+	int m_waiting = 0;         /* Requests without an answer yet. */
 };
