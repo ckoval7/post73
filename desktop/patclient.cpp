@@ -152,18 +152,19 @@ QString PatClient::inBox(const QString &box, const QString &mid, const QString &
 	return p;
 }
 
-void PatClient::finish(QNetworkReply *r, const Reply &done) const
+void PatClient::finish(QNetworkReply *r, const Reply &done)
 {
-	connect(r, &QNetworkReply::finished, this, [r, done] {
+	m_waiting++;
+	connect(r, &QNetworkReply::finished, this, [this, r, done] {
 		r->deleteLater();
 		const QByteArray body = r->readAll();
-		if (!done)
-			return;
-		if (r->error() == QNetworkReply::NoError)
+		if (done && r->error() == QNetworkReply::NoError)
 			done(true, body);
-		else
+		else if (done)
 			done(false, body.trimmed().isEmpty() ? r->errorString().toUtf8()
 							     : body.trimmed());
+		if (--m_waiting == 0)
+			emit becameQuiet();
 	});
 }
 
@@ -273,11 +274,6 @@ void PatClient::gateways(const QString &modem, bool download, const Reply &done)
 	}
 	finish(m_net.get(request("rmslist?mode=" + (modem == "vara" ? QStringLiteral("varahf") : modem)
 				 + (download ? "&force-download=true" : ""))), done);
-}
-
-void PatClient::reload(const Reply &done)
-{
-	finish(m_net.post(request("reload"), QByteArray()), done);
 }
 
 void PatClient::forms(const Reply &done) { finish(m_net.get(request("formcatalog")), done); }
