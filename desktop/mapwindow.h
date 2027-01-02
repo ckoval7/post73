@@ -59,6 +59,7 @@ private:
 	void showStations();
 	void showCalls();
 	void nameRadioBand();
+	void listBands();          /**< Those of the modem. */
 	void remember() const;
 	QPointF position(const Gateway &g, bool *known) const;
 	QString summary() const;

@@ -322,6 +322,16 @@ void RadioPanel::setLevel(float, float peak)
 	static_cast<LevelBar *>(m_bar)->set(std::clamp((m_shown + 80) / 80, 0.0f, 1.0f), m_barColour);
 }
 
+/* Dire Wolf wants about 50, and warns above 110. Here 50 is in the middle of what
+ * counts as good, and each packet is shown by itself. */
+void RadioPanel::setPacketLevel(int level)
+{
+	constexpr double kLoud = 110, kQuiet = 10;
+	const double at = std::log(std::max(level, 1) / kQuiet) / std::log(kLoud / kQuiet);
+	clearLevel();
+	setLevel(0, float(std::pow(10, (kQuietDb + at * (kLoudDb - kQuietDb)) / 20)));
+}
+
 void RadioPanel::setGateways(const GatewayLog &log, const QString &modem)
 {
 	const QList<Gateway> list = log.choices(modem);

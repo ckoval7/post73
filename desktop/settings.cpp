@@ -14,7 +14,15 @@ namespace {
 QString g_dir;
 bool g_isolated = false;
 const QStringList kRadioKeys {"thetis", "icom", "kenwood", "yaesu", "flrig"};   /* As Settings::Radio. */
-const QStringList kModemKeys {"ardop", "mercury", "data2g", "vara"};   /* As Settings::Modem. */
+const QStringList kModemKeys {"ardop", "mercury", "data2g", "vara", "packet"};   /* As Settings::Modem. */
+const QStringList kPttKeys {"vox", "rts", "dtr", "cm108"};   /* As Settings::PacketPtt. */
+
+/* Dire Wolf splits lines at spaces, and wants a quote doubled inside quotes. */
+QString quoted(QString s)
+{
+	s.remove('\r').remove('\n');
+	return '"' + s.replace('"', "\"\"") + '"';
+}
 }
 
 void Files::setDataDir(const QString &dir)
@@ -60,6 +68,18 @@ Settings Settings::load()
 	s.runMercury = o["run_mercury"].toBool(s.runMercury);
 	s.modemHost = o["modem_host"].toString(s.modemHost);
 	s.modemPort = o["modem_port"].toInt(s.modemPort);
+	s.runDirewolf = o["run_direwolf"].toBool(s.runDirewolf);
+	s.direwolfPath = o["direwolf_path"].toString();
+	s.packetHost = o["packet_host"].toString(s.packetHost);
+	s.packetPort = o["packet_port"].toInt(s.packetPort);
+	s.packetIn = o["packet_in"].toString();
+	s.packetOut = o["packet_out"].toString();
+	s.packetInName = o["packet_in_name"].toString();
+	s.packetOutName = o["packet_out_name"].toString();
+	s.packetPtt = PacketPtt(qMax(0, int(kPttKeys.indexOf(o["packet_ptt"].toString()))));
+	s.packetSerial = o["packet_serial"].toString();
+	s.packetBaud = o["packet_baud"].toInt() == 9600 ? 9600 : 1200;
+	s.packetDelay = qBound(50, o["packet_delay"].toInt(s.packetDelay), 2000);
 	s.audioIn = o["audio_in"].toString();
 	s.audioOut = o["audio_out"].toString();
 	s.audioInName = o["audio_in_name"].toString();
@@ -98,6 +118,18 @@ void Settings::save() const
 		{"run_mercury", runMercury},
 		{"modem_host", modemHost},
 		{"modem_port", modemPort},
+		{"run_direwolf", runDirewolf},
+		{"direwolf_path", direwolfPath},
+		{"packet_host", packetHost},
+		{"packet_port", packetPort},
+		{"packet_in", packetIn},
+		{"packet_out", packetOut},
+		{"packet_in_name", packetInName},
+		{"packet_out_name", packetOutName},
+		{"packet_ptt", kPttKeys[int(packetPtt)]},
+		{"packet_serial", packetSerial},
+		{"packet_baud", packetBaud},
+		{"packet_delay", packetDelay},
 		{"audio_in", audioIn},
 		{"audio_out", audioOut},
 		{"audio_in_name", audioInName},
@@ -150,6 +182,7 @@ QString Settings::modemName() const
 	case Modem::Mercury: return QStringLiteral("Mercury");
 	case Modem::Data2G: return QStringLiteral("Data2G");
 	case Modem::Vara: return QStringLiteral("VARA HF");
+	case Modem::Packet: return QStringLiteral("Dire Wolf");
 	}
 	return {};
 }
@@ -164,6 +197,26 @@ QString Settings::radioName() const
 	case Radio::Flrig: return QObject::tr("Radio through flrig");
 	}
 	return {};
+}
+
+QString Settings::direwolfConfig(int agwPort) const
+{
+	QStringList l {
+		"# Post73 writes this file each time it starts Dire Wolf, so changes made here are lost.",
+		"ADEVICE " + quoted(packetIn) + ' ' + quoted(packetOut),
+		"ARATE 48000",
+		"ACHANNELS 1",
+		"CHANNEL 0",
+		"MYCALL " + callsign,
+		QStringLiteral("MODEM %1").arg(packetBaud),
+		QStringLiteral("TXDELAY %1").arg(packetDelay / 10)};   /* It counts in 10 ms. */
+	if (packetPtt == PacketPtt::Cm108)
+		l << "PTT CM108";
+	else if (packetSerialPtt())
+		l << "PTT " + quoted(packetSerial) + (packetPtt == PacketPtt::Rts ? " RTS" : " DTR");
+	/* Only Pat connects, so nothing else is offered or announced on the network. */
+	l << QStringLiteral("AGWPORT %1").arg(agwPort) << "KISSPORT 0" << "DNSSD 0";
+	return l.join('\n') + '\n';
 }
 
 QStringList Settings::radioArgs() const

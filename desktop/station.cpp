@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 ckoval7 and the Post73 contributors
  * SPDX-License-Identifier: MIT */
 #include "station.h"
+#include "devices.h"
 #include "redact.h"
 
 #include <QCoreApplication>
@@ -23,7 +24,7 @@
 
 namespace {
 constexpr int kModemRetryMs = 4000;
-constexpr int kMercuryRetryMs = 5000;
+constexpr int kExternalRetryMs = 5000;
 constexpr int kLookMs = 2000;
 constexpr int kTuneMs = 8000;
 constexpr int kSettleMs = 2500;
@@ -82,7 +83,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 
 	connectModem();
 	connectPat();
-	connectMercury();
+	connectExternal();
 	connectLook();
 	connectRig();
 }
@@ -157,28 +158,32 @@ void Station::readPat()
 	}
 }
 
-void Station::connectMercury()
+void Station::connectExternal()
 {
-	tieToThisProcess(&m_mercury);
-	m_mercury.setProcessChannelMode(QProcess::MergedChannels);
-	connect(&m_mercury, &QProcess::readyRead, this, &Station::readMercury);
-	connect(&m_mercury, &QProcess::finished, this, [this] {
+	tieToThisProcess(&m_external);
+	m_external.setProcessChannelMode(QProcess::MergedChannels);
+	connect(&m_external, &QProcess::readyRead, this, &Station::readExternal);
+	connect(&m_external, &QProcess::finished, this, [this] {
 		if (!m_wanted)
 			return;
 		m_up = false;
 		m_externalUp = false;
-		emit modemDown(m_problem.isEmpty() ? tr("Mercury stopped") : m_problem);
-		m_mercuryRetry.start();
+		emit modemDown(m_problem.isEmpty() ? tr("%1 stopped").arg(m_settings.modemName()) : m_problem);
+		m_externalRetry.start();
 	});
-	m_mercuryRetry.setSingleShot(true);
-	m_mercuryRetry.setInterval(kMercuryRetryMs);
-	connect(&m_mercuryRetry, &QTimer::timeout, this, &Station::startMercury);
+	m_externalRetry.setSingleShot(true);
+	m_externalRetry.setInterval(kExternalRetryMs);
+	connect(&m_externalRetry, &QTimer::timeout, this, &Station::startExternal);
 }
 
-void Station::readMercury()
+void Station::readExternal()
 {
-	while (m_mercury.canReadLine()) {
-		const QByteArray line = m_mercury.readLine();
+	while (m_external.canReadLine()) {
+		const QByteArray line = m_external.readLine();
+		if (m_settings.packet()) {
+			readDirewolf(QString::fromLocal8Bit(line).trimmed());
+			continue;
+		}
 		m_mercuryLog.write(line);
 		emit logged(QStringLiteral("Mercury"), redacted(QString::fromLocal8Bit(line).trimmed(), m_secrets));
 		if (line.contains("Audio failed to start"))
@@ -189,7 +194,7 @@ void Station::readMercury()
 
 void Station::connectLook()
 {
-	/* Mercury, Data2G and VARA take one client, which is Pat. So this only connects
+	/* All but Dire Wolf take one client, which is Pat. So this only connects
 	 * until it has found one of them, and then leaves its port alone. */
 	m_look.setProxy(QNetworkProxy::NoProxy);
 	m_lookTimer.setInterval(kLookMs);
@@ -201,9 +206,9 @@ void Station::connectLook()
 		checkUp();
 	});
 	connect(&m_look, &QTcpSocket::errorOccurred, this, [this] {
-		if (m_wanted && m_radioUp && !m_settings.startsMercury())
-			emit modemDown(tr("Couldn't reach %1 at %2:%3. Check that it's running").arg(m_settings.modemName(), m_settings.modemHost)
-					       .arg(m_settings.modemPort));
+		if (m_wanted && m_radioUp && !startsExternal())
+			emit modemDown(tr("Couldn't reach %1 at %2:%3. Check that it's running").arg(m_settings.modemName(), externalHost())
+					       .arg(modemPort()));
 	});
 }
 
@@ -280,6 +285,43 @@ QString Station::mercury()
 	return ui.isEmpty() ? QStandardPaths::findExecutable("mercury") : ui;
 }
 
+QString Station::direwolf(const Settings &s)
+{
+	if (!s.direwolfPath.isEmpty())
+		return QFileInfo(s.direwolfPath).isFile() ? s.direwolfPath : QString();
+	if (const QString found = QStandardPaths::findExecutable("direwolf"); !found.isEmpty())
+		return found;
+#ifdef Q_OS_WIN
+	/* It comes as a zip file, so it is wherever that was unpacked, often in a folder in a folder. */
+	const QString home = QDir::homePath();
+	for (const QString &place : {home, home + "/Downloads", home + "/Desktop", home + "/Documents",
+				     QStringLiteral("C:/"), qEnvironmentVariable("ProgramFiles")})
+		for (const QFileInfo &outer : QDir(place).entryInfoList({"direwolf*"}, QDir::Dirs, QDir::Name | QDir::Reversed)) {
+			const QDir dir(outer.filePath());
+			if (dir.exists("direwolf.exe"))
+				return dir.filePath("direwolf.exe");
+			for (const QString &inner : dir.entryList({"direwolf*"}, QDir::Dirs))
+				if (dir.exists(inner + "/direwolf.exe"))
+					return dir.filePath(inner + "/direwolf.exe");
+		}
+#endif
+	return {};
+}
+
+QString Station::externalHost() const
+{
+	if (startsExternal())
+		return QStringLiteral("127.0.0.1");
+	return m_settings.packet() ? m_settings.packetHost : m_settings.modemHost;
+}
+
+quint16 Station::modemPort() const
+{
+	if (startsExternal())
+		return quint16(m_basePort + 5);
+	return quint16(m_settings.packet() ? m_settings.packetPort : m_settings.modemPort);
+}
+
 void Station::tune(quint64 hz, std::function<void(bool)> done)
 {
 	m_tuneTo = 0;
@@ -331,12 +373,22 @@ bool Station::writePatConfig(const Settings &s)
 	/* A Pat set up by hand may answer calls or connect on a timer. Nothing
 	 * may transmit from here unless the person pressed Connect, or turned
 	 * answering on since the app started. */
-	o["listen"] = !m_answering ? QJsonArray()
-		: QJsonArray {s.modem == Settings::Modem::Ardop ? "ardop" : "varahf"};
+	QString method = "varahf";
+	if (s.modem == Settings::Modem::Ardop)
+		method = "ardop";
+	else if (s.packet())
+		method = "ax25";
+	o["listen"] = m_answering ? QJsonArray {method} : QJsonArray();
 	o["schedule"] = QJsonObject();
 	o["hamlib_rigs"] = QJsonObject {
 		{"radio", QJsonObject {{"address", QStringLiteral("127.0.0.1:%1").arg(m_basePort + 3)},
 				       {"network", "tcp"}}}};
+	if (s.packet()) {
+		o["hamlib_rigs"] = QJsonObject();      /* It is tuned by hand. */
+		o["ax25"] = QJsonObject {{"engine", "agwpe"}, {"rig", ""}, {"beacon", QJsonObject {{"every", 0}}}};
+		o["agwpe"] = QJsonObject {{"addr", QStringLiteral("%1:%2").arg(externalHost()).arg(modemPort())},
+					  {"radio_port", 0}};
+	}
 	QJsonObject a = o["ardop"].toObject();
 	a["addr"] = QStringLiteral("127.0.0.1:%1").arg(m_basePort);
 	a["rig"] = "radio";
@@ -347,10 +399,9 @@ bool Station::writePatConfig(const Settings &s)
 	if (a["connect_requests"].toInt() < 1)
 		a["connect_requests"] = 10;
 	o["ardop"] = a;
-	if (s.modem != Settings::Modem::Ardop) {
-		const QString host = s.startsMercury() ? QStringLiteral("127.0.0.1") : s.modemHost;
+	if (s.modem != Settings::Modem::Ardop && !s.packet()) {
 		o["varahf"] = QJsonObject {
-			{"addr", QStringLiteral("%1:%2").arg(host).arg(modemPort())},
+			{"addr", QStringLiteral("%1:%2").arg(externalHost()).arg(modemPort())},
 			{"bandwidth", 2300},
 			{"rig", "radio"},
 			{"ptt_ctrl", true}};
@@ -386,7 +437,7 @@ bool Station::hasPassword() const
 }
 
 /* Four in a row for the modem (commands, data, telemetry, frequency), one for
- * Pat, and three for Mercury (commands, data, broadcast). */
+ * Pat, and three for Mercury (commands, data, broadcast) or the first for Dire Wolf. */
 bool Station::pickPorts()
 {
 	for (int tries = 0; tries < 60; tries++) {
@@ -412,6 +463,8 @@ void Station::start(const Settings &s)
 {
 	stop();
 	m_settings = s;
+	m_radioUp = s.packet();                  /* Nothing to ask it. */
+	emit frequency(0);
 	m_externalUp = s.modem == Settings::Modem::Ardop;
 	m_patFailures = 0;
 	if (!pickPorts()) {
@@ -424,11 +477,14 @@ void Station::start(const Settings &s)
 		return;
 	}
 	m_wanted = true;
-	startModem();
+	if (!m_log.isOpen())
+		(void)m_log.open(QIODevice::WriteOnly | QIODevice::Truncate);
+	if (!s.packet())
+		startModem();
 	startPat();
 	if (s.modem != Settings::Modem::Ardop) {
-		if (s.startsMercury())
-			startMercury();
+		if (startsExternal())
+			startExternal();
 		else
 			m_lookTimer.start();
 	}
@@ -439,8 +495,6 @@ void Station::startModem()
 {
 	if (!m_wanted || m_modem.state() != QProcess::NotRunning)
 		return;
-	if (!m_log.isOpen())
-		(void)m_log.open(QIODevice::WriteOnly | QIODevice::Truncate);
 
 	m_problem.clear();
 	const bool ardop = m_settings.modem == Settings::Modem::Ardop;
@@ -551,19 +605,104 @@ void Station::checkUp()
 	if (m_up || !m_wanted || !m_radioUp || !m_externalUp)
 		return;
 	m_up = true;
-	note("The radio is connected");
+	note(m_settings.packet() ? "Dire Wolf is running" : "The radio is connected");
 	emit modemUp();
+}
+
+void Station::startExternal()
+{
+	if (m_settings.packet())
+		startDirewolf();
+	else
+		startMercury();
+}
+
+void Station::startDirewolf()
+{
+	if (!m_wanted || m_external.state() != QProcess::NotRunning)
+		return;
+	const QString exe = direwolf(m_settings);
+	const QString file = Files::path("direwolf.conf");
+	m_problem.clear();
+	if (exe.isEmpty())
+		m_problem = tr("Couldn't find Dire Wolf. Install it, or choose where it is in File > Settings");
+	else if (m_settings.packetIn.isEmpty() || m_settings.packetOut.isEmpty())
+		m_problem = tr("Choose the radio's sound devices in File > Settings");
+	else if (!Devices::direwolfFinds(m_settings.packetIn, m_settings.packetOut))
+		m_problem = tr("Couldn't find the radio's sound device. Check that it's plugged in");
+	else if (m_settings.packetSerialPtt() && !Devices::isPort(m_settings.packetSerial))
+		/* Dire Wolf would go on without keying the radio. */
+		m_problem = tr("Couldn't find %1, the port that keys the radio. Check the connection").arg(m_settings.packetSerial);
+	QFile f(file);
+	if (m_problem.isEmpty()
+	    && (!f.open(QIODevice::WriteOnly) || f.write(m_settings.direwolfConfig(modemPort()).toLocal8Bit()) < 0))
+		m_problem = tr("Couldn't save Dire Wolf's settings. Check that you can write to %1")
+				    .arg(QDir::toNativeSeparators(Files::path(QString())));
+	f.close();
+	if (!m_problem.isEmpty()) {
+		emit modemDown(m_problem);
+		m_externalRetry.start();
+		return;
+	}
+	m_lookTimer.start();
+	m_external.setWorkingDirectory(QFileInfo(exe).path());     /* Its zip file has its tables beside it. */
+	/* No colors, and no explanations of APRS packets it happens to hear. */
+	QStringList args {"-t", "0", "-q", "d", "-c", QDir::toNativeSeparators(file)};
+	/* Into a pipe, it prints only once it has a few thousand letters. */
+	const QString stdbuf = QStandardPaths::findExecutable("stdbuf");
+	if (stdbuf.isEmpty())
+		m_external.start(exe, args);
+	else
+		m_external.start(stdbuf, QStringList {"-oL", exe} + args);
+}
+
+void Station::restartDirewolf()
+{
+	if (!m_settings.startsDirewolf())
+		return;
+	m_problem = tr("Restarting Dire Wolf");
+	stopExternal();
+}
+
+void Station::readDirewolf(const QString &line)
+{
+	log(QStringLiteral("Dire Wolf"), line);
+	static const QRegularExpression version("^Dire Wolf .*version (\\d+)\\.(\\d+)");
+	if (const auto m = version.match(line); m.hasMatch())
+		m_oldDirewolf = m.captured(1).toInt() * 100 + m.captured(2).toInt() < 108;
+	static const QRegularExpression level("audio level = (\\d+)\\(");
+	if (const auto m = level.match(line); m.hasMatch())
+		emit packetLevel(m.captured(1).toInt());
+	bool keying = false;
+	if (line.startsWith("ERROR can't open device")) {
+		m_problem = tr("Dire Wolf couldn't open %1 to key the radio. Check whether another program is using it")
+				    .arg(m_settings.packetSerial);
+#ifdef Q_OS_LINUX
+		if (QFileInfo port(m_settings.packetSerial); port.exists() && !port.isWritable())
+			m_problem = tr("You don't have permission to use %1. Add your account to the dialout group, then sign in again")
+					    .arg(m_settings.packetSerial);
+#endif
+		keying = true;
+	} else if (line.contains("Could not determine USB Audio GPIO PTT device")) {
+		m_problem = tr("Dire Wolf can't key the radio through this sound device. Choose another way to key it in File > Settings");
+		keying = true;
+	} else if (line.contains("Could not open audio device") || line.contains("doesn't match any of the")) {
+		m_problem = tr("Dire Wolf couldn't open the radio's sound device. Check that it's plugged in and that no other program is using it");
+	}
+	/* It would go on and send, but nobody would hear it. */
+	if (keying)
+		stopExternal();                  /* finished() starts it again. */
 }
 
 void Station::startMercury()
 {
-	if (!m_wanted || m_mercury.state() != QProcess::NotRunning)
+	if (!m_wanted || m_external.state() != QProcess::NotRunning)
 		return;
 	const QString exe = mercury();
 	if (exe.isEmpty()) {
 		m_problem = tr("Mercury isn't installed. Install it or choose ARDOP");
 		emit modemDown(m_problem);
-		m_mercuryRetry.start();
+		m_externalRetry.start();
 		return;
 	}
 	if (!m_mercuryLog.isOpen())
@@ -596,19 +735,18 @@ void Station::startMercury()
 	const QString sound = m_settings.audioIn.contains(':') ? "alsa" : "pulse";
 #endif
 	m_lookTimer.start();
-	m_mercury.setWorkingDirectory(Files::path(QString()));
-	m_mercury.start(exe, {"-C", ini, "-x", sound, "-i", m_settings.audioIn, "-o", m_settings.audioOut,
+	m_external.setWorkingDirectory(Files::path(QString()));
+	m_external.start(exe, {"-C", ini, "-x", sound, "-i", m_settings.audioIn, "-o", m_settings.audioOut,
 			      "-P", "none", "-p", QString::number(modemPort()),
 			      "-b", QString::number(modemPort() + 2)});
 }
 
 void Station::lookForModem()
 {
-	if (!m_wanted || m_externalUp || (m_settings.startsMercury() && m_mercury.state() != QProcess::Running))
+	if (!m_wanted || m_externalUp || (startsExternal() && m_external.state() != QProcess::Running))
 		return;
 	m_look.abort();
-	m_look.connectToHost(m_settings.startsMercury() ? QStringLiteral("127.0.0.1") : m_settings.modemHost,
-			     modemPort());
+	m_look.connectToHost(externalHost(), modemPort());
 }
 
 void Station::recheckModem()
@@ -624,6 +762,8 @@ void Station::recheckModem()
 
 void Station::tune(quint64 hz)
 {
+	if (m_settings.packet())
+		return;
 	m_tuneTo = hz;
 	m_tuneTries = 5;
 	pollRig();
@@ -686,24 +826,11 @@ void Station::stop()
 	m_wanted = false;
 	m_modemRetry.stop();
 	m_patRetry.stop();
-	m_mercuryRetry.stop();
+	m_externalRetry.stop();
 	m_lookTimer.stop();
 	m_look.abort();
 	stopModem();             /* First, because it unkeys the radio. */
-	if (m_mercury.state() != QProcess::NotRunning) {
-#ifdef Q_OS_WIN
-		if (m_mercury.program().endsWith("mercury-ui.exe"))
-			m_mercury.terminate();   /* Closes its window, so that it remembers where that was. */
-		else
-			m_mercury.kill();        /* It has no window to close. */
-#else
-		m_mercury.terminate();
-#endif
-		if (!m_mercury.waitForFinished(2000)) {
-			m_mercury.kill();
-			m_mercury.waitForFinished(1000);
-		}
-	}
+	stopExternal();
 	m_up = false;
 	m_externalUp = false;
 	if (m_pat.state() != QProcess::NotRunning) {
@@ -716,5 +843,23 @@ void Station::stop()
 			m_pat.kill();
 			m_pat.waitForFinished(1000);
 		}
+	}
+}
+
+void Station::stopExternal()
+{
+	if (m_external.state() == QProcess::NotRunning)
+		return;
+#ifdef Q_OS_WIN
+	if (m_external.program().endsWith("mercury-ui.exe"))
+		m_external.terminate();   /* Closes its window, so that it remembers where that was. */
+	else
+		m_external.kill();        /* It has no window to close. Windows lets go of its serial port. */
+#else
+	m_external.terminate();
+#endif
+	if (!m_external.waitForFinished(2000)) {
+		m_external.kill();
+		m_external.waitForFinished(1000);
 	}
 }

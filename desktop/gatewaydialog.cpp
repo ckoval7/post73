@@ -89,8 +89,8 @@ public:
 		switch (s) {
 		case Star: return QString();
 		case Call: return GatewayDialog::tr("Gateway");
-		case Freq: return GatewayDialog::tr("Dial frequency");
-		case Bandwidth: return GatewayDialog::tr("Bandwidth");
+		case Freq: return m_settings.packet() ? GatewayDialog::tr("Frequency") : GatewayDialog::tr("Dial frequency");
+		case Bandwidth: return m_settings.packet() ? GatewayDialog::tr("Speed") : GatewayDialog::tr("Bandwidth");
 		case Distance: return GatewayDialog::tr("Distance");
 		case Direction: return GatewayDialog::tr("Direction");
 		case Hours: return GatewayDialog::tr("On the air");
@@ -108,7 +108,7 @@ private:
 		case Star: return m_log->isFavorite(g) ? QStringLiteral("\u2605") : QStringLiteral("\u2606");
 		case Call: return g.call;
 		case Freq: return g.frequency();
-		case Bandwidth: return QStringLiteral("%1 Hz").arg(g.bandwidth);
+		case Bandwidth: return g.width();
 		case Distance: return g.km < 0 ? QString() : m_settings.distance(g.km);
 		case Direction: return g.direction();
 		case Hours: return g.hoursText();
@@ -196,10 +196,10 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 
 	m_band = new QComboBox;
 	m_band->addItem(tr("All bands"), QString());
-	for (const char *b : {"160", "80", "60", "40", "30", "20", "17", "15", "10"})
-		m_band->addItem(tr("%1 meters").arg(b), QString(b));
+	for (const QString &b : Gateway::bands(s.modemKey()))
+		m_band->addItem(Gateway::bandName(b), b);
 	m_within = new QComboBox;
-	for (int d : {250, 500, 1000, 2000})
+	for (int d : s.packet() ? QList {25, 50, 100, 250} : QList {250, 500, 1000, 2000})
 		m_within->addItem(s.miles ? tr("%1 miles").arg(d) : tr("%1 km").arg(d),
 				  s.miles ? d / 0.621371 : d);
 	m_within->addItem(tr("Any distance"), 0);
@@ -382,8 +382,9 @@ bool GatewayDialog::chosen(Gateway *g) const
 void GatewayDialog::setRadio(bool canConnect, const QString &why)
 {
 	m_canConnect = canConnect;
-	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>")
-				     : tr("<b>The radio isn't connected.</b> %1").arg(why.toHtmlEscaped()));
+	const QString down = m_settings.packet() ? tr("<b>Dire Wolf isn't running.</b> %1")
+						 : tr("<b>The radio isn't connected.</b> %1");
+	m_why->setText(why.isEmpty() ? tr("<b>Getting ready\u2026</b>") : down.arg(why.toHtmlEscaped()));
 	m_warning->setVisible(!canConnect);
 	/* A message about the list itself stays. */
 	if (m_model->rowCount() > 0)
@@ -448,9 +449,12 @@ void GatewayDialog::selectionChanged()
 	if (!on)
 		m_note->setText(listNote());
 	else if (!m_canConnect)
-		m_note->setText(tr("You can call %1 once the radio is connected.").arg(g.call));
+		m_note->setText((m_settings.packet() ? tr("You can call %1 once Dire Wolf is running.")
+						     : tr("You can call %1 once the radio is connected.")).arg(g.call));
 	else if (!g.openAt(QDateTime::currentDateTime()))
 		m_note->setText(tr("%1 is usually off the air at this hour.").arg(g.call));
+	else if (g.packet())
+		m_note->setText(tr("Tune your radio to %1 FM yourself. Post73 can't tune it for packet.").arg(g.frequency()));
 	else
 		m_note->setText(tr("Post73 tunes the radio to %1 and listens for a clear channel before calling.")
 					.arg(g.frequency()));
@@ -475,7 +479,7 @@ void GatewayDialog::load(bool download)
 
 void GatewayDialog::showList(const QByteArray &fromPat)
 {
-	m_model->set(Gateway::listFromPat(fromPat, m_settings.modemKey()));
+	m_model->set(Gateway::listFromPat(fromPat, m_settings));
 	/* Start with the band the radio is on, if it has any. */
 	const int here = m_here.isEmpty() ? -1 : m_band->findData(m_here);
 	m_here.clear();
@@ -489,32 +493,38 @@ void GatewayDialog::showList(const QByteArray &fromPat)
 	selectionChanged();
 }
 
-EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent) : QDialog(parent)
+EnterGatewayDialog::EnterGatewayDialog(const Settings &s, quint64 dialHz, QWidget *parent) : QDialog(parent)
 {
-	m_g.modem = modem;
+	const bool packet = s.packet();
+	m_g.modem = s.modemKey();
 	setWindowTitle(tr("Enter a station"));
 	setMinimumWidth(420);
 	auto *call = new QLineEdit;
 	call->setValidator(new Uppercase(call));
 	auto *freq = new QLineEdit;
-	freq->setPlaceholderText(tr("In kHz, for example 7103.5"));
+	freq->setPlaceholderText(packet ? tr("In kHz, for example 145010") : tr("In kHz, for example 7103.5"));
 	if (dialHz)
 		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
 	auto *bw = new QComboBox;
 	QList widths {500, 2300, 2750};
 	if (m_g.ardop())
 		widths = {200, 500, 1000, 2000};
-	else if (modem == QLatin1String("data2g"))
+	else if (s.modem == Settings::Modem::Data2G)
 		widths = {500, 2300};            /* Its 2750 is the same as 2300. */
 	for (int w : std::as_const(widths))
 		bw->addItem(tr("%1 Hz").arg(w), w);
 	bw->setCurrentIndex(1);
+	if (packet) {
+		bw->clear();
+		bw->addItem(tr("%1 baud").arg(s.packetBaud), s.packetBaud);
+	}
 	auto *form = new QFormLayout;
 	form->setHorizontalSpacing(16);
 	form->setVerticalSpacing(8);
 	form->addRow(tr("&Callsign"), call);
-	form->addRow(tr("&Dial frequency"), freq);
-	form->addRow(tr("&Bandwidth limit"), bw);
+	form->addRow(packet ? tr("&Frequency") : tr("&Dial frequency"), freq);
+	if (!packet)
+		form->addRow(tr("&Bandwidth limit"), bw);
 	auto *ok = new QPushButton(tr("Use this station"));
 	ok->setProperty("kind", "primary");
 	ok->setDefault(true);
@@ -528,17 +538,20 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	all->setSpacing(14);
 	all->addLayout(form);
 	all->addLayout(buttons);
+	bw->setParent(this);            /* Packet has no row for it. */
+	bw->setVisible(!packet);
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-	connect(ok, &QPushButton::clicked, this, [this, call, freq, bw] {
+	connect(ok, &QPushButton::clicked, this, [this, call, freq, bw, packet] {
 		bool number = false;
 		m_g.call = call->text().trimmed().toUpper();
 		m_g.dialKhz = freq->text().trimmed().toDouble(&number);
 		m_g.bandwidth = bw->currentData().toInt();
 		if (!Settings::validCallsign(m_g.call))
 			QMessageBox::information(this, windowTitle(), tr("Enter the station's callsign."));
-		else if (!number || m_g.dialKhz < 100 || m_g.dialKhz > 60000)
+		else if (!number || m_g.dialKhz < 100 || m_g.dialKhz > (packet ? 1300000 : 60000))
 			QMessageBox::information(this, windowTitle(),
-						 tr("Enter the dial frequency in kHz, for example 7103.5."));
+						 packet ? tr("Enter the frequency in kHz, for example 145010.")
+							: tr("Enter the dial frequency in kHz, for example 7103.5."));
 		else
 			accept();
 	});

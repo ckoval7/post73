@@ -63,7 +63,7 @@ private:
 class EnterGatewayDialog : public QDialog {
 	Q_OBJECT
 public:
-	explicit EnterGatewayDialog(const QString &modem, quint64 dialHz, QWidget *parent = nullptr);
+	explicit EnterGatewayDialog(const Settings &s, quint64 dialHz, QWidget *parent = nullptr);
 	Gateway gateway() const { return m_g; }
 
 private:

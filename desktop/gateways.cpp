@@ -44,6 +44,8 @@ QString whenText(const QDateTime &t, bool withTime)
 
 QString Gateway::url(int calls) const
 {
+	if (packet())                      /* Tuned by hand, and Dire Wolf decides the rest. */
+		return QStringLiteral("ax25:///") + call;
 	QUrlQuery q;
 	if (dialKhz > 0 && ardop())        /* Station::tune() does it for the others. */
 		q.addQueryItem("freq", QString::number(dialKhz, 'f', 3));
@@ -58,8 +60,22 @@ QString Gateway::frequency() const { return frequencyText(quint64(std::llround(d
 
 QString Gateway::label() const
 {
-	return dialKhz > 0 ? tr("%1 on %2, %3 Hz").arg(call, frequency()).arg(bandwidth)
-			   : tr("%1, %2 Hz").arg(call).arg(bandwidth);
+	return dialKhz > 0 ? tr("%1 on %2, %3").arg(call, frequency(), width())
+			   : tr("%1, %2").arg(call, width());
+}
+
+QString Gateway::width() const { return (packet() ? tr("%1 baud") : tr("%1 Hz")).arg(bandwidth); }
+
+QString Gateway::bandName(const QString &band)
+{
+	return band == QLatin1String("70cm") ? tr("70 cm") : tr("%1 meters").arg(band);
+}
+
+QStringList Gateway::bands(const QString &modem)
+{
+	if (modem == QLatin1String("packet"))
+		return {"10", "6", "2", "1.25", "70cm"};
+	return {"160", "80", "60", "40", "30", "20", "17", "15", "10"};
 }
 
 QString Gateway::band() const
@@ -67,7 +83,8 @@ QString Gateway::band() const
 	static const struct { double lo, hi; const char *name; } bands[] = {
 		{1800, 2000, "160"}, {3500, 4000, "80"}, {5250, 5450, "60"}, {7000, 7300, "40"},
 		{10100, 10150, "30"}, {14000, 14350, "20"}, {18068, 18168, "17"},
-		{21000, 21450, "15"}, {24890, 24990, "12"}, {28000, 29700, "10"}, {50000, 54000, "6"}};
+		{21000, 21450, "15"}, {24890, 24990, "12"}, {28000, 29700, "10"}, {50000, 54000, "6"},
+		{144000, 148000, "2"}, {219000, 225000, "1.25"}, {420000, 450000, "70cm"}};
 	for (const auto &b : bands)
 		if (dialKhz >= b.lo && dialKhz <= b.hi)
 			return b.name;
@@ -174,8 +191,11 @@ QHash<QString, quint32> hoursFromPatFile(const QString &modem)
 }
 }
 
-QList<Gateway> Gateway::listFromPat(const QByteArray &json, const QString &modem)
+QList<Gateway> Gateway::listFromPat(const QByteArray &json, const Settings &s)
 {
+	const QString modem = s.modemKey();
+	/* "Packet 1200". "Robust Packet" is another modem's. */
+	static const QRegularExpression packetSpeed("^Packet\\s+(\\d+)", QRegularExpression::CaseInsensitiveOption);
 	const QHash<QString, quint32> hours = hoursFromPatFile(modem);
 	QList<Gateway> all;
 	QSet<QString> seen;
@@ -186,11 +206,16 @@ QList<Gateway> Gateway::listFromPat(const QByteArray &json, const QString &modem
 		g.grid = v["gridsquare"].toString();
 		g.km = v["distance"].toDouble(-1);
 		g.bearing = v["azimuth"].toDouble();
+		const int speed = packetSpeed.match(v["modes"].toString()).captured(1).toInt();
+		if (s.packet() && speed != s.packetBaud)
+			continue;
 		const QUrlQuery q(QUrl(v["url"].toString()));
 		g.dialKhz = q.queryItemValue("freq").toDouble();
 		QString bw = q.queryItemValue("bw");
 		g.bandwidth = bw.remove("MAX").remove("FORCED").toInt();
-		if (g.bandwidth <= 0)
+		if (s.packet())
+			g.bandwidth = speed;
+		else if (g.bandwidth <= 0)
 			g.bandwidth = g.ardop() ? 500 : 2300;
 		g.hours = hours.value(hoursKey(g.call, v["freq"]["hz"].toDouble(), modem == QLatin1String("mercury") ? modem : v["modes"].toString()), kAlways);
 		/* One with two sets of hours is listed twice, now with both. */
@@ -222,6 +247,8 @@ QList<Gateway> gatewaysToTry(const QList<Gateway> &all, const Gateway &first, co
 	for (const Gateway &g : all) {
 		const QString band = g.band();
 		if (g.key() == first.key() || band.isEmpty())
+			continue;
+		if (first.packet() && std::abs(g.dialKhz - first.dialKhz) > 0.5)
 			continue;
 		if (band != first.band() && !(s.anyBand && s.tryBands.contains(band)))
 			continue;

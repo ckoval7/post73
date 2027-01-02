@@ -52,7 +52,11 @@ public:
 
 	const SessionState &state() const { return m_s; }
 	bool canConnect() const { return m_modemUp && m_pat->ready(); }
-	void setModemUp(bool up) { m_modemUp = up; }
+	void setModemUp(bool up)
+	{
+		m_modemUp = up;
+		m_freshen.stop();        /* It has just been started again, or is about to be. */
+	}
 	/** Where the dial is, to put it back after trying several gateways. */
 	void setFrequency(quint64 hz) { m_hz = hz; }
 
@@ -116,5 +120,6 @@ private:
 	int m_busy = 0, m_closed = 0;   /* How many were skipped, and why. */
 	quint64 m_homeHz = 0;        /* Where the dial was before. */
 	QTimer m_settle;
+	QTimer m_freshen;            /* After a packet session, once the goodbyes are sent. */
 	QTimer m_hangUp;             /* Ends a call that hadn't quite begun. */
 };

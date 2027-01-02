@@ -33,6 +33,7 @@ public:
 	void setRadio(const QString &text);
 	void setFrequency(quint64 hz);
 	void setLevel(float rms, float peak);
+	void setPacketLevel(int level);    /**< As Dire Wolf gives it, once for each packet. */
 	void clearLevel();
 	QString levelText() const { return m_levelText->text(); }
 	void setGateways(const GatewayLog &log, const QString &modem);

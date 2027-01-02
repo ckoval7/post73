@@ -68,6 +68,8 @@ private:
 	void findGateway();
 	void enterGateway();
 	void connectNow();
+	/** For packet, asks the person to tune the radio. False if they changed their mind. */
+	bool tunedByHand(const Gateway &g);
 	void sessionOver();
 	void onFrequency(quint64 hz);
 	void onPatReady(bool ready);

@@ -46,16 +46,24 @@ private:
 	QString stationProblem(const Settings &s, QWidget **where) const;
 	QString radioProblem(const Settings &s, QWidget **where) const;
 	void radioChanged();
+	/** What is wrong with the settings for packet. */
+	QString packetProblem(const Settings &s, QWidget **where) const;
+	QWidget *programBox();
+	QString direwolfProgram() const;
+	void showPacketRows();
 	void showModemChoice();              /**< Only the rows this modem uses. */
 	void showRadio();                    /**< Only the rows this radio uses, and looks for its devices. */
 	void showRadioRows();
 	void findDevices();
 	QWidget *callingPage();
-	void fillPorts();
-	QString serialPort() const;
+	void fillPorts(QComboBox *box, const QString &saved);
+	static QString serialPort(const QComboBox *box);
 	Settings::Radio radio() const { return Settings::Radio(m_radio->currentIndex()); }
 	Settings::Modem modem() const { return Settings::Modem(m_modem->currentIndex()); }
 	bool runsMercury() const { return modem() == Settings::Modem::Mercury && m_mercury->currentIndex() == 0; }
+	bool packet() const { return modem() == Settings::Modem::Packet; }
+	bool runsDirewolf() const { return packet() && m_direwolf->currentIndex() == 0; }
+	Settings::PacketPtt packetPtt() const { return Settings::PacketPtt(m_packetPtt->currentIndex()); }
 	Settings m_base;
 	QLineEdit *m_call, *m_locator, *m_password, *m_host, *m_modemHost;
 	QSpinBox *m_port, *m_drive, *m_tryCalls, *m_tryFar, *m_modemPort;
@@ -65,6 +73,11 @@ private:
 	QWidget *m_bandBox;
 	FormLayout *m_form;
 	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_modem, *m_mercury;
+	QComboBox *m_direwolf, *m_packetIn, *m_packetOut, *m_packetPtt, *m_packetSerial, *m_packetBaud;
+	QSpinBox *m_packetDelay;
+	QWidget *m_programBox;
+	QLineEdit *m_program;
+	QList<QWidget *> m_packetRows;
 	QWidget *m_address, *m_modemAddress;
 	QLabel *m_hint, *m_modemHint, *m_stateText, *m_freqText, *m_levelText, *m_checkHint;
 	QWidget *m_checkPage;
