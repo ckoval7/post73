@@ -183,6 +183,7 @@ void MainWindow::buildRadioMenu()
 
 	radio->addSeparator();
 	m_modemMenu = radio->addMenu(tr("&Modem"));
+	m_modemChoice = new QActionGroup(this);
 	m_answerAct = radio->addAction(tr("&Answer calls from other stations"));
 	m_answerAct->setCheckable(true);
 	connect(m_answerAct, &QAction::toggled, this, [this](bool on) {
@@ -400,12 +401,11 @@ void MainWindow::useSettings(const SettingsDialog &d)
 void MainWindow::fillModemMenu()
 {
 	m_modemMenu->clear();
-	auto *one = new QActionGroup(m_modemMenu);
 	for (Settings::Modem m : std::as_const(m_settings.modems)) {
 		QAction *a = add(m_modemMenu, Settings::modemTitle(m), [this, m] { switchModem(m); });
 		a->setCheckable(true);
 		a->setChecked(m == m_settings.modem);
-		one->addAction(a);
+		m_modemChoice->addAction(a);
 	}
 	m_modemMenu->addSeparator();
 	add(m_modemMenu, tr("&Set up modems\u2026"), [this] { editSettings(false, true); });

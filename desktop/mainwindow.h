@@ -29,6 +29,7 @@ class GatewayDialog;
 class MapWindow;
 class SettingsDialog;
 class Updates;
+class QActionGroup;
 class QSplitter;
 
 /**
@@ -108,6 +109,7 @@ private:
 	ResultStrip *m_strip = new ResultStrip;
 	StationStatus *m_status;
 	QMenu *m_messageMenu, *m_moveMenu, *m_modemMenu;
+	QActionGroup *m_modemChoice; /* One of them at a time. */
 	QAction *m_write, *m_form, *m_book;
 	QAction *m_reply, *m_replyAll, *m_forward, *m_delete, *m_archive, *m_unread, *m_asNew, *m_saveAct,
 		*m_printAct = nullptr, *m_addSender;

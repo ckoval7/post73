@@ -81,6 +81,8 @@ public:
 SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided, QWidget *parent)
 	: QDialog(parent), m_base(s), m_guided(guided)
 {
+	m_modem->setVisible(!guided);
+	m_modemList->setVisible(!guided);
 	setWindowTitle(guided ? tr("Set up your station") : tr("Settings"));
 	setMinimumWidth(520);
 
@@ -358,8 +360,6 @@ static QLabel *addHint(FormLayout *f, const QString &text = {})
 QWidget *SettingsDialog::modemsPage()
 {
 	using Modem = Settings::Modem;
-	m_modem = new QComboBox;
-	m_modemList = new QListWidget;
 	m_modemList->setObjectName("modems");
 	m_modemList->setAccessibleName(tr("Modems"));
 	m_modemList->setFixedWidth(150);
@@ -729,7 +729,7 @@ void SettingsDialog::showModemHints()
 {
 	if (m_packetForm)
 		showPacketRows();
-	if (!m_modemList)                    /* The guided setup. */
+	if (m_guided)
 		return;
 	showMercuryRows();
 	m_data2gHint->setText(tr("Start <a href='https://github.com/arodland/Data2G/releases'>Data2G</a> "

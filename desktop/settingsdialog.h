@@ -102,7 +102,8 @@ private:
 	QComboBox *m_anyBand;
 	QWidget *m_bandBox;
 	FormLayout *m_form;
-	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_modem = nullptr, *m_mercury;
+	QComboBox *m_units, *m_radio, *m_serial, *m_baud, *m_in, *m_out, *m_mercury;
+	QComboBox *m_modem = new QComboBox(this);   /* The one in use. Not in the guided setup. */
 	QComboBox *m_direwolf, *m_packetIn, *m_packetOut, *m_packetPtt, *m_packetSerial, *m_packetBaud;
 	QSpinBox *m_packetDelay;
 	QWidget *m_programBox;
@@ -110,7 +111,7 @@ private:
 	QList<QWidget *> m_packetRows;
 	QWidget *m_address, *m_modemPage = nullptr, *m_packetPage = nullptr;
 	Address m_mercuryAt, m_data2gAt, m_varaAt, m_packetAt;
-	QListWidget *m_modemList = nullptr;  /* In the order of Settings::Modem, as are the pages. */
+	QListWidget *m_modemList = new QListWidget(this);   /* In the order of Settings::Modem, as are the pages. */
 	QStackedWidget *m_pages = nullptr;
 	FormLayout *m_mercuryForm = nullptr, *m_packetForm = nullptr;
 	QLabel *m_mercuryHint = nullptr, *m_data2gHint = nullptr, *m_varaHint = nullptr, *m_packetHint = nullptr;
