@@ -182,6 +182,10 @@ minutes and most data frames failed (`POORTIMEOUT` in
 outbox for the next gateway. If you called a gateway by typing in its callsign,
 Post73 hangs up but doesn't call anyone else.
 
+Before a call, Post73 listens across about 2000 Hz for other stations. Set your
+radio's receive filter to 2400 Hz or wider, even for a 500 Hz gateway. On some radios
+a filter narrower than about 1600 Hz makes every channel look busy.
+
 While Post73 is calling gateways in turn, press Skip this gateway (Ctrl+K) to go
 straight to the next one. It works while Post73 is calling, while it waits for a
 clear channel, and after a gateway answers. Skipping doesn't count against the

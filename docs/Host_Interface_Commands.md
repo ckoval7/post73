@@ -87,7 +87,7 @@ This is a "dirty disconnect" from a current ARQ session. It will clear the curre
 #### ARQBW
 Sets the desired bandwith for an ARQ connection. If there is a mismatch in desired bandwith (both sides force different bandwidths) then the `CONREJBW` frame will be sent by the called station.
 
-This also sets the bandwidth considered by the Busy Detector.
+The Busy Detector always listens across about 2000 Hz, whatever this is set to.
 
 This also sets the bandwidth used by ARQCALL if CALLBW is UNDEFINED.
 
