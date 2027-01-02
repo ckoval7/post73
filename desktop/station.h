@@ -80,7 +80,7 @@ public:
 	quint16 patPort() const { return m_patPort; }
 	quint16 telemetryPort() const
 	{
-		return m_basePort && m_settings.modem == Settings::Modem::Ardop ? quint16(m_basePort + 2) : 0;
+		return m_basePort && (m_settings.modem == Settings::Modem::Ardop || m_settings.listens()) ? quint16(m_basePort + 2) : 0;
 	}
 	/**
 	 * Tunes the radio for Mercury, Data2G or VARA, once it is safe to. Pat could, but
@@ -115,6 +115,8 @@ signals:
 	void modemUp();
 	void modemDown(const QString &why);
 	void patFailed(const QString &why);
+	/** Post73 can't hear what the separate modem hears. The modem itself may be fine. */
+	void notListening(const QString &why);
 	/** The modem is ending a session because hardly any data got through. */
 	void poorLink();
 	/** How loud the last packet was, by Dire Wolf's scale, where about 50 is right. */
@@ -129,6 +131,7 @@ private:
 	void connectExternal();
 	void connectLook();
 	void connectRig();
+	void connectListener();
 	void readPat();
 	void readExternal();
 	void readRig();
@@ -142,6 +145,11 @@ private:
 	void startMercury();
 	void startDirewolf();
 	void readDirewolf(const QString &line);
+	/* Another ardopb, which only records from the separate modem's sound device. It
+	 * starts after that modem and stops before it, so as not to be in its way. */
+	void startListener();
+	void stopListener();
+	void readListener();
 	void startExternal();        /**< Whichever of the two the settings ask for. */
 	bool startsExternal() const { return m_settings.startsMercury() || m_settings.startsDirewolf(); }
 	QString externalHost() const;
@@ -155,6 +163,8 @@ private:
 
 	Settings m_settings;
 	QProcess m_modem, m_pat, m_external;   /* The last is Mercury or Dire Wolf. */
+	QProcess m_listener;
+	QTimer m_listenRetry;
 	QTimer m_modemRetry, m_patRetry, m_rigTimer, m_externalRetry, m_lookTimer;
 	QTcpSocket m_look;
 	QTcpSocket m_rig;
@@ -164,7 +174,7 @@ private:
 	quint64 m_tuneHz = 0;
 	QTimer m_tuneTimer;
 	QFile m_log, m_mercuryLog;
-	QString m_mailbox, m_problem;
+	QString m_mailbox, m_problem, m_listenProblem;
 	QByteArray m_patLine;        /* Not finished yet. */
 	QStringList m_secrets;       /* Passwords, never to be logged. */
 	quint16 m_basePort = 0, m_patPort = 0;

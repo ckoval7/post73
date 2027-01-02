@@ -229,7 +229,7 @@ core: $(CORE_OBJS) $(SHELL_OBJS)
 # --- ardopb : the modem ----------------------------------------------------
 ARDOPB_OBJS = shell/main.o shell/backend_null.o \
 	shell/backend_tci.o shell/tci_proto.o shell/rigctl_tcp.o \
-	shell/rig_only.o shell/telemetry_tcp.o \
+	shell/rig_only.o shell/monitor.o shell/telemetry_tcp.o \
 	shell/host_tcp.o \
 	$(AUDIO_BACKEND_OBJS)
 

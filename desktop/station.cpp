@@ -25,6 +25,7 @@
 namespace {
 constexpr int kModemRetryMs = 4000;
 constexpr int kExternalRetryMs = 5000;
+constexpr int kListenRetryMs = 10000;
 constexpr int kLookMs = 2000;
 constexpr int kTuneMs = 8000;
 constexpr int kSettleMs = 2500;
@@ -86,6 +87,7 @@ Station::Station(QObject *parent) : QObject(parent), m_log(Files::path("modem.lo
 	connectExternal();
 	connectLook();
 	connectRig();
+	connectListener();
 }
 
 void Station::connectModem()
@@ -168,6 +170,7 @@ void Station::connectExternal()
 			return;
 		m_up = false;
 		m_externalUp = false;
+		stopListener();
 		emit modemDown(m_problem.isEmpty() ? tr("%1 stopped").arg(m_settings.modemName()) : m_problem);
 		m_externalRetry.start();
 	});
@@ -607,6 +610,66 @@ void Station::checkUp()
 	m_up = true;
 	note(m_settings.packet() ? "Dire Wolf is running" : "The radio is connected");
 	emit modemUp();
+	startListener();
+}
+
+void Station::connectListener()
+{
+	tieToThisProcess(&m_listener);
+	m_listener.setProcessChannelMode(QProcess::MergedChannels);
+	connect(&m_listener, &QProcess::readyRead, this, &Station::readListener);
+	connect(&m_listener, &QProcess::finished, this, [this] {
+		readListener();
+		if (!m_up)
+			return;
+		emit notListening(m_listenProblem.isEmpty() ? tr("No waterfall right now. Post73 will try again") : m_listenProblem);
+		m_listenRetry.start();
+	});
+	m_listenRetry.setSingleShot(true);
+	m_listenRetry.setInterval(kListenRetryMs);
+	connect(&m_listenRetry, &QTimer::timeout, this, &Station::startListener);
+}
+
+void Station::startListener()
+{
+	if (!m_up || !m_settings.listens() || m_listener.state() != QProcess::NotRunning)
+		return;
+	const QString device = m_settings.listenDevice();
+	if (device.isEmpty()) {
+		emit notListening(tr("To see a waterfall, choose the radio's sound device in File > Settings"));
+		return;
+	}
+	if (!Settings::canShare(device)) {
+		/* Trying could take it from the modem while that starts again. */
+		emit notListening(tr("No waterfall, because only %1 can use this sound device").arg(m_settings.modemName()));
+		return;
+	}
+	m_listenProblem.clear();
+	m_listener.start(program("ardopb"), {m_settings.callsign, "--monitor", device, "--telemetry",
+					     QString::number(m_basePort + 2), "--parent"});
+}
+
+void Station::readListener()
+{
+	while (m_listener.canReadLine()) {
+		const QString line = QString::fromLocal8Bit(m_listener.readLine()).trimmed();
+		log(QStringLiteral("Waterfall"), line);
+		if (line.startsWith("audio: no device called"))
+			m_listenProblem = tr("No waterfall, because the radio's sound device isn't plugged in");
+		else if (line.startsWith("audio: cannot"))
+			m_listenProblem = tr("No waterfall, because Post73 couldn't open the radio's sound device");
+	}
+}
+
+/* It has no radio to unkey, so it isn't asked first. */
+void Station::stopListener()
+{
+	m_listenRetry.stop();
+	if (m_listener.state() == QProcess::NotRunning)
+		return;
+	const QSignalBlocker quiet(&m_listener);
+	m_listener.kill();
+	m_listener.waitForFinished(1000);
 }
 
 void Station::startExternal()
@@ -829,6 +892,7 @@ void Station::stop()
 	m_externalRetry.stop();
 	m_lookTimer.stop();
 	m_look.abort();
+	stopListener();
 	stopModem();             /* First, because it unkeys the radio. */
 	stopExternal();
 	m_up = false;

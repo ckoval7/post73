@@ -358,8 +358,8 @@ static void busy_bandwidth(const ardop_link *l, int *hz, ardop_bandwidth *bw)
  *
  * Deliberately untouched by telemetry: busy gates transmission, so a display
  * must not be able to perturb it. The waterfall runs its own accumulator
- * (feed_spectrum) at the cost of one extra FFT per 1024 samples while idle,
- * which buys the guarantee that attaching a GUI cannot change what goes on the
+ * (ardop_runtime_telemetry_spectrum) at the cost of one extra FFT per 1024
+ * samples while idle, which buys the guarantee that attaching a GUI cannot change what goes on the
  * air. */
 static void feed_busy(ardop_runtime *rt, const int16_t *samples, size_t n,
 		      uint64_t now_samples)
@@ -399,7 +399,8 @@ static void feed_busy(ardop_runtime *rt, const int16_t *samples, size_t n,
  * but finer (see spectrum.h) and ungated by link state, because a waterfall that goes blank for
  * the length of a session is blank exactly when there is something to see. Runs
  * only when a telemetry sink is registered, so a headless daemon pays nothing. */
-static void feed_spectrum(ardop_runtime *rt, const int16_t *samples, size_t n)
+void ardop_runtime_telemetry_spectrum(ardop_runtime *rt, const int16_t *samples,
+				      size_t n)
 {
 	if (rt->tlm_fn == NULL)
 		return;
@@ -603,7 +604,7 @@ void ardop_runtime_rx(ardop_runtime *rt, const int16_t *samples, size_t n,
 	rt->now = now_samples;
 	sync_frametype_ctx(rt);   /* The host may have changed the mode. */
 	feed_busy(rt, samples, n, now_samples);
-	feed_spectrum(rt, samples, n);
+	ardop_runtime_telemetry_spectrum(rt, samples, n);
 	ardop_event events[MAX_EVENTS];
 	size_t ne = ardop_demod_push(&rt->demod, samples, n, now_samples,
 				     events, MAX_EVENTS);

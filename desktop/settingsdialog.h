@@ -80,6 +80,7 @@ private:
 	void showMercuryRows();
 	void showModemHints();
 	QString vacHint() const;
+	QString listenHint() const;
 	void showRadio();                    /**< Only the rows this radio uses, and looks for its devices. */
 	void showRadioRows();
 	void findDevices();
@@ -123,5 +124,5 @@ private:
 	bool m_up = false;
 	int m_guidedHeight = 0;
 	QProcess m_list;
-	QCheckBox *m_record, *m_debugLog, *m_tryNext;
+	QCheckBox *m_record, *m_debugLog, *m_listen, *m_tryNext;
 };

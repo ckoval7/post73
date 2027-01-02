@@ -16,6 +16,7 @@
 #include "shell/loop.h"
 #include "shell/platform.h"
 #include "shell/capture.h"
+#include "shell/monitor.h"
 #include "shell/rig_only.h"
 #include "shell/rigctl_tcp.h"
 #include "shell/runtime.h"
@@ -200,7 +201,7 @@ static void usage(const char *me)
 		"       [--null [SECONDS] | --audio [CAPTURE PLAYBACK]]\n"
 		"       [--audio-backend NAME] [--ptt SPEC] [--list-devices]\n"
 		"       [--tci [HOST:PORT]] [--tci-tail MS] [--rigctl PORT]\n"
-		"       [--drive PERCENT] [--rig-only]\n"
+		"       [--drive PERCENT] [--rig-only] [--monitor DEVICE]\n"
 		"\n"
 		"  --audio          the sound card. With no arguments, the\n"
 		"                   system defaults; a device may be given by\n"
@@ -225,6 +226,9 @@ static void usage(const char *me)
 		"  --rig-only       no modem and no audio: only tune and key the\n"
 		"                   radio, through --rigctl, for another modem\n"
 		"                   such as Mercury. With --tci or --ptt.\n"
+		"  --monitor DEVICE no modem and no radio: only listen to a sound\n"
+		"                   device that another modem uses, and send its\n"
+		"                   waterfall and level to --telemetry PORT.\n"
 		"  --drive PERCENT  transmit audio level, 1 to 100 (default 100).\n"
 		"                   A host can change it with DRIVELEVEL.\n"
 		"  --capture FILE   write every frame, and the session's\n"
@@ -380,6 +384,39 @@ static int run_rig_only(enum backend_kind kind, ardop_tci_config *tci_cfg,
 	return status;
 }
 
+static int run_monitor(const char *device, const char *audio_backend,
+		       uint16_t port)
+{
+	if (port == 0) {
+		fprintf(stderr, "--monitor needs --telemetry PORT\n");
+		return 2;
+	}
+	static ardop_runtime rt;
+	if (!ardop_runtime_init(&rt, kRSLens, NUM_RSLENS)) {
+		fprintf(stderr, "runtime init failed\n");
+		return 1;
+	}
+	const ardop_ma_config mc = {
+		.capture_id = device,
+		.backend_name = audio_backend,
+		.capture_only = true,
+	};
+	ardop_platform_ops ops;
+	ardop_ma_backend *mb = ardop_backend_ma_open(&mc, &ops);
+	if (!mb)
+		return 1;
+	if (!named_device_ok(device, ardop_backend_ma_capture_match(mb))) {
+		ardop_backend_ma_close(mb);
+		return 1;
+	}
+	int status = ardop_monitor_run(port, &rt, mb, &ops);
+	/* Not once it is faulted: see close_station(). */
+	if (ardop_backend_ma_fault(mb) == ARDOP_FAULT_NONE)
+		ardop_backend_ma_close(mb);
+	fprintf(stderr, "stopped.\n");
+	return status;
+}
+
 /* What the command line asked for. */
 struct options {
 	bool listen, send_id, trace, parent, rig_only, want_tlm, ma_null_device;
@@ -389,6 +426,7 @@ struct options {
 	const char *play;
 	const char *audio_backend;
 	const char *ptt_spec;
+	const char *monitor;
 	const char *capture_path;
 	const char *record_path;
 	const char *log_dir;
@@ -474,6 +512,7 @@ static enum opt_result value_option(struct options *o, struct args *a,
 	const struct { const char *name; const char **text; uint16_t *port; } t[] = {
 		{"--audio-backend", &o->audio_backend, NULL},
 		{"--ptt", &o->ptt_spec, NULL},
+		{"--monitor", &o->monitor, NULL},
 		{"--capture", &o->capture_path, NULL},
 		{"--record", &o->record_path, NULL},
 		{"--log", &o->log_dir, NULL},
@@ -971,6 +1010,8 @@ int main(int argc, char **argv)
 
 	if (o.rig_only)
 		return run_rig_only(o.kind, &o.tci, o.ptt_spec, o.rigctl_port);
+	if (o.monitor)
+		return run_monitor(o.monitor, o.audio_backend, o.tlm_port);
 
 	static ardop_runtime rt;
 	static struct station s;

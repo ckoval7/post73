@@ -252,6 +252,32 @@ static void test_playback_loss_does_not_hang_unkey(void **state)
 	ardop_backend_ma_close(b);
 }
 
+/*
+ * Listening beside another modem opens nothing to send with, and hears as well
+ * as ever.
+ */
+static void test_capture_only_cannot_send(void **state)
+{
+	(void)state;
+	const ardop_ma_config cfg = {.use_null_device = true, .capture_only = true};
+	ardop_platform_ops ops;
+	ardop_ma_backend *b = ardop_backend_ma_open(&cfg, &ops);
+	assert_non_null(b);
+	assert_null(ops.write_audio);
+	assert_null(ops.set_ptt);
+	assert_int_equal(ardop_backend_ma_playback_rate(b), 0);
+
+	static int16_t in[ARDOP_LOOP_BLOCK];
+	size_t total = 0;
+	while (total < 3000) {
+		size_t n = ops.read_audio(ops.ctx, in, ARDOP_LOOP_BLOCK);
+		assert_true(n > 0);
+		total += n;
+	}
+	assert_int_equal(ardop_backend_ma_fault(b), ARDOP_FAULT_NONE);
+	ardop_backend_ma_close(b);
+}
+
 int main(void)
 {
 	ardop_test_setup();
@@ -262,6 +288,7 @@ int main(void)
 		cmocka_unit_test(test_playback_loss_does_not_hang_unkey),
 		cmocka_unit_test(test_any_rate_keeps_time),
 		cmocka_unit_test(test_odd_rate_is_converted),
+		cmocka_unit_test(test_capture_only_cannot_send),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

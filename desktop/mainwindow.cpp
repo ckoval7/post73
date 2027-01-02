@@ -304,6 +304,11 @@ void MainWindow::connectStation()
 			m_station->restartPat();
 	});
 	connect(m_station, &Station::modemDown, this, [this](const QString &why) { setModem(false, why); });
+	connect(m_station, &Station::notListening, this, [this](const QString &why) {
+		m_panel->waterfall()->setMessage(why);
+		if (!m_settings.startsDirewolf())
+			m_panel->clearLevel();
+	});
 	connect(m_station, &Station::frequency, this, &MainWindow::onFrequency);
 	connect(m_station, &Station::packetLevel, m_panel, &RadioPanel::setPacketLevel);
 	connect(m_station, &Station::patFailed, this, [this](const QString &why) {
@@ -326,12 +331,20 @@ void MainWindow::connectTelemetry()
 			m_panel->waterfall()->setGeometryOf(m_telemetry->bins(), m_telemetry->firstBin(),
 							    m_telemetry->binHz());
 	});
+	/* While a separate modem is down, the panel says why, though Post73 may still hear the radio. */
 	connect(m_telemetry, &PanelSource::spectrum, this, [this](const SpectrumRow &r) {
-		m_panel->waterfall()->addRow(r);
+		if (m_modemUp || !m_settings.listens())
+			m_panel->waterfall()->addRow(r);
 	});
-	connect(m_telemetry, &PanelSource::audioLevel, this,
-		[this](float rms, float peak) { m_panel->setLevel(rms, peak); });
-	connect(m_telemetry, &PanelSource::status, m_status, &StationStatus::setChannel);
+	connect(m_telemetry, &PanelSource::audioLevel, this, [this](float rms, float peak) {
+		/* Dire Wolf measures each packet, which says more than the noise between them. */
+		if (!m_settings.startsDirewolf() && (m_modemUp || !m_settings.listens()))
+			m_panel->setLevel(rms, peak);
+	});
+	connect(m_telemetry, &PanelSource::status, this, [this](const LinkStatus &s) {
+		if (!m_settings.listens())         /* Only ARDOP knows whether the channel is in use. */
+			m_status->setChannel(s);
+	});
 	connect(m_telemetry, &PanelSource::heard, this, [this](const HeardFrame &f) {
 		const QDateTime now = QDateTime::currentDateTime();
 		m_heard.add(f, now);
@@ -660,7 +673,7 @@ void MainWindow::setModem(bool up, const QString &why)
 	QString message = tr("No signal display with %1").arg(m_settings.modemName());
 	if (!up)
 		message = why;
-	else if (m_settings.modem == Settings::Modem::Ardop)
+	else if (m_settings.modem == Settings::Modem::Ardop || m_settings.listens())
 		message = tr("Waiting for receive audio");
 	else if (m_station->mercuryWindow())
 		message = tr("The waterfall is in Mercury's window");

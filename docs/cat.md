@@ -63,6 +63,12 @@ it would to Hamlib's `rigctld`:
 It works with every `--ptt` type above that can tune, and with `--tci`. It unkeys
 the radio when that program disconnects, when ardopb stops, and after 60 seconds.
 
+To see what that modem hears, run a second ardopb with `--monitor` and the modem's
+receive sound device. It sends the waterfall and the level to its `--telemetry` port,
+and can't play sound or key the radio:
+
+    ardopb MYCALL --monitor "USB Audio CODEC" --telemetry 8517
+
 ## Tuning
 
 While the modem is transmitting it refuses to retune, and reports the last known

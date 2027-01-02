@@ -94,6 +94,7 @@ Settings Settings::load()
 		if (const qsizetype i = kModemKeys.indexOf(key.toString()); i >= 0)
 			s.modems << Modem(i);
 	s.checkModems();
+	s.listen = o["listen"].toBool(s.listen);
 	s.runDirewolf = o["run_direwolf"].toBool(s.runDirewolf);
 	s.direwolfPath = o["direwolf_path"].toString();
 	read(o, "packet", &s.packetAt);
@@ -141,6 +142,7 @@ void Settings::save() const
 		{"radio", kRadioKeys[int(radio)]},
 		{"modem", modemKey()},
 		{"run_mercury", runMercury},
+		{"listen", listen},
 		{"run_direwolf", runDirewolf},
 		{"direwolf_path", direwolfPath},
 		{"packet_in", packetIn},
@@ -257,6 +259,28 @@ QString Settings::radioName() const
 	case Radio::Flrig: return QObject::tr("Radio through flrig");
 	}
 	return {};
+}
+
+QString Settings::listenDevice() const
+{
+#ifdef Q_OS_WIN
+	/* The id is only the start of the name, which is all that Dire Wolf sees. */
+	return packet() ? packetInName : audioIn;
+#else
+	return packet() ? packetIn : audioIn;
+#endif
+}
+
+/* On Linux, a name with a colon is a card itself, such as plughw:CARD=CODEC,DEV=0.
+ * Only one program can record from that. The others go through the sound server. */
+bool Settings::canShare(const QString &device)
+{
+#ifdef Q_OS_WIN
+	Q_UNUSED(device);
+	return true;
+#else
+	return !device.contains(':');
+#endif
 }
 
 QString Settings::direwolfConfig(int agwPort) const
