@@ -50,7 +50,7 @@ QString Gateway::url(int calls) const
 	q.addQueryItem("bw", QString::number(bandwidth) + (ardop() ? "MAX" : ""));
 	if (calls > 0 && ardop())          /* The others decide that themselves. */
 		q.addQueryItem("connect_requests", QString::number(calls));
-	/* Pat knows Mercury only as a modem with VARA's interface. */
+	/* Pat knows Mercury and Data2G only as modems with VARA's interface. */
 	return QStringLiteral("%1:///%2?%3").arg(ardop() ? "ardop" : "varahf", call, q.toString());
 }
 

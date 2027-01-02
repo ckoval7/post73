@@ -14,7 +14,7 @@ namespace {
 QString g_dir;
 bool g_isolated = false;
 const QStringList kRadioKeys {"thetis", "icom", "kenwood", "yaesu", "flrig"};   /* As Settings::Radio. */
-const QStringList kModemKeys {"ardop", "mercury", "vara"};   /* As Settings::Modem. */
+const QStringList kModemKeys {"ardop", "mercury", "data2g", "vara"};   /* As Settings::Modem. */
 }
 
 void Files::setDataDir(const QString &dir)
@@ -148,6 +148,7 @@ QString Settings::modemName() const
 	switch (modem) {
 	case Modem::Ardop: return QStringLiteral("ARDOP");
 	case Modem::Mercury: return QStringLiteral("Mercury");
+	case Modem::Data2G: return QStringLiteral("Data2G");
 	case Modem::Vara: return QStringLiteral("VARA HF");
 	}
 	return {};

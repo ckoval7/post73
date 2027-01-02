@@ -275,7 +275,9 @@ void MapWindow::showCalls()
 		detail << m_settings.distance(m_with.km) << m_with.direction();
 	if (!placed)
 		detail << tr("%1 isn't on the map because it isn't on the gateway list").arg(m_with.call);
-	if (detail.isEmpty() && m_list.isEmpty())
+	if (detail.isEmpty() && m_settings.modem == Settings::Modem::Data2G)
+		detail << tr("No Winlink gateways use Data2G yet");
+	else if (detail.isEmpty() && m_list.isEmpty())
 		detail << (m_pat->ready() ? tr("The gateway list is empty. Choose Update list in Radio > Find a gateway.")
 					  : tr("Waiting for the gateway list\u2026"));
 	m_detail->setText(detail.join(QStringLiteral("  \u00b7  ")));

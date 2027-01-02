@@ -50,8 +50,10 @@ packet, PACTOR, radio-only mail, scheduled connections or spell checking.
 | Most others | Through [flrig](http://www.w1hkj.com), and a sound device |
 
 Post73 uses ARDOP by default. You can switch to [Mercury](https://github.com/Rhizomatica/mercury)
-if you've installed it. You can also select VARA HF, but we haven't tested it
-and don't support it.
+or [Data2G](https://github.com/arodland/Data2G) if you've installed it. Both only reach
+stations that use the same modem. No Winlink gateways use Data2G yet, so for now it's for
+sending mail directly to another Data2G station. You can also select VARA HF, but we
+haven't tested it and don't support it.
 
 You need an amateur radio license to transmit, and a Winlink account to get your mail.
 
@@ -85,7 +87,7 @@ and [docs/cat.md](docs/cat.md).
 
 ## What has been tested
 
-As of December 2026:
+As of January 2027:
 
 | | |
 |---|---|
@@ -95,6 +97,7 @@ As of December 2026:
 | Icom IC-7300MK2 over USB, on Linux | Post73 connects to a real radio and receives its audio. We haven't confirmed transmitting with it yet, or tried it on Windows. |
 | Other Icom radios, Kenwood, Yaesu and flrig | Simulated radios only |
 | Mercury | Simulated radios only, on Linux |
+| Data2G | Simulated radios only, on Linux. We sent mail both ways between two stations. |
 | Answering calls | Simulated radios only |
 | VARA HF | Not tested |
 | Weather map | Wind, pressure and rain worked with a forecast we received over the air. We've tried temperature, clouds and waves only with made-up files. |

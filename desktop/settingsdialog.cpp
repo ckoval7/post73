@@ -126,7 +126,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	m_drive->setButtonSymbols(QAbstractSpinBox::NoButtons);
 	m_drive->setValue(s.drive);
 	m_modem = new QComboBox;             /* In the order of Settings::Modem. */
-	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("VARA HF (untested, not supported)")});
+	m_modem->addItems({tr("ARDOP"), tr("Mercury"), tr("Data2G"), tr("VARA HF (untested, not supported)")});
 	m_modem->setCurrentIndex(int(s.modem));
 	m_mercury = new QComboBox;
 	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
@@ -189,7 +189,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	form->addRow(tr("Mercury"), m_mercury);
 	form->addRow(tr("Modem's address and port"), m_modemAddress);
 	m_modemHint = hint(QString());
-	m_modemHint->setMinimumHeight(56);
+	m_modemHint->setMinimumHeight(72);
 	m_modemHint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 	m_modemHint->setOpenExternalLinks(true);
 	form->addRow(m_modemHint);
@@ -497,6 +497,14 @@ void SettingsDialog::showModemChoice()
 	else if (modem() == Settings::Modem::Mercury)
 		m_modemHint->setText(tr("In Mercury, select the radio's sound devices. "
 					"Set PTT to None. Post73 keys the radio.") + common);
+	else if (modem() == Settings::Modem::Data2G)
+		m_modemHint->setText(tr("Start <a href='https://github.com/arodland/Data2G/releases'>Data2G</a> "
+					"yourself and select the radio's sound devices. Set its Radio and "
+					"Keyed by to None, because Post73 keys the radio. You can only call "
+					"other Data2G stations.")
+			/* Data2G can use TCI itself, but then both programs would key Thetis. */
+			+ (radio() == Settings::Radio::Thetis
+				? tr(" For its audio, turn on VAC 1 in Thetis instead of using TCI.") : QString()));
 	else if (!ardop)
 		m_modemHint->setText(tr("VARA HF is untested. Start it yourself and select the radio's "
 					"sound devices. Leave PTT off because Post73 keys the radio.") + common);

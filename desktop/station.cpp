@@ -184,7 +184,7 @@ void Station::readMercury()
 
 void Station::connectLook()
 {
-	/* Mercury and VARA take one client, which is Pat. So this only connects
+	/* Mercury, Data2G and VARA take one client, which is Pat. So this only connects
 	 * until it has found one of them, and then leaves its port alone. */
 	m_look.setProxy(QNetworkProxy::NoProxy);
 	m_lookTimer.setInterval(kLookMs);

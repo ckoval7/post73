@@ -25,7 +25,7 @@
  * when this program goes away for any reason, including a crash. It is never
  * killed while that has a chance to work.
  *
- * With Mercury or VARA in place of ARDOP, ardopb only tunes and keys the radio.
+ * With Mercury, Data2G or VARA in place of ARDOP, ardopb only tunes and keys the radio.
  * Mercury is started here too unless the person runs it themselves.
  */
 class Station : public QObject {
@@ -61,7 +61,7 @@ public:
 	void setPassword(const QString &password);
 	bool hasPassword() const;
 
-	/** The radio answers, though Mercury or VARA may be missing. */
+	/** The radio answers, though Mercury, Data2G or VARA may be missing. */
 	bool radioUp() const { return m_radioUp && m_settings.modem != Settings::Modem::Ardop; }
 	quint16 patPort() const { return m_patPort; }
 	quint16 telemetryPort() const
@@ -69,14 +69,14 @@ public:
 		return m_basePort && m_settings.modem == Settings::Modem::Ardop ? quint16(m_basePort + 2) : 0;
 	}
 	/**
-	 * Tunes the radio for Mercury or VARA, once it is safe to. Pat could, but
+	 * Tunes the radio for Mercury, Data2G or VARA, once it is safe to. Pat could, but
 	 * it tunes back as soon as a session ends, and these modems send the
 	 * callsign some seconds after that: it would go out on the wrong frequency.
 	 */
 	void tune(quint64 hz, std::function<void(bool)> done);
 	/** A session with somebody is over, so an ID may still follow. */
 	void sessionEnded() { if (m_settings.modem != Settings::Modem::Ardop) m_idUntil.setRemainingTime(kIdMs); }
-	/** Look again whether Mercury or VARA is there, after a call that could not start. */
+	/** Look again whether Mercury, Data2G or VARA is there, after a call that could not start. */
 	void recheckModem();
 	QString mailboxDir() const { return m_mailbox; }
 	QString problem() const { return m_problem; }
