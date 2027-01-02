@@ -356,6 +356,7 @@ GatewayDialog::GatewayDialog(PatClient *pat, GatewayLog *log, const Settings &s,
 		if (i.column() == GatewayModel::Star)
 			toggleFavorite();
 	});
+	m_update->setVisible(s.modem != Settings::Modem::Data2G);   /* There is no list to get. */
 	connect(m_update, &QPushButton::clicked, this, [this] { load(true); });
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 	connect(m_ok, &QPushButton::clicked, this, &QDialog::accept);
@@ -423,7 +424,9 @@ void GatewayDialog::updateMap()
 QString GatewayDialog::listNote() const
 {
 	if (m_model->rowCount() == 0)
-		return {};
+		return m_settings.modem != Settings::Modem::Data2G ? QString()
+			: tr("No Winlink gateways use Data2G yet. To call another station that does, "
+			     "use Radio > Enter a station.");
 	if (m_filter->rowCount() > 0)
 		return tr("This list includes registered gateways even when they're off the air.");
 	if (m_onlyFavorites->isChecked())
@@ -498,7 +501,12 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	if (dialHz)
 		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
 	auto *bw = new QComboBox;
-	for (int w : m_g.ardop() ? QList<int> {200, 500, 1000, 2000} : QList<int> {500, 2300, 2750})
+	QList<int> widths {500, 2300, 2750};
+	if (m_g.ardop())
+		widths = {200, 500, 1000, 2000};
+	else if (modem == QLatin1String("data2g"))
+		widths = {500, 2300};            /* Its 2750 is the same as 2300. */
+	for (int w : std::as_const(widths))
 		bw->addItem(tr("%1 Hz").arg(w), w);
 	bw->setCurrentIndex(1);
 	auto *form = new QFormLayout;

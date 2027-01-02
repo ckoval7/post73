@@ -7,6 +7,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 
 namespace {
@@ -264,6 +265,12 @@ void PatClient::post(const MailMessage &m, const Reply &done)
 
 void PatClient::gateways(const QString &modem, bool download, const Reply &done)
 {
+	/* No gateway runs Data2G yet. Winlink's list would give VARA's, which
+	 * can't hear it. */
+	if (modem == "data2g") {
+		QTimer::singleShot(0, this, [done] { done(true, "[]"); });
+		return;
+	}
 	finish(m_net.get(request("rmslist?mode=" + (modem == "vara" ? QStringLiteral("varahf") : modem)
 				 + (download ? "&force-download=true" : ""))), done);
 }

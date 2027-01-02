@@ -72,22 +72,29 @@ in File > Settings > Modem.
   Choose the sound devices in Post73, because it passes them to Mercury every
   time. Other changes you make in Mercury's window are saved in `mercury.ini` in
   Post73's data folder. You can also connect to a copy of Mercury that's already running.
+- Install [Data2G](https://github.com/arodland/Data2G) separately and start it
+  yourself before you connect. In its Radio settings, select the radio's sound
+  devices and set Radio and Keyed by to None.
 - Start VARA HF yourself before you connect. We haven't tested VARA HF with
   Post73 and don't support it.
 
-Both modems use the VARA interface (`varahf` in Pat). Turn off PTT in the modem
+These modems all use the VARA interface (`varahf` in Pat). Turn off PTT in the modem
 because Post73 tunes and keys the radio through `ardopb --rig-only`. If you use
 Thetis, route the audio through VAC. TCI doesn't carry audio in this setup.
 
-Here's how Mercury and VARA HF differ from ARDOP.
+Here's how the other modems differ from ARDOP.
 
 - With Mercury, you can only connect to stations running a compatible version
   of Mercury.
   Find a gateway lists gateways registered with the service code `MERCURY`.
+- With Data2G, you can only connect to stations that also use Data2G. It can't
+  talk to VARA stations. No Winlink gateways use Data2G yet, so Find a gateway
+  is empty. Choose Radio > Enter a station to call another station directly, and
+  check "Deliver only when connected directly to this station" on the message.
 - With Mercury, Post73 handles tuning (`Station::tune()`). It waits for Mercury
   to send its closing station ID before retuning. Pat would retune too soon.
 - Mercury controls how often it calls and spends about two minutes per gateway.
-- Post73 doesn't show a waterfall or receive level with Mercury or VARA HF. Look
+- Post73 doesn't show a waterfall or receive level with Mercury, Data2G or VARA HF. Look
   for them in the modem's own window.
 
 ## The radio panel
