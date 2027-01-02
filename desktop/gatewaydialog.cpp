@@ -501,7 +501,7 @@ EnterGatewayDialog::EnterGatewayDialog(const QString &modem, quint64 dialHz, QWi
 	if (dialHz)
 		freq->setText(QString::number(double(dialHz) / 1000.0, 'f', 3));
 	auto *bw = new QComboBox;
-	QList<int> widths {500, 2300, 2750};
+	QList widths {500, 2300, 2750};
 	if (m_g.ardop())
 		widths = {200, 500, 1000, 2000};
 	else if (modem == QLatin1String("data2g"))
