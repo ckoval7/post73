@@ -100,8 +100,24 @@ Here's how the other modems differ from ARDOP.
 - With Mercury, Post73 handles tuning (`Station::tune()`). It waits for Mercury
   to send its closing station ID before retuning. Pat would retune too soon.
 - Mercury controls how often it calls and spends about two minutes per gateway.
-- Post73 doesn't show a waterfall or receive level with Mercury, Data2G or VARA HF. Look
-  for them in the modem's own window.
+
+### The waterfall with other modems
+
+Post73 can show its waterfall while another modem has the radio. It starts a second copy of
+`ardopb` with `--monitor`, which listens to the same sound device as the modem. That copy
+can't play sound or key the radio.
+
+- With Mercury or Dire Wolf started by Post73, you don't have to set anything.
+- If you start the modem yourself, Post73 can't tell which sound device it uses. Choose the
+  same "Sound from the radio" in File > Settings. With Thetis, that's the VAC device.
+- The receive level works too. If Post73 starts Dire Wolf, the level still comes from
+  Dire Wolf and changes with each packet.
+- The level may drop to "Too quiet" while you transmit, because the radio mutes its audio.
+- On Linux, only one program at a time can use a sound card directly, and Dire Wolf does.
+  Post73 shows a waterfall with Dire Wolf only if you choose the computer's default sound
+  device, which goes through PulseAudio or PipeWire.
+- The waterfall covers 300 to 2700 Hz, so it shows only part of a 9600 baud packet signal.
+- To turn it off, clear "Show a waterfall with modems other than ARDOP" on the Modems tab.
 
 ## Packet
 
@@ -132,8 +148,6 @@ Here's what else to know about packet.
 - Post73 doesn't tune the radio. It only calls one gateway after another when they're on
   the same frequency.
 - Dire Wolf keys the radio and waits for a clear channel, so `ardopb` doesn't run.
-- The receive level comes from Dire Wolf and changes with each packet. Post73 doesn't
-  show a waterfall.
 - Post73 can't connect through digipeaters, so you need to hear the gateway directly.
 - Get Dire Wolf 1.8 or later if you can. Debian and Ubuntu may give you 1.7, which stalls
   for a minute in a second session with the same station. Post73 gets around that by

@@ -233,6 +233,7 @@ SettingsDialog::SettingsDialog(const Settings &s, bool hasPassword, bool guided,
 	connect(m_radio, &QComboBox::currentIndexChanged, this, &SettingsDialog::radioChanged);
 	connect(m_mercury, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(m_direwolf, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
+	connect(m_listen, &QCheckBox::toggled, this, &SettingsDialog::showRadio);
 	connect(m_packetPtt, &QComboBox::currentIndexChanged, this, &SettingsDialog::showRadio);
 	connect(&m_list, &QProcess::finished, this, [this] {
 		const Devices::Audio a = Devices::parseAudio(QString::fromUtf8(m_list.readAllStandardOutput()));
@@ -265,6 +266,10 @@ void SettingsDialog::makeModemFields()
 	m_debugLog = new QCheckBox(tr("Write a debug log for troubleshooting"));
 	m_debugLog->setToolTip(tr("Adds details to modem.log, such as which receiver read each frame."));
 	m_debugLog->setChecked(m_base.debugLog);
+	m_listen = new QCheckBox(tr("Show a &waterfall with modems other than ARDOP"));
+	m_listen->setToolTip(tr("Post73 listens to the radio's sound device along with the modem. It doesn't send "
+				"any sound to the radio."));
+	m_listen->setChecked(m_base.listen);
 	m_mercury = new QComboBox;
 	m_mercury->addItems({tr("Let Post73 start it"), tr("Already running")});
 	m_mercury->setCurrentIndex(m_base.runMercury ? 0 : 1);
@@ -301,7 +306,7 @@ void SettingsDialog::makeModemFields()
 	m_varaAt = address(m_base.varaAt);
 	m_packetAt = address(m_base.packetAt);
 	/* The guided setup shows few of these. The rest must not float about on their own. */
-	for (QWidget *w : {static_cast<QWidget *>(m_drive), static_cast<QWidget *>(m_record), static_cast<QWidget *>(m_debugLog),
+	for (QWidget *w : {static_cast<QWidget *>(m_drive), static_cast<QWidget *>(m_record), static_cast<QWidget *>(m_debugLog), static_cast<QWidget *>(m_listen),
 			   static_cast<QWidget *>(m_mercury), static_cast<QWidget *>(m_direwolf), static_cast<QWidget *>(m_packetPtt),
 			   static_cast<QWidget *>(m_packetBaud), static_cast<QWidget *>(m_packetDelay), static_cast<QWidget *>(m_packetIn),
 			   static_cast<QWidget *>(m_packetOut), static_cast<QWidget *>(m_packetSerial), programBox(),
@@ -389,6 +394,8 @@ QWidget *SettingsDialog::modemsPage()
 	all->addWidget(m_modem, 1, 1);
 	all->addWidget(m_modemList, 2, 0);
 	all->addWidget(m_pages, 2, 1);
+	all->addWidget(m_listen, 3, 0, 1, 2);
+	m_listen->show();
 
 	connect(m_modemList, &QListWidget::currentRowChanged, this, [this](int row) {
 		m_pages->setCurrentIndex(row);
@@ -679,7 +686,7 @@ void SettingsDialog::showModem(bool up, const QString &problem)
 void SettingsDialog::showFrequency(quint64 hz) { m_freqText->setText(hz ? frequencyText(hz) : tr("Not known yet")); }
 void SettingsDialog::showLevel(const QString &words)
 {
-	if (modem() != Settings::Modem::Ardop && !packet())
+	if (modem() != Settings::Modem::Ardop && !packet() && !settings().listens())
 		m_levelText->setText(tr("Not shown with %1").arg(settings().modemName()));
 	else
 		m_levelText->setText(words.isEmpty() ? tr("Nothing heard yet") : words);
@@ -691,6 +698,8 @@ void SettingsDialog::showPacketRows()
 		m_packetForm->setRowVisible(w, runsDirewolf());
 	m_packetForm->setRowVisible(m_packetSerial, runsDirewolf()
 			      && (packetPtt() == Settings::PacketPtt::Rts || packetPtt() == Settings::PacketPtt::Dtr));
+	if (m_listen->isChecked())
+		m_packetForm->setRowVisible(m_packetIn, true);
 	m_packetForm->setRowVisible(m_packetAt.box, !runsDirewolf());
 	const QString get = tr("<a href='https://github.com/wb2osz/direwolf/releases'>Download Dire Wolf</a>");
 	if (runsDirewolf() && Station::direwolf(settings()).isEmpty())
@@ -702,7 +711,8 @@ void SettingsDialog::showPacketRows()
 					 "gateways at the speed you choose."));
 	else
 		m_packetHint->setText(tr("In Dire Wolf, set up the radio's sound devices, PTT and speed. Its AGW "
-					 "port is usually 8000. You tune the radio yourself."));
+					 "port is usually 8000. You tune the radio yourself.")
+			+ (m_listen->isChecked() ? tr(" To see a waterfall, choose the same \"Sound from the radio\" here.") : QString()));
 }
 
 void SettingsDialog::showMercuryRows()
@@ -715,7 +725,7 @@ void SettingsDialog::showMercuryRows()
 			  "<a href='https://github.com/Rhizomatica/mercury/releases'>Download Mercury</a>.");
 	else if (runsMercury())
 		text = tr("Mercury uses the sound devices on the Station tab. You can only call stations that also use Mercury.");
-	m_mercuryHint->setText(text + vacHint());
+	m_mercuryHint->setText(text + vacHint() + (runsMercury() ? QString() : listenHint()));
 }
 
 /* For the modems with VARA's interface. */
@@ -723,6 +733,13 @@ QString SettingsDialog::vacHint() const
 {
 	return radio() == Settings::Radio::Thetis
 		? tr(" Turn on VAC 1 in Thetis. This modem doesn't use TCI for audio.") : QString();
+}
+
+/* For the modems that have sound devices of their own, which Post73 can't look up. */
+QString SettingsDialog::listenHint() const
+{
+	return m_listen->isChecked()
+		? tr(" To see a waterfall, choose the same \"Sound from the radio\" on the Station tab.") : QString();
 }
 
 void SettingsDialog::showModemHints()
@@ -738,9 +755,9 @@ void SettingsDialog::showModemHints()
 				 "other Data2G stations.")
 		/* Data2G can use TCI itself, but then both programs would key Thetis. */
 		+ (radio() == Settings::Radio::Thetis
-			? tr(" For its audio, turn on VAC 1 in Thetis instead of using TCI.") : QString()));
+			? tr(" For its audio, turn on VAC 1 in Thetis instead of using TCI.") : QString()) + listenHint());
 	m_varaHint->setText(tr("VARA HF is untested. Start it yourself and select the radio's "
-			       "sound devices. Leave PTT off because Post73 keys the radio.") + vacHint());
+			       "sound devices. Leave PTT off because Post73 keys the radio.") + vacHint() + listenHint());
 }
 
 void SettingsDialog::showRadio()
@@ -770,13 +787,16 @@ void SettingsDialog::showRadioRows()
 	m_form->setRowVisible(m_address, thetis || flrig);
 	m_form->setRowVisible(m_serial, !thetis && !flrig);
 	m_form->setRowVisible(m_baud, !thetis && !flrig);
-	m_form->setRowVisible(m_in, sound);
+	const bool beside = std::any_of(on.begin(), on.end(), [&s](Settings::Modem m) { return s.listensBeside(m); });
+	m_form->setRowVisible(m_in, sound || beside);
 	m_form->setRowVisible(m_out, sound);
 	switch (radio()) {
 	case Settings::Radio::Thetis:
 		m_hint->setText(tr("In Thetis, turn on Setup > Serial/Network/Midi CAT > Network > TCI "
 				   "Server Running. Also turn on the MOX time-out under Setup > General > "
-				   "Options > Options-2, in case this computer crashes while transmitting."));
+				   "Options > Options-2, in case this computer crashes while transmitting.")
+				+ (beside ? tr(" \"Sound from the radio\" is for the waterfall with other modems. "
+					       "Choose the VAC device they use.") : QString()));
 		break;
 	case Settings::Radio::Icom:
 		m_hint->setText(tr("Match CAT speed to the CI-V USB baud rate in the radio's menu. Look for "
@@ -884,6 +904,7 @@ Settings SettingsDialog::settings() const
 	s.drive = m_drive->value();
 	s.miles = m_units->currentIndex() == 0;
 	s.record = m_record->isChecked();
+	s.listen = m_listen->isChecked();
 	s.debugLog = m_debugLog->isChecked();
 	if (!m_guided) {
 		s.modem = modem();

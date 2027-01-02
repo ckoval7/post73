@@ -44,6 +44,12 @@ typedef struct {
 	ardop_ptt *ptt;            /**< Borrowed, may be NULL (VOX). */
 	bool use_null_device;      /**< miniaudio's synthetic device, for tests. */
 	/**
+	 * @brief Open no playback device, so that nothing can be sent.
+	 *
+	 * For monitor.h. `write_audio` and `set_ptt` are then NULL.
+	 */
+	bool capture_only;
+	/**
 	 * @brief Force one miniaudio backend by name, or NULL to auto-select.
 	 *
 	 * "alsa", "pulseaudio", "wasapi", "coreaudio", "jack" ... The reason

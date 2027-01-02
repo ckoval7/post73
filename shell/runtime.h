@@ -202,6 +202,15 @@ void ardop_runtime_set_capture(ardop_runtime *rt, ardop_capture *cap);
 void ardop_runtime_telemetry_status(ardop_runtime *rt);
 
 /**
+ * @brief Turn captured samples into waterfall rows for the telemetry sink.
+ *
+ * ardop_runtime_rx() does this by itself. It is here for monitor.h, which draws
+ * what another modem hears and receives nothing.
+ */
+void ardop_runtime_telemetry_spectrum(ardop_runtime *rt, const int16_t *samples,
+				      size_t n);
+
+/**
  * @brief Report the capture level to the telemetry sink.
  *
  * Computed by the caller's loop over each captured block rather than inside the

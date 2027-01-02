@@ -483,8 +483,12 @@ void ardop_backend_ma_close(ardop_ma_backend *b)
 static void set_timing(ardop_ma_backend *b)
 {
 	/* What unkeying waits for is on the playback side. */
-	ma_uint32 period = b->playback.playback.internalPeriodSizeInFrames;
-	ma_uint32 rate = b->playback.playback.internalSampleRate;
+	ma_uint32 period = 0;
+	ma_uint32 rate = 0;
+	if (b->playback_started) {
+		period = b->playback.playback.internalPeriodSizeInFrames;
+		rate = b->playback.playback.internalSampleRate;
+	}
 	b->period_ms = period && rate ? (unsigned)((period * 1000ull) / rate)
 				      : 10u;
 	if (b->period_ms == 0)
@@ -502,6 +506,30 @@ static void set_timing(ardop_ma_backend *b)
 		if (modem_period >= 120 && modem_period < b->block)
 			b->block = modem_period;
 	}
+}
+
+static bool open_playback(ardop_ma_backend *b, const ardop_ma_config *cfg)
+{
+	ma_device_id id;
+	bool have = resolve_device(&b->ctx, ARDOP_AUDIO_PLAYBACK,
+				   cfg->playback_id, &id, &b->play_match,
+				   &b->play_dev);
+
+	ma_device_config pc = ma_device_config_init(ma_device_type_playback);
+	pc.playback.pDeviceID = have ? &id : NULL;
+	pc.playback.format = ma_format_s16;
+	pc.playback.channels = 1;
+	pc.dataCallback = playback_cb;
+	pc.pUserData = b;
+	ma_result res = open_device(&b->ctx, &pc, cfg->playback_rate, &b->tx_rs,
+				    ARDOP_RESAMPLE_INTERPOLATE, &b->playback);
+	if (res != MA_SUCCESS) {
+		say_why("open the playback", &b->play_dev, res);
+		return false;
+	}
+	b->playback_started = true;
+	b->playback_rate = (unsigned)b->playback.sampleRate;
+	return true;
 }
 
 ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
@@ -534,13 +562,10 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 		return NULL;
 	}
 
-	ma_device_id cap_id, play_id;
+	ma_device_id cap_id;
 	bool have_cap = resolve_device(&b->ctx, ARDOP_AUDIO_CAPTURE,
 				       cfg->capture_id, &cap_id,
 				       &b->cap_match, &b->cap_dev);
-	bool have_play = resolve_device(&b->ctx, ARDOP_AUDIO_PLAYBACK,
-					cfg->playback_id, &play_id,
-					&b->play_match, &b->play_dev);
 
 	ma_device_config cc = ma_device_config_init(ma_device_type_capture);
 	cc.capture.pDeviceID = have_cap ? &cap_id : NULL;
@@ -558,35 +583,24 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 	b->capture_started = true;
 	b->capture_rate = (unsigned)b->capture.sampleRate;
 
-	ma_device_config pc = ma_device_config_init(ma_device_type_playback);
-	pc.playback.pDeviceID = have_play ? &play_id : NULL;
-	pc.playback.format = ma_format_s16;
-	pc.playback.channels = 1;
-	pc.dataCallback = playback_cb;
-	pc.pUserData = b;
-	res = open_device(&b->ctx, &pc, cfg->playback_rate, &b->tx_rs,
-			  ARDOP_RESAMPLE_INTERPOLATE, &b->playback);
-	if (res != MA_SUCCESS) {
-		say_why("open the playback", &b->play_dev, res);
+	if (!cfg->capture_only && !open_playback(b, cfg)) {
 		ardop_backend_ma_close(b);
 		return NULL;
 	}
-	b->playback_started = true;
-	b->playback_rate = (unsigned)b->playback.sampleRate;
 
 	set_timing(b);
 
 	/* One second of device audio each way. write_audio blocks when the
 	 * playback ring is full, so this is slack, not a transmit budget. */
 	b->cap_store = malloc(b->capture_rate * sizeof(int16_t));
-	b->play_store = malloc(b->playback_rate * sizeof(int16_t));
+	size_t play_len = b->playback_started ? b->playback_rate : 1u;
+	b->play_store = malloc(play_len * sizeof(int16_t));
 	b->scratch_len = ((size_t)ARDOP_LOOP_BLOCK + 1u) * ARDOP_RESAMPLE_MAX_M;
 	b->scratch = malloc(b->scratch_len * sizeof(int16_t));
 	if (!b->cap_store || !b->play_store || !b->scratch
 	    || !ardop_ring_init(&b->cap_ring, b->cap_store,
 				b->capture_rate)
-	    || !ardop_ring_init(&b->play_ring, b->play_store,
-				b->playback_rate)
+	    || !ardop_ring_init(&b->play_ring, b->play_store, play_len)
 	    || !ardop_signal_init(&b->cap_sig)
 	    || !ardop_signal_init(&b->play_sig)) {
 		fprintf(stderr, "audio: out of memory\n");
@@ -600,6 +614,16 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 		ardop_backend_ma_close(b);
 		return NULL;
 	}
+	memset(ops, 0, sizeof(*ops));
+	ops->ctx = b;
+	ops->read_audio = ma_read_audio;
+	ops->wall_ms = ma_wall_ms;
+	if (cfg->capture_only) {
+		fprintf(stderr, "backend: miniaudio %s, %u Hz in, listening only\n",
+			ma_get_backend_name(b->ctx.backend), b->capture_rate);
+		return b;
+	}
+
 	res = ma_device_start(&b->playback);
 	if (res != MA_SUCCESS) {
 		say_why("start the playback", &b->play_dev, res);
@@ -614,12 +638,8 @@ ardop_ma_backend *ardop_backend_ma_open(const ardop_ma_config *cfg,
 		b->playback_rate, ARDOP_RATE, b->block,
 		ardop_ptt_describe(b->ptt));
 
-	memset(ops, 0, sizeof(*ops));
-	ops->ctx = b;
-	ops->read_audio = ma_read_audio;
 	ops->write_audio = ma_write_audio;
 	ops->set_ptt = ma_set_ptt;
-	ops->wall_ms = ma_wall_ms;
 	return b;
 }
 

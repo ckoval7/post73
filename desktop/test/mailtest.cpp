@@ -400,6 +400,30 @@ static void testUpdates()
 		CHECK(Release::read(json).version.isEmpty());
 }
 
+/* What Post73 records from beside a separate modem, for the waterfall. */
+static void testListening()
+{
+	Settings s;
+	CHECK(!s.listens());                       /* ARDOP hears for itself. */
+	s.audioIn = "radio";
+	s.packetIn = "plughw:CARD=CODEC,DEV=0";
+	s.packetInName = "USB Audio CODEC";
+	s.modem = Settings::Modem::Data2G;
+	CHECK(s.listens() && s.listenDevice() == "radio" && s.listensBeside(s.modem));
+	s.modem = Settings::Modem::Mercury;        /* It needs the same device anyway. */
+	CHECK(s.listens() && s.listenDevice() == "radio" && !s.listensBeside(s.modem));
+	s.modem = Settings::Modem::Packet;
+#ifdef Q_OS_WIN
+	CHECK(s.listenDevice() == s.packetInName && Settings::canShare(s.listenDevice()));
+#else
+	CHECK(s.listenDevice() == s.packetIn && !Settings::canShare(s.packetIn) && Settings::canShare("default"));
+#endif
+	s.listen = false;
+	CHECK(!s.listens());
+	s.save();
+	CHECK(!Settings::load().listen);
+}
+
 static void testPacketSettings()
 {
 	Settings s;
@@ -517,6 +541,7 @@ int main(int argc, char **argv)
 	testGrib();
 	testVersion();
 	testUpdates();
+	testListening();
 	testPacketSettings();
 	testModems();
 	testPacketGateways();

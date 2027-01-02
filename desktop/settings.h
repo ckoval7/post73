@@ -33,6 +33,7 @@ struct Settings {
 	};
 	bool runMercury = true;             /**< Start it, rather than find it at mercuryAt. */
 	Address mercuryAt, data2gAt, varaAt;
+	bool listen = true;                 /**< Record what the separate modem hears too, for the waterfall. */
 
 	/* Packet has an FM radio of its own, so none of this is shared with the others. */
 	enum class PacketPtt { Vox, Rts, Dtr, Cm108 };
@@ -87,12 +88,20 @@ struct Settings {
 	QString direwolfConfig(int agwPort) const;
 	/** @p m takes audioIn and audioOut from here. Packet has its own. */
 	bool usesSound(Modem m) const { return m == Modem::Ardop ? radio != Radio::Thetis : m == Modem::Mercury && runMercury; }
+	/** @p m runs by itself, so audioIn is only for listening beside it. */
+	bool listensBeside(Modem m) const { return listen && m != Modem::Ardop && m != Modem::Packet && !usesSound(m); }
 	/** Where the modem in use is, unless this app starts it. */
 	Address modemAddress() const;
 	/** Makes sure that @ref modem is one of @ref modems, and that there is one. */
 	void checkModems();
 	/** What the modem is called in menus, "Packet" for one. modemName() is the program. */
 	static QString modemTitle(Modem m);
+	/** Post73 listens beside the separate modem. */
+	bool listens() const { return listen && modem != Modem::Ardop; }
+	/** What it listens to, as the modem program (ardopb) takes it. Empty if none is chosen. */
+	QString listenDevice() const;
+	/** Whether more than one program can record from @p device at a time. */
+	static bool canShare(const QString &device);
 	QString modemName() const;
 	QString modemKey() const;          /**< "ardop", "mercury", "data2g", "vara" or "packet". */
 	QString radioName() const;          /**< "Icom over USB" and so on. */
