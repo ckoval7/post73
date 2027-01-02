@@ -1068,6 +1068,7 @@ bool SettingsDialog::check()
 		if (m_pages->widget(i)->isAncestorOf(where))
 			showModemPage(Settings::Modem(i));
 	QMessageBox::information(this, windowTitle(), wrong);
-	where->setFocus();
+	if (where)
+		where->setFocus();
 	return false;
 }
